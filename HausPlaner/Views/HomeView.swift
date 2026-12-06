@@ -1,0 +1,264 @@
+import SwiftData
+import SwiftUI
+
+/// Ziele innerhalb von „Mein Haus“.
+enum HomeRoute: Hashable {
+    /// Vorschläge; `true` = sofort neue erstellen.
+    case proposals(generate: Bool)
+    case quickProposals
+    case floorPlan(Variant)
+    case costs
+    case advanced
+}
+
+/// Startseite: Zeichnung, ein großer Knopf, Stand der Angaben und die eigenen Grundrisse.
+struct HomeView: View {
+    @Environment(\.modelContext) private var context
+    @Bindable var project: Project
+    /// Zu einem anderen gespeicherten Projekt wechseln (aus „Erweitert“).
+    var onSwitch: (Project) -> Void = { _ in }
+
+    @State private var path = NavigationPath()
+    @State private var showGuide = false
+    @State private var sheetStep: GuideStep?
+    @State private var notice: String?
+    @State private var pendingProposals = false
+
+    private var serverReady: Bool { AIServerConfig.current != nil }
+    private var hasRooms: Bool { !(project.programRooms ?? []).isEmpty }
+    private var hasIdeas: Bool { !(project.ideas ?? []).isEmpty }
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            List {
+                Section {
+                    SiteSketch(project: project)
+                        .frame(maxHeight: 220)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                }
+                proposalsSection
+                stepsSection
+                plansSection
+                Section {
+                    NavigationLink(value: HomeRoute.costs) { Label("Kosten im Detail", systemImage: "eurosign.circle") }
+                    NavigationLink(value: HomeRoute.advanced) { Label("Erweitert", systemImage: "slider.horizontal.3") }
+                    Button { showGuide = true } label: { Label("Einführung nochmal ansehen", systemImage: "questionmark.circle") }
+                } footer: {
+                    Text(versionLabel).frame(maxWidth: .infinity).padding(.top, 8)
+                }
+            }
+            .navigationTitle(project.name.isBlank ? "Mein Haus" : project.name)
+            .navigationDestination(for: HomeRoute.self) { route in
+                switch route {
+                case .proposals(let generate):
+                    IdeasView(project: project, startWith: generate ? "" : nil) { path = NavigationPath() }
+                case .quickProposals:
+                    CandidatesView(project: project) { path = NavigationPath() }
+                case .floorPlan(let variant):
+                    VariantEditorView(project: project, variant: variant)
+                case .costs:
+                    BudgetView(project: project)
+                case .advanced:
+                    AdvancedView(project: project, onSwitch: onSwitch)
+                }
+            }
+        }
+        .onAppear { if project.needsGuide { showGuide = true } }
+        .fullScreenCover(isPresented: $showGuide, onDismiss: {
+            if pendingProposals {
+                pendingProposals = false
+                startProposals()
+            }
+        }) {
+            GuideView(project: project) { start in
+                pendingProposals = start
+                showGuide = false
+            }
+        }
+        .sheet(item: $sheetStep) { StepSheet(step: $0, project: project) }
+        .alert("Das geht noch nicht", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(notice ?? "")
+        }
+    }
+
+    // MARK: Vorschläge
+
+    private var proposalsSection: some View {
+        Section {
+            Button(action: startProposals) {
+                VStack(spacing: 4) {
+                    Label("Grundriss-Vorschläge erstellen", systemImage: "wand.and.stars")
+                        .font(.headline)
+                    if let hint = proposalsHint {
+                        Text(hint).font(.caption)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            if hasIdeas {
+                NavigationLink(value: HomeRoute.proposals(generate: false)) {
+                    Label("Bisherige Vorschläge ansehen", systemImage: "square.stack")
+                }
+            }
+        } footer: {
+            Text("Aus euren Angaben entstehen mehrere unterschiedliche Grundrisse zum Vergleichen. Das dauert etwa eine Minute.")
+        }
+    }
+
+    private var proposalsHint: String? {
+        if !hasRooms { return "Zuerst Räume anlegen" }
+        if !serverReady { return "Der KI-Server ist nicht eingerichtet" }
+        return nil
+    }
+
+    private func startProposals() {
+        guard hasRooms else {
+            sheetStep = .rooms
+            return
+        }
+        let problems = PlanMapping.programProblems(for: project)
+        guard problems.isEmpty else {
+            notice = problems.joined(separator: "\n")
+            return
+        }
+        guard serverReady else {
+            notice = AIServerError.notConfigured.localizedDescription
+            return
+        }
+        path.append(HomeRoute.proposals(generate: true))
+    }
+
+    // MARK: Angaben
+
+    private var stepsSection: some View {
+        Section("Eure Angaben") {
+            ForEach(GuideStep.allCases) { step in
+                let status = project.status(of: step)
+                Button { sheetStep = step } label: {
+                    HStack(spacing: 12) {
+                        statusIcon(status)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(step.title).foregroundStyle(.primary)
+                            Text(status.text)
+                                .font(.subheadline)
+                                .foregroundStyle(isProblem(status) ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                    }
+                }
+                .accessibilityLabel("\(step.title): \(statusWord(status)), \(status.text)")
+                .accessibilityHint("Öffnet diesen Schritt zum Ändern")
+            }
+        }
+    }
+
+    private func isProblem(_ status: StepStatus) -> Bool {
+        if case .problem = status { return true }
+        return false
+    }
+
+    private func statusWord(_ status: StepStatus) -> String {
+        switch status {
+        case .done: "erledigt"
+        case .open: "noch offen"
+        case .problem: "passt nicht"
+        }
+    }
+
+    @ViewBuilder
+    private func statusIcon(_ status: StepStatus) -> some View {
+        switch status {
+        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .open: Image(systemName: "circle").foregroundStyle(.secondary)
+        case .problem: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        }
+    }
+
+    // MARK: Grundrisse
+
+    private var plansSection: some View {
+        Section {
+            let plans = project.currentFloorPlans
+            ForEach(plans) { variant in
+                NavigationLink(value: HomeRoute.floorPlan(variant)) {
+                    FloorPlanRow(project: project, variant: variant)
+                }
+                .swipeActions(edge: .leading) {
+                    Button("Kopie anlegen", systemImage: "plus.square.on.square") {
+                        _ = variant.duplicate(named: "\(variant.name) Kopie", in: context)
+                    }
+                    .tint(.blue)
+                }
+            }
+            .onDelete { offsets in
+                for index in offsets { context.delete(plans[index]) }
+            }
+            Button("Eigenen Grundriss zeichnen", systemImage: "pencil.and.ruler", action: addOwnPlan)
+        } header: {
+            Text("Meine Grundrisse")
+        } footer: {
+            if project.currentFloorPlans.isEmpty {
+                Text("Hier erscheinen die Vorschläge, die ihr mit „Diesen Grundriss nehmen“ auswählt.")
+            }
+        }
+    }
+
+    private func addOwnPlan() {
+        let variant = Variant(name: "Eigener Grundriss")
+        context.insert(variant)
+        variant.project = project
+        path.append(HomeRoute.floorPlan(variant))
+    }
+
+    private var versionLabel: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "HausPlaner \(version) (\(build)) · Testversion"
+    }
+}
+
+private struct FloorPlanRow: View {
+    let project: Project
+    let variant: Variant
+
+    var body: some View {
+        let costs = project.costs(for: variant)
+        let state = CostCalculator.state(total: costs.total, budget: project.budgetTotal, bufferPercent: project.bufferPercent)
+        HStack {
+            VStack(alignment: .leading) {
+                HStack {
+                    Text(variant.name).font(.headline)
+                    if variant.isFavorite {
+                        Image(systemName: "star.fill").foregroundStyle(.yellow).accessibilityLabel("Favorit")
+                    }
+                }
+                Text("\(PromptBuilder.format(costs.livingArea)) m² · \(variant.rooms?.count ?? 0) Räume")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(PromptBuilder.formatEuro(costs.total))
+                .monospacedDigit()
+                .foregroundStyle(state.color)
+        }
+    }
+}
+
+extension CostCalculator.BudgetState {
+    var color: Color {
+        switch self {
+        case .ok: .green
+        case .tight: .orange
+        case .over: .red
+        }
+    }
+}

@@ -67,7 +67,8 @@ struct BudgetView: View {
                 Text("Zum Beispiel Grundstückspreis, Notar, Grunderwerbsteuer, Hausanschlüsse oder ein Angebot für den Carport.")
             }
         }
-        .navigationTitle("Budget")
+        .navigationTitle("Kosten im Detail")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
