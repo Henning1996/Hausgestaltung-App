@@ -134,6 +134,7 @@ enum PlanMapping {
             context.insert(room)
             variant.rooms?.append(room)
         }
+        _ = variant.regenerateOpenings(project: project, context: context)
         return variant
     }
 }

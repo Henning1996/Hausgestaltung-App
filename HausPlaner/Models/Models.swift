@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import SwiftData
 
@@ -96,6 +97,12 @@ final class Variant {
     @Relationship(deleteRule: .cascade, inverse: \OutdoorArea.variant)
     var outdoorAreas: [OutdoorArea]? = []
 
+    @Relationship(deleteRule: .cascade, inverse: \Opening.variant)
+    var openings: [Opening]? = []
+
+    /// `true`, sobald Türen und Fenster einmal automatisch geplant wurden.
+    var openingsGenerated: Bool = false
+
     init(name: String) {
         self.name = name
     }
@@ -122,8 +129,11 @@ final class Variant {
         for old in oldRooms { if let id = old.programID, !id.isEmpty, linked[old.name] == nil { linked[old.name] = id } }
         for room in oldRooms { context.delete(room) }
         for area in outdoorAreas ?? [] { context.delete(area) }
+        for opening in openings ?? [] { context.delete(opening) }
         rooms = []
         outdoorAreas = []
+        openings = []
+        openingsGenerated = false
         for dto in plan.rooms {
             let room = Room(name: dto.name, type: RoomType(lenient: dto.type), x: dto.x, y: dto.y, width: dto.width, depth: dto.depth, floor: dto.floor ?? 0)
             room.programID = linked.removeValue(forKey: dto.name)
@@ -145,6 +155,12 @@ final class Variant {
         context.insert(copy)
         copy.project = project
         copy.notes = notes
+        copy.openingsGenerated = openingsGenerated
+        for source in openings ?? [] {
+            let opening = Opening(spec: source.spec, floor: source.floor)
+            context.insert(opening)
+            copy.openings?.append(opening)
+        }
         for source in rooms ?? [] {
             let room = Room(name: source.name, type: source.type, x: source.x, y: source.y, width: source.width, depth: source.depth, floor: source.floor)
             room.programID = source.programID
@@ -190,6 +206,46 @@ final class Room {
     }
 
     var area: Double { width * depth }
+}
+
+/// Tür, Durchgang oder Fenster einer Variante; Maße in Metern, Mittelpunkt in Lagekoordinaten.
+@Model
+final class Opening {
+    var kindRaw: String = OpeningKind.window.rawValue
+    var floor: Int = 0
+    var x: Double = 0
+    var y: Double = 0
+    var axisRaw: String = Axis.horizontal.rawValue
+    var width: Double = 1.0
+    var swingSign: Int = 1
+    var hingeAtStart: Bool = true
+    var variant: Variant?
+
+    init(spec: OpeningSpec, floor: Int) {
+        self.kindRaw = spec.kind.rawValue
+        self.floor = floor
+        self.x = Double(spec.center.x)
+        self.y = Double(spec.center.y)
+        self.axisRaw = spec.axis.rawValue
+        self.width = Double(spec.width)
+        self.swingSign = spec.swingSign
+        self.hingeAtStart = spec.hingeAtStart
+    }
+
+    var kind: OpeningKind {
+        get { OpeningKind(rawValue: kindRaw) ?? .window }
+        set { kindRaw = newValue.rawValue }
+    }
+
+    var axis: Axis {
+        get { Axis(rawValue: axisRaw) ?? .horizontal }
+        set { axisRaw = newValue.rawValue }
+    }
+
+    var spec: OpeningSpec {
+        OpeningSpec(kind: kind, center: CGPoint(x: x, y: y), axis: axis, width: CGFloat(width),
+                    swingSign: swingSign, hingeAtStart: hingeAtStart)
+    }
 }
 
 @Model

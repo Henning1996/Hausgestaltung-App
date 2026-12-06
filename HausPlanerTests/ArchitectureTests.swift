@@ -1,5 +1,6 @@
 import XCTest
 import CoreGraphics
+import SwiftData
 @testable import HausPlaner
 
 final class ArchitectureTests: XCTestCase {
@@ -348,5 +349,120 @@ final class ArchitectureTests: XCTestCase {
         let r = room("w", 0, 0, 5, 4, type: .bedroom)
         let o = [door(x: 1.0, y: 4, swing: -1)]
         XCTAssertEqual(FurnitureLayout.items(for: r, openings: o), FurnitureLayout.items(for: r, openings: o))
+    }
+
+    // MARK: - Öffnungen speichern (Task 4)
+
+    private func makeContext() throws -> ModelContext {
+        let container = try ModelContainer(
+            for: Project.self, Variant.self, Room.self, OutdoorArea.self, CostItem.self, ProgramRoom.self, ProgramRelation.self, Opening.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        return ModelContext(container)
+    }
+
+    private func houseVariant(_ context: ModelContext) -> (Project, Variant) {
+        let project = Project(name: "P")
+        context.insert(project)
+        let variant = Variant(name: "V")
+        context.insert(variant)
+        variant.project = project
+        for (name, type, x, w) in [("Diele", RoomType.hallway, 0.0, 3.0), ("Wohnen", RoomType.living, 3.0, 5.0)] {
+            let r = Room(name: name, type: type, x: x, y: 0, width: w, depth: 4)
+            r.programID = name.lowercased()
+            context.insert(r)
+            variant.rooms?.append(r)
+        }
+        return (project, variant)
+    }
+
+    func testOldVariantDefaults() throws {
+        let context = try makeContext()
+        let variant = Variant(name: "V")
+        context.insert(variant)
+        XCTAssertEqual(variant.openings?.count, 0)
+        XCTAssertFalse(variant.openingsGenerated)
+    }
+
+    func testRegenerateCreatesOpeningsAndSetsFlag() throws {
+        let context = try makeContext()
+        let (project, variant) = houseVariant(context)
+        let plan = variant.regenerateOpenings(project: project, context: context)
+        XCTAssertFalse(plan.openings.isEmpty)
+        XCTAssertTrue(variant.openingsGenerated)
+        let count = variant.openings?.count ?? 0
+        XCTAssertEqual(count, plan.openings.count)
+        XCTAssertTrue((variant.openings ?? []).contains { $0.kind == .entrance })
+        _ = variant.regenerateOpenings(project: project, context: context)
+        XCTAssertEqual(variant.openings?.count, count)
+    }
+
+    func testDuplicateCopiesOpenings() throws {
+        let context = try makeContext()
+        let (project, variant) = houseVariant(context)
+        _ = variant.regenerateOpenings(project: project, context: context)
+        let copy = variant.duplicate(named: "K", in: context)
+        XCTAssertEqual(copy.openings?.count, variant.openings?.count)
+        XCTAssertTrue(copy.openingsGenerated)
+        XCTAssertFalse((copy.openings ?? []).isEmpty)
+    }
+
+    func testApplyClearsOpenings() throws {
+        let context = try makeContext()
+        let (project, variant) = houseVariant(context)
+        _ = variant.regenerateOpenings(project: project, context: context)
+        variant.apply(FloorPlanExchange(rooms: [], outdoor: nil, notes: nil), in: context)
+        XCTAssertEqual(variant.openings?.count, 0)
+        XCTAssertFalse(variant.openingsGenerated)
+    }
+
+    func testMakeVariantPlacesOpenings() throws {
+        let context = try makeContext()
+        let project = Project(name: "P")
+        context.insert(project)
+        for (id, name, type) in [("diele", "Diele", RoomType.hallway), ("wohnen", "Wohnen", .living)] {
+            let r = ProgramRoom(roomID: id, name: name, type: type)
+            context.insert(r)
+            project.programRooms?.append(r)
+        }
+        let layout = PlanLayout(rooms: [
+            PlanPlacedRoom(id: "diele", xMm: 0, yMm: 0, widthMm: 3000, depthMm: 4000, storey: 0),
+            PlanPlacedRoom(id: "wohnen", xMm: 3000, yMm: 0, widthMm: 5000, depthMm: 4000, storey: 0)])
+        let variant = PlanMapping.makeVariant(from: layout, project: project, name: "K", context: context)
+        XCTAssertFalse((variant.openings ?? []).isEmpty)
+        XCTAssertTrue(variant.openingsGenerated)
+    }
+
+    func testMovedRoomDetachesOpening() throws {
+        let context = try makeContext()
+        let (project, variant) = houseVariant(context)
+        _ = variant.regenerateOpenings(project: project, context: context)
+        XCTAssertTrue(variant.detachedOpenings(floor: 0).isEmpty)
+        let wohnen = (variant.rooms ?? []).first { $0.programID == "wohnen" }!
+        wohnen.y += 1
+        let detached = variant.detachedOpenings(floor: 0)
+        XCTAssertFalse(detached.isEmpty)
+        XCTAssertTrue(detached.contains { $0.kind == .window })
+        _ = variant.regenerateOpenings(project: project, context: context)
+        XCTAssertTrue(variant.detachedOpenings(floor: 0).isEmpty)
+    }
+
+    func testDrawingFromLayoutHasWallsAndOpenings() {
+        let layout = PlanLayout(rooms: [
+            PlanPlacedRoom(id: "diele", xMm: 0, yMm: 0, widthMm: 3000, depthMm: 4000, storey: 0),
+            PlanPlacedRoom(id: "wohnen", xMm: 3000, yMm: 0, widthMm: 5000, depthMm: 4000, storey: 0)])
+        let program = PlanProgram(
+            plot: PlanPlot(widthMm: 20000, depthMm: 30000, northDegrees: 0),
+            envelope: PlanRect(xMm: 0, yMm: 0, widthMm: 8000, depthMm: 4000),
+            rooms: [
+                PlanRoomRequirement(id: "diele", name: "Diele", type: "hallway", storey: 0, targetAreaM2: 12, areaTolerancePct: 10, minWidthMm: 1000, priority: "required"),
+                PlanRoomRequirement(id: "wohnen", name: "Wohnen", type: "living", storey: 0, targetAreaM2: 20, areaTolerancePct: 10, minWidthMm: 2000, priority: "required")],
+            relationships: [])
+        let drawing = PlanDrawing.make(layout: layout, program: program, northDegrees: 0, showFurniture: true)
+        XCTAssertFalse(drawing.walls.isEmpty)
+        XCTAssertTrue(drawing.openings.contains { $0.kind == .entrance })
+        XCTAssertFalse(drawing.furniture.isEmpty)
+        XCTAssertEqual(drawing.bounds, CGRect(x: 0, y: 0, width: 8, height: 4))
+        let plain = PlanDrawing.make(layout: layout, program: program, northDegrees: 0, showFurniture: false)
+        XCTAssertTrue(plain.furniture.isEmpty)
     }
 }

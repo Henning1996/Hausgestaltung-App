@@ -9,7 +9,7 @@ struct PlanRoom: Equatable {
 }
 
 enum WallKind { case exterior, interior }
-enum Axis { case horizontal, vertical }
+enum Axis: String { case horizontal, vertical }
 
 struct WallSegment: Equatable {
     var start: CGPoint
