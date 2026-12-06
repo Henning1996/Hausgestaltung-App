@@ -85,6 +85,8 @@ class GardenMetrics(ApiModel):
 class GardenResult(ApiModel):
     placed: list[Placed]
     unplaced: list[str]
+    # Hinweise in Alltagssprache, z. B. wenn etwas auf einer anderen Seite liegt als gewünscht.
+    notes: list[str] = []
     metrics: GardenMetrics
 
 
@@ -115,6 +117,10 @@ DEFAULT_NAMES = {
     GardenKind.PLAY: "Spielfläche", GardenKind.SHED: "Gartenhaus",
     GardenKind.CARPORT: "Carport", GardenKind.GARAGE: "Garage",
 }
+
+
+_SIDE_WORDS = {Direction.N: "im Norden", Direction.E: "im Osten",
+               Direction.S: "im Süden", Direction.W: "im Westen"}
 
 
 class _Grid:
@@ -203,6 +209,7 @@ def place(site: GardenSite, elements: list[GardenElement]) -> GardenResult:
     terraces: list[tuple[int, int, int, int]] = []
     placed: list[tuple[int, Placed]] = []
     unplaced: list[tuple[int, str]] = []
+    notes: list[str] = []
 
     indexed = sorted(enumerate(elements), key=lambda item: (ORDER.index(item[1].kind), item[0]))
     for index, element in indexed:
@@ -236,8 +243,10 @@ def place(site: GardenSite, elements: list[GardenElement]) -> GardenResult:
                         if drive:
                             continue
                         cost += _side_penalty(side, cx, cy, hb)
-                        front = _front_cells(grid, site.street_side, hb, x0, y0, x1, y1)
-                        if front:
+                        # Vorgarten meiden – außer die Fläche soll ausdrücklich zur Straßenseite.
+                        if side != site.street_side and _front_cells(
+                            grid, site.street_side, hb, x0, y0, x1, y1
+                        ):
                             cost += FRONT_GARDEN_PENALTY
                     if kind == GardenKind.TERRACE:
                         # Kontakt zum Haus je Terrassenseite: Die Terrasse liegt auf der Gegenseite.
@@ -250,7 +259,8 @@ def place(site: GardenSite, elements: list[GardenElement]) -> GardenResult:
                         if lengths[at] < MIN_TERRACE_CONTACT_MM // GRID_MM:
                             continue
                         cost = FRONT_GARDEN_PENALTY if cost >= FRONT_GARDEN_PENALTY else 0.0
-                        if side is not None and at != side:
+                        wrong = side is not None and at != side
+                        if wrong:
                             cost += WRONG_SIDE_PENALTY
                         cost -= lengths[at]
                         if room is not None:
@@ -261,13 +271,19 @@ def place(site: GardenSite, elements: list[GardenElement]) -> GardenResult:
                         cost += min(abs(cx - (t[0] + t[2]) / 2) + abs(cy - (t[1] + t[3]) / 2) for t in terraces)
                     elif kind in (GardenKind.SHED, GardenKind.BED):
                         cost += min(x0, grid.w - x1) + min(y0, grid.d - y1)
+                    if kind != GardenKind.TERRACE:
+                        wrong = not on_driveway and _side_penalty(side, cx, cy, hb) > 0
                     key = (cost, y0, x0, w)
                     if best is None or key < best[0]:
-                        best = (key, x0, y0, x1, y1)
+                        best = (key, x0, y0, x1, y1, wrong)
         if best is None:
             unplaced.append((index, name))
             continue
-        _, x0, y0, x1, y1 = best
+        _, x0, y0, x1, y1, wrong = best
+        if wrong and element.side is not None:
+            notes.append(
+                f"„{name}“ liegt nicht {_SIDE_WORDS[element.side]} wie gedacht – dort ist zu wenig Platz."
+            )
         gap = 1 if kind == GardenKind.POOL else 0
         grid.fill("placed", x0 - gap, y0 - gap, x1 + gap, y1 + gap)
         if kind in SEALED:
@@ -284,6 +300,7 @@ def place(site: GardenSite, elements: list[GardenElement]) -> GardenResult:
     return GardenResult(
         placed=[p for _, p in sorted(placed, key=lambda item: item[0])],
         unplaced=[n for _, n in sorted(unplaced)],
+        notes=notes,
         metrics=GardenMetrics(
             sealed_m2=round(float(sealed), 2), sealed_share=share,
             green_m2=round(plot_m2 - float(sealed), 2),

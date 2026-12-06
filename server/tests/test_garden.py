@@ -138,3 +138,22 @@ def test_north_rotation_moves_the_wanted_side():
     s = site(plot={"widthMm": 19000, "depthMm": 25000, "northDegrees": 90})
     (terrace,) = by_kind(place(s, [el("terrace", side="N", size="small")]), "terrace")
     assert terrace.rect.x_mm == 14000
+
+
+def test_wanted_street_side_beats_the_front_garden_rule():
+    # Haus hinten auf dem Grundstück: Der Garten liegt zur Straße (Süden).
+    back = site(house=[{"id": "wohnen", "name": "Wohnen", "type": "living", "xMm": 5000, "yMm": 3000, "widthMm": 9000, "depthMm": 9500}],
+                driveway={"xMm": 1000, "yMm": 10000, "widthMm": 3000, "depthMm": 15000})
+    result = place(back, [el("terrace", side="S", roomId="wohnen", size="large"), el("pool", side="S")])
+    terrace, pool = by_kind(result, "terrace")[0].rect, by_kind(result, "pool")[0].rect
+    assert terrace.y_mm == 12500
+    assert pool.y_mm >= 12500
+    assert result.notes == []
+
+
+def test_note_when_the_wanted_side_has_no_room():
+    back = site(house=[{"id": "wohnen", "name": "Wohnen", "type": "living", "xMm": 5000, "yMm": 3000, "widthMm": 9000, "depthMm": 9500}],
+                driveway=None)
+    result = place(back, [el("terrace", name="Schattenplatz", side="N", size="medium")])
+    assert len(by_kind(result, "terrace")) == 1
+    assert result.notes == ["„Schattenplatz“ liegt nicht im Norden wie gedacht – dort ist zu wenig Platz."]
