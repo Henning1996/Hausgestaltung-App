@@ -166,6 +166,7 @@ def _build_model(
     fixed: Mapping[str, GridRect] = _NO_FIXED,
     near: Mapping[str, GridRect] = _NO_FIXED,
     connected: bool = True,
+    fill: bool = False,
 ) -> tuple[cp_model.CpModel, list[_RoomVars]]:
     model = cp_model.CpModel()
     rooms: list[_RoomVars] = []
@@ -229,8 +230,22 @@ def _build_model(
 
     by_id = {r.req.id: r for r in rooms}
     wall = math.ceil(MIN_SHARED_WALL_MM / grid_mm)
-    if connected:
-        cut_area = sum(cw * cd for _, _, cw, cd in cutouts)
+    cut_area = sum(cw * cd for _, _, cw, cd in cutouts)
+    if fill:
+        # Räume überlappen weder einander noch die Aussparungen: Stimmt die Flächensumme,
+        # ist die Hausform lückenlos gefüllt – der Umriss ist genau die gewählte Form
+        # (und damit zusammenhängend, ohne Versprünge).
+        areas = []
+        for r in rooms:
+            opts = options[r.req.id]
+            area = model.new_int_var(0, env_w * env_d, f"area_{r.req.id}")
+            model.add_allowed_assignments(
+                [r.w, r.d, area], sorted({(w, d, w * d) for w, d, _ in opts})
+            ).only_enforce_if(r.present)
+            model.add(area == 0).only_enforce_if(r.present.Not())
+            areas.append(area)
+        model.add(sum(areas) == env_w * env_d - cut_area)
+    elif connected:
         # Beim Überarbeiten zählt Nähe zum Vorlayout mehr als Kompaktheit (nur ein Fünftel).
         objective.extend(_connect_rooms(model, rooms, wall, env_w, env_d, cut_area,
                                         weight=5 if near else 1))
@@ -437,10 +452,12 @@ def solve(
     near: Layout | None = None,
     min_diff: int | None = None,
     storey: int = 0,
+    fill: bool = False,
 ) -> SolveResult:
     """`cutouts` und `fixed` in absoluten Grundstücks-mm. `near`: Vorlayout, dem
     Kandidat 1 möglichst nahe kommen soll. `min_diff`: so viele Räume müssen sich
-    zwischen Kandidaten unterscheiden (Standard: ein Drittel der Räume)."""
+    zwischen Kandidaten unterscheiden (Standard: ein Drittel der Räume). `fill`: die Räume
+    müssen die Hausform lückenlos füllen (sonst ist die Lösung unzulässig)."""
     skipped = [r.id for r in program.rooms if r.storey != storey]
     has_stairs = any(r.type == RoomType.STAIRS for r in program.rooms)
     skipped_note = (
@@ -582,6 +599,7 @@ def solve(
         facade=facade,
         fixed=fixed_grid,
         near=near_grid,
+        fill=fill,
     )
     if min_diff is None:
         min_diff = math.ceil(len(rooms) / 3)
@@ -702,3 +720,22 @@ def solve(
             "1 Kandidat gefunden." if len(found) == 1 else f"{len(found)} Kandidaten gefunden."
         )
     return SolveResult(status=SolveStatus.OK, candidates=found, message=message + skipped_note)
+
+
+def solve_filled(
+    program: RoomProgram, *, time_limit_s: float, fallback_s: float | None = None, **options
+) -> SolveResult:
+    """Erst der Versuch, die Hausform lückenlos zu füllen (dann ist der Umriss genau die
+    gewählte Form, ohne Versprünge). Klappt das nicht, die bisherige Suche, in der Lücken
+    nur Kosten sind. `fallback_s`: Zeit für den zweiten Anlauf (Standard: wie der erste)."""
+    started = time.monotonic()
+    result = solve(program, time_limit_s=time_limit_s, fill=True, **options)
+    if result.status == SolveStatus.OK and result.candidates:
+        return result
+    if fallback_s is None:
+        fallback_s = time_limit_s
+    else:
+        fallback_s -= time.monotonic() - started
+    if fallback_s <= MIN_RUN_S:
+        return result
+    return solve(program, time_limit_s=fallback_s, **options)

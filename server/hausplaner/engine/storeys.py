@@ -3,7 +3,7 @@ Die Treppe liegt oben genau über der Treppe unten; die Räume oben füllen den 
 
 from collections.abc import Mapping, Sequence
 
-from hausplaner.engine.solver import Candidate, SolveStatus, solve
+from hausplaner.engine.solver import Candidate, SolveStatus, solve_filled
 from hausplaner.engine.validate import validate
 from hausplaner.model.schema import (
     Layout,
@@ -130,8 +130,9 @@ def add_upper(
         "relationships": [r for r in program.relationships if r.from_id in ids and r.to_id in ids],
     })
     stair_rect = Rect(x_mm=stair.x_mm, y_mm=stair.y_mm, width_mm=stair.width_mm, depth_mm=stair.depth_mm)
-    result = solve(
-        sub, candidates=1, grid_mm=grid_mm, time_limit_s=time_limit_s, storey=1,
+    result = solve_filled(
+        sub, candidates=1, grid_mm=grid_mm, time_limit_s=time_limit_s / 2,
+        fallback_s=time_limit_s, storey=1,
         cutouts=holes, fixed={stair_req.id: stair_rect}, near=near,
     )
     if result.status != SolveStatus.OK or not result.candidates:

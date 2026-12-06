@@ -249,6 +249,48 @@ def _scaled(concept: Concept, factor: float) -> tuple[int, int, list[ConceptRect
     return width, depth, cutouts
 
 
+def fit_to_program(concept: Concept, program: RoomProgram) -> Concept:
+    """Die Hausform mit gleicher Gestalt so skaliert, dass ihre Fläche möglichst genau der
+    Erdgeschossfläche entspricht (nie kleiner). Nur so können die Räume die Form lückenlos
+    füllen – eine zu große Hülle lässt Lücken am Rand und damit unnötige Ecken."""
+    ground_mm2 = ground_area_m2(program) * 1e6
+    if ground_mm2 <= 0:
+        return concept
+    best: tuple[float, float, int, int, list[ConceptRect]] | None = None
+    for step in range(120, 261):
+        factor = step / 200
+        base_w, base_d, base_cuts = _scaled(concept, factor)
+        # Das 50-cm-Raster ist grob: Breite und Tiefe zusätzlich einzeln um einen Schritt.
+        for dw in (-GRID_MM, 0, GRID_MM):
+            for dd in (-GRID_MM, 0, GRID_MM):
+                width, depth = base_w + dw, base_d + dd
+                if min(width, depth) < 2 * GRID_MM:
+                    continue
+                cutouts = [
+                    c.model_copy(update={
+                        "x_mm": 0 if c.x_mm == 0 else max(0, width - c.width_mm),
+                        "y_mm": 0 if c.y_mm == 0 else max(0, depth - c.depth_mm),
+                    }) if (c.x_mm == 0 or c.x_mm + c.width_mm == base_w)
+                    and (c.y_mm == 0 or c.y_mm + c.depth_mm == base_d) else c
+                    for c in base_cuts
+                ]
+                if any(c.x_mm + c.width_mm > width or c.y_mm + c.depth_mm > depth
+                       or c.width_mm >= width or c.depth_mm >= depth for c in cutouts):
+                    continue
+                net = _net_mm2(width, depth, cutouts)
+                if net < ground_mm2:
+                    continue
+                key = (net, abs(factor - 1) + (abs(dw) + abs(dd)) / GRID_MM)
+                if best is None or key < best[:2]:
+                    best = (*key, width, depth, cutouts)
+    if best is None:
+        return concept
+    _, _, width, depth, cutouts = best
+    return concept.model_copy(update={
+        "envelope_width_mm": width, "envelope_depth_mm": depth, "cutouts": cutouts,
+    })
+
+
 def adapt_to_program(concept: Concept, program: RoomProgram) -> tuple[Concept, bool]:
     """Passt ein Konzept an ein geändertes Raumprogramm an: Bezüge auf Räume, die es nicht mehr
     gibt, fallen weg; passt die Hülle nicht mehr zur Erdgeschossfläche (zu klein oder viel zu

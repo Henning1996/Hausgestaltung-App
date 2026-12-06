@@ -27,6 +27,7 @@ from hausplaner.engine.concept import (
     ConceptError,
     ResolvedConcept,
     adapt_to_program,
+    fit_to_program,
     check_concept,
     extract_json,
     parse_concepts,
@@ -37,7 +38,7 @@ from hausplaner.engine.concept import (
 )
 from hausplaner.engine.geometry import contains, overlap_area_mm2
 from hausplaner.engine.storeys import add_upper
-from hausplaner.engine.solver import Candidate, SolveStatus, solve
+from hausplaner.engine.solver import Candidate, SolveStatus, solve, solve_filled
 from hausplaner.engine.validate import validate
 from hausplaner.fixtures import FIXTURE_IDS, load_fixture
 from hausplaner.model.schema import ApiModel, Layout, Rect, RoomProgram, Usage
@@ -541,11 +542,21 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             if len(resolved) >= req.count:
                 break
             try:
-                resolved.append(
-                    resolve(concept, req.program, anchor=req.program.envelope, keep_position=False)
+                item = resolve(
+                    concept, req.program, anchor=req.program.envelope, keep_position=False
                 )
             except ConceptError as exc:
                 dropped.append(f"Idee „{concept.title}“ verworfen: {exc}")
+                continue
+            # Hülle passgenau zur Erdgeschossfläche: Dann füllen die Räume die Form ganz.
+            try:
+                item = resolve(
+                    fit_to_program(concept, req.program), req.program,
+                    anchor=req.program.envelope, keep_position=False,
+                )
+            except ConceptError:
+                pass
+            resolved.append(item)
 
         deadline = started + limits.concepts_total_s
         gate = asyncio.Semaphore(MAX_PARALLEL_SOLVES)
@@ -560,8 +571,9 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                         envelope=item.envelope, cutouts=item.cutouts,
                     )
                 result = await asyncio.to_thread(
-                    solve, item.program, candidates=1,
+                    solve_filled, item.program, candidates=1,
                     time_limit_s=min(CONCEPT_SOLVE_S, remaining),
+                    fallback_s=min(2 * CONCEPT_SOLVE_S, remaining),
                     cutouts=item.cutouts, facade=item.facade,
                 )
                 ok = result.status == SolveStatus.OK and result.candidates
@@ -680,8 +692,9 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             )
         else:
             result = await asyncio.to_thread(
-                solve, resolved.program, candidates=REFINE_PROPOSALS,
-                time_limit_s=min(REFINE_SOLVE_S, remaining),
+                solve_filled, resolved.program, candidates=REFINE_PROPOSALS,
+                time_limit_s=min(REFINE_SOLVE_S / 2, remaining),
+                fallback_s=min(REFINE_SOLVE_S, remaining),
                 cutouts=resolved.cutouts, facade=resolved.facade,
                 fixed=pinned, near=req.layout, min_diff=REFINE_MIN_DIFF,
             )

@@ -1,0 +1,590 @@
+{
+ "program": {
+  "schemaVersion": "1.0",
+  "plot": {
+   "widthMm": 19000,
+   "depthMm": 25000,
+   "northDegrees": 0
+  },
+  "envelope": {
+   "xMm": 5000,
+   "yMm": 8000,
+   "widthMm": 9000,
+   "depthMm": 9500
+  },
+  "rooms": [
+   {
+    "id": "wohnen",
+    "name": "Wohnen",
+    "type": "living",
+    "storey": 0,
+    "targetAreaM2": 23,
+    "areaTolerancePct": 10,
+    "minWidthMm": 3500,
+    "priority": "required"
+   },
+   {
+    "id": "essen",
+    "name": "Essen",
+    "type": "dining",
+    "storey": 0,
+    "targetAreaM2": 11.5,
+    "areaTolerancePct": 10,
+    "minWidthMm": 2500,
+    "priority": "required"
+   },
+   {
+    "id": "kueche",
+    "name": "Küche",
+    "type": "kitchen",
+    "storey": 0,
+    "targetAreaM2": 10,
+    "areaTolerancePct": 10,
+    "minWidthMm": 2500,
+    "priority": "required"
+   },
+   {
+    "id": "diele",
+    "name": "Diele",
+    "type": "hallway",
+    "storey": 0,
+    "targetAreaM2": 8,
+    "areaTolerancePct": 10,
+    "minWidthMm": 1500,
+    "priority": "required"
+   },
+   {
+    "id": "wc",
+    "name": "WC",
+    "type": "wc",
+    "storey": 0,
+    "targetAreaM2": 2.5,
+    "areaTolerancePct": 20,
+    "minWidthMm": 1000,
+    "priority": "required"
+   },
+   {
+    "id": "hauswirtschaft",
+    "name": "Hauswirtschaft",
+    "type": "utility",
+    "storey": 0,
+    "targetAreaM2": 6.5,
+    "areaTolerancePct": 10,
+    "minWidthMm": 2000,
+    "priority": "required"
+   },
+   {
+    "id": "arbeiten",
+    "name": "Arbeiten",
+    "type": "office",
+    "storey": 0,
+    "targetAreaM2": 8,
+    "areaTolerancePct": 10,
+    "minWidthMm": 2000,
+    "priority": "required"
+   },
+   {
+    "id": "schlafen",
+    "name": "Schlafen",
+    "type": "bedroom",
+    "storey": 1,
+    "targetAreaM2": 13,
+    "areaTolerancePct": 10,
+    "minWidthMm": 2500,
+    "priority": "required"
+   },
+   {
+    "id": "kind-1",
+    "name": "Kind 1",
+    "type": "child",
+    "storey": 1,
+    "targetAreaM2": 10.5,
+    "areaTolerancePct": 10,
+    "minWidthMm": 2500,
+    "priority": "required"
+   },
+   {
+    "id": "kind-2",
+    "name": "Kind 2",
+    "type": "child",
+    "storey": 1,
+    "targetAreaM2": 10.5,
+    "areaTolerancePct": 10,
+    "minWidthMm": 2500,
+    "priority": "required"
+   },
+   {
+    "id": "bad",
+    "name": "Bad",
+    "type": "bath",
+    "storey": 1,
+    "targetAreaM2": 7.5,
+    "areaTolerancePct": 10,
+    "minWidthMm": 2000,
+    "priority": "required"
+   },
+   {
+    "id": "treppe",
+    "name": "Treppe",
+    "type": "stairs",
+    "storey": 0,
+    "targetAreaM2": 5,
+    "areaTolerancePct": 0,
+    "minWidthMm": 2000,
+    "priority": "required"
+   },
+   {
+    "id": "treppe-og",
+    "name": "Treppe",
+    "type": "stairs",
+    "storey": 1,
+    "targetAreaM2": 5,
+    "areaTolerancePct": 0,
+    "minWidthMm": 2000,
+    "priority": "required"
+   },
+   {
+    "id": "flur-og",
+    "name": "Flur oben",
+    "type": "hallway",
+    "storey": 1,
+    "targetAreaM2": 7,
+    "areaTolerancePct": 30,
+    "minWidthMm": 1000,
+    "priority": "required"
+   },
+   {
+    "id": "garage",
+    "name": "Garage",
+    "type": "garage",
+    "storey": 0,
+    "targetAreaM2": 21,
+    "areaTolerancePct": 15,
+    "minWidthMm": 3500,
+    "priority": "required"
+   }
+  ],
+  "relationships": [
+   {
+    "from": "treppe",
+    "to": "diele",
+    "type": "open_connection",
+    "priority": "required"
+   },
+   {
+    "from": "flur-og",
+    "to": "treppe-og",
+    "type": "open_connection",
+    "priority": "required"
+   },
+   {
+    "from": "flur-og",
+    "to": "schlafen",
+    "type": "adjacent",
+    "priority": "preferred"
+   },
+   {
+    "from": "flur-og",
+    "to": "kind-1",
+    "type": "adjacent",
+    "priority": "preferred"
+   },
+   {
+    "from": "flur-og",
+    "to": "kind-2",
+    "type": "adjacent",
+    "priority": "preferred"
+   },
+   {
+    "from": "flur-og",
+    "to": "bad",
+    "type": "adjacent",
+    "priority": "preferred"
+   }
+  ],
+  "budgetEur": 450000,
+  "shapes": [
+   "l"
+  ],
+  "entranceSide": "bottom",
+  "garageSide": "bottom"
+ },
+ "concepts": [
+  {
+   "title": "Breites L, Wohnen nach Südwest",
+   "idea": "Breiter Baukörper mit Aussparung im Nordosten. Garage und Diele mit Haustür liegen an der Südseite. Wohnen und Essen öffnen sich nach Süden und Westen. Küche und Treppe liegen im Norden, das Arbeitszimmer direkt an der Diele.",
+   "envelopeWidthMm": 12500,
+   "envelopeDepthMm": 9000,
+   "cutouts": [
+    {
+     "xMm": 9500,
+     "yMm": 0,
+     "widthMm": 3000,
+     "depthMm": 3000
+    }
+   ],
+   "facade": [
+    {
+     "roomId": "wohnen",
+     "side": "S",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "wohnen",
+     "side": "W",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "essen",
+     "side": "W",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "kueche",
+     "side": "N",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "treppe",
+     "side": "N",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "diele",
+     "side": "S",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "garage",
+     "side": "S",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "arbeiten",
+     "side": "E",
+     "priority": "preferred"
+    }
+   ],
+   "relationships": [
+    {
+     "from": "kueche",
+     "to": "essen",
+     "type": "open_connection",
+     "priority": "preferred"
+    },
+    {
+     "from": "essen",
+     "to": "wohnen",
+     "type": "open_connection",
+     "priority": "preferred"
+    },
+    {
+     "from": "garage",
+     "to": "hauswirtschaft",
+     "type": "adjacent",
+     "priority": "preferred"
+    },
+    {
+     "from": "diele",
+     "to": "wc",
+     "type": "adjacent",
+     "priority": "preferred"
+    },
+    {
+     "from": "diele",
+     "to": "arbeiten",
+     "type": "adjacent",
+     "priority": "preferred"
+    },
+    {
+     "from": "diele",
+     "to": "garage",
+     "type": "adjacent",
+     "priority": "preferred"
+    }
+   ]
+  },
+  {
+   "title": "Tiefes L, Wohnflügel im Westen",
+   "idea": "Tiefer Baukörper mit Aussparung im Nordosten. Der Wohnbereich erstreckt sich über die ganze Westseite von Süd bis Nord. Garage, Diele und Hauswirtschaft bilden die Südostzone. Treppe und Küche liegen in der Mitte und im Norden.",
+   "envelopeWidthMm": 9500,
+   "envelopeDepthMm": 12500,
+   "cutouts": [
+    {
+     "xMm": 6500,
+     "yMm": 0,
+     "widthMm": 3000,
+     "depthMm": 3500
+    }
+   ],
+   "facade": [
+    {
+     "roomId": "wohnen",
+     "side": "W",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "wohnen",
+     "side": "S",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "essen",
+     "side": "W",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "kueche",
+     "side": "N",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "garage",
+     "side": "S",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "diele",
+     "side": "S",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "hauswirtschaft",
+     "side": "E",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "arbeiten",
+     "side": "E",
+     "priority": "preferred"
+    }
+   ],
+   "relationships": [
+    {
+     "from": "kueche",
+     "to": "essen",
+     "type": "open_connection",
+     "priority": "preferred"
+    },
+    {
+     "from": "essen",
+     "to": "wohnen",
+     "type": "open_connection",
+     "priority": "preferred"
+    },
+    {
+     "from": "garage",
+     "to": "hauswirtschaft",
+     "type": "adjacent",
+     "priority": "preferred"
+    },
+    {
+     "from": "hauswirtschaft",
+     "to": "kueche",
+     "type": "adjacent",
+     "priority": "preferred"
+    },
+    {
+     "from": "diele",
+     "to": "wc",
+     "type": "adjacent",
+     "priority": "preferred"
+    },
+    {
+     "from": "diele",
+     "to": "garage",
+     "type": "adjacent",
+     "priority": "preferred"
+    }
+   ]
+  },
+  {
+   "title": "Kompaktes L um Südwest-Terrasse",
+   "idea": "Fast quadratischer Baukörper mit Aussparung im Südwesten als geschützte Terrasse. Wohnen und Essen umfassen die Terrasse. Garage und Diele liegen im Südosten an der Straße. Arbeiten und Treppe sind ruhig im Norden angeordnet.",
+   "envelopeWidthMm": 11000,
+   "envelopeDepthMm": 10500,
+   "cutouts": [
+    {
+     "xMm": 0,
+     "yMm": 6500,
+     "widthMm": 3000,
+     "depthMm": 4000
+    }
+   ],
+   "facade": [
+    {
+     "roomId": "wohnen",
+     "side": "S",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "wohnen",
+     "side": "W",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "essen",
+     "side": "S",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "arbeiten",
+     "side": "N",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "treppe",
+     "side": "N",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "garage",
+     "side": "S",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "diele",
+     "side": "S",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "kueche",
+     "side": "E",
+     "priority": "preferred"
+    }
+   ],
+   "relationships": [
+    {
+     "from": "kueche",
+     "to": "essen",
+     "type": "open_connection",
+     "priority": "preferred"
+    },
+    {
+     "from": "essen",
+     "to": "wohnen",
+     "type": "open_connection",
+     "priority": "preferred"
+    },
+    {
+     "from": "garage",
+     "to": "hauswirtschaft",
+     "type": "adjacent",
+     "priority": "preferred"
+    },
+    {
+     "from": "diele",
+     "to": "wc",
+     "type": "adjacent",
+     "priority": "preferred"
+    },
+    {
+     "from": "hauswirtschaft",
+     "to": "kueche",
+     "type": "adjacent",
+     "priority": "preferred"
+    },
+    {
+     "from": "diele",
+     "to": "arbeiten",
+     "type": "adjacent",
+     "priority": "preferred"
+    }
+   ]
+  },
+  {
+   "title": "Langes L, Garage im Westen",
+   "idea": "Langgestreckter Baukörper mit Aussparung im Nordosten. Garage und Hauswirtschaft liegen im Westen, die Diele zentral an der Südseite. Wohnen und Essen orientieren sich nach Süden und Osten zur Morgensonne. Küche und Arbeiten liegen im Norden.",
+   "envelopeWidthMm": 14000,
+   "envelopeDepthMm": 8000,
+   "cutouts": [
+    {
+     "xMm": 11000,
+     "yMm": 0,
+     "widthMm": 3000,
+     "depthMm": 3000
+    }
+   ],
+   "facade": [
+    {
+     "roomId": "wohnen",
+     "side": "S",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "wohnen",
+     "side": "E",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "essen",
+     "side": "E",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "kueche",
+     "side": "N",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "arbeiten",
+     "side": "N",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "garage",
+     "side": "S",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "garage",
+     "side": "W",
+     "priority": "preferred"
+    },
+    {
+     "roomId": "diele",
+     "side": "S",
+     "priority": "preferred"
+    }
+   ],
+   "relationships": [
+    {
+     "from": "kueche",
+     "to": "essen",
+     "type": "open_connection",
+     "priority": "preferred"
+    },
+    {
+     "from": "essen",
+     "to": "wohnen",
+     "type": "open_connection",
+     "priority": "preferred"
+    },
+    {
+     "from": "garage",
+     "to": "hauswirtschaft",
+     "type": "adjacent",
+     "priority": "preferred"
+    },
+    {
+     "from": "diele",
+     "to": "garage",
+     "type": "adjacent",
+     "priority": "preferred"
+    },
+    {
+     "from": "diele",
+     "to": "wc",
+     "type": "adjacent",
+     "priority": "preferred"
+    },
+    {
+     "from": "diele",
+     "to": "arbeiten",
+     "type": "adjacent",
+     "priority": "preferred"
+    }
+   ]
+  }
+ ]
+}
