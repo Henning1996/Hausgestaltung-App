@@ -57,11 +57,11 @@ final class IdeasModel {
         if state == .loading { state = .idle }
     }
 
-    private static func isCancellation(_ error: Error) -> Bool {
+    static func isCancellation(_ error: Error) -> Bool {
         error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 
-    private static func message(for error: Error) -> String {
+    static func message(for error: Error) -> String {
         let text = error.localizedDescription
         if text.contains("API-Schlüssel") { return "\(text)\n\(keyHint)" }
         return text

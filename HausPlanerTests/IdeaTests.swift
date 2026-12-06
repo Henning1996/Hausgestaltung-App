@@ -309,3 +309,138 @@ final class IdeasModelTests: XCTestCase {
         XCTAssertTrue(IdeaStore.latestBatch(of: project).isEmpty)
     }
 }
+
+@MainActor
+final class RefineModelTests: XCTestCase {
+    private func makeContext() throws -> ModelContext {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(
+            for: Project.self, Variant.self, Room.self, OutdoorArea.self, CostItem.self, ProgramRoom.self, ProgramRelation.self, Opening.self, IdeaRecord.self, IdeaStep.self,
+            configurations: config)
+        return ModelContext(container)
+    }
+
+    private let envelope = PlanRect(xMm: 0, yMm: 0, widthMm: 12000, depthMm: 10000)
+
+    private func candidate(_ x: Int) -> PlanCandidate {
+        PlanCandidate(
+            layout: PlanLayout(rooms: [PlanPlacedRoom(id: "wohnen", xMm: x, yMm: 0, widthMm: 5000, depthMm: 4000, storey: 0)]),
+            report: PlanReport(valid: true, results: [], metrics: PlanMetrics(totalRoomAreaM2: 20, envelopeAreaM2: 120, areaDeviationM2: 0)))
+    }
+
+    private func concept(_ title: String) -> PlanConcept {
+        PlanConcept(title: title, idea: "Idee", envelopeWidthMm: 12000, envelopeDepthMm: 10000, cutouts: [], facade: [], relationships: [])
+    }
+
+    private func response(_ xs: [Int], title: String = "Neu", explanation: String = "Küche nach Osten") -> PlanRefineResponse {
+        PlanRefineResponse(
+            concept: concept(title), explanation: explanation, envelope: envelope, cutouts: [],
+            status: xs.isEmpty ? .infeasible : .ok, candidates: xs.map(candidate),
+            message: xs.isEmpty ? "Das geht so nicht." : "", notes: ["Hinweis"],
+            usage: PlanUsage(inputTokens: 10, outputTokens: 5, provider: "fake", model: "m"))
+    }
+
+    private func makeIdea(_ context: ModelContext) -> (Project, IdeaRecord) {
+        let project = Project(name: "P")
+        context.insert(project)
+        let result = PlanConceptResult(concept: concept("Start"), status: .ok, candidate: candidate(0), message: "", envelope: envelope, cutouts: [])
+        let idea = IdeaStore.save(PlanConceptsResponse(results: [result], dropped: [], usage: PlanUsage(inputTokens: 1, outputTokens: 1, provider: "f", model: "m")), to: project, context: context)[0]
+        return (project, idea)
+    }
+
+    func testTogglePin() throws {
+        let context = try makeContext()
+        let (_, idea) = makeIdea(context)
+        let model = RefineModel(idea: idea)
+        model.togglePin("wohnen")
+        XCTAssertEqual(model.pinned, ["wohnen"])
+        model.togglePin("wohnen")
+        XCTAssertTrue(model.pinned.isEmpty)
+    }
+
+    func testRecomputeWithoutWishSendsEmptyWish() async throws {
+        let context = try makeContext()
+        let (project, idea) = makeIdea(context)
+        let model = RefineModel(idea: idea)
+        model.togglePin("wohnen")
+        model.wish = "   \n"
+        var sentWish: String?
+        var sentPinned: [String]?
+        await model.recompute(project: project, context: context) { _, _, _, _, pinned, wish, _ in
+            sentWish = wish
+            sentPinned = pinned
+            return self.response([100, 200])
+        }
+        XCTAssertEqual(sentWish, "")
+        XCTAssertEqual(sentPinned, ["wohnen"])
+    }
+
+    func testRecomputeStoresStepAndSelectsFirst() async throws {
+        let context = try makeContext()
+        let (project, idea) = makeIdea(context)
+        let model = RefineModel(idea: idea)
+        model.wish = "Küche nach Osten"
+        await model.recompute(project: project, context: context) { _, _, _, _, _, _, _ in self.response([100, 200]) }
+        XCTAssertEqual(idea.steps?.count, 1)
+        XCTAssertEqual(idea.steps?.first?.wish, "Küche nach Osten")
+        XCTAssertEqual(model.proposals.count, 2)
+        XCTAssertEqual(model.selected, 0)
+        XCTAssertEqual(model.explanation, "Küche nach Osten")
+        XCTAssertEqual(model.notes, ["Hinweis"])
+        XCTAssertEqual(model.usage?.displayText, "Verbrauch: 15 Tokens")
+        XCTAssertEqual(model.state, .idle)
+        model.choose(1)
+        XCTAssertEqual(model.selected, 1)
+        XCTAssertEqual(idea.steps?.first?.chosenIndex, 1)
+        XCTAssertEqual(IdeaStore.current(of: idea)?.layout, candidate(200).layout)
+        XCTAssertEqual(model.currentLayout, candidate(200).layout)
+    }
+
+    func testInfeasibleKeepsPreviousState() async throws {
+        let context = try makeContext()
+        let (project, idea) = makeIdea(context)
+        let model = RefineModel(idea: idea)
+        let before = model.currentLayout
+        await model.recompute(project: project, context: context) { _, _, _, _, _, _, _ in self.response([]) }
+        XCTAssertEqual(model.state, .failed("Das geht so nicht."))
+        XCTAssertTrue((idea.steps ?? []).isEmpty)
+        XCTAssertEqual(model.currentLayout, before)
+        XCTAssertEqual(model.currentConcept?.title, "Start")
+        XCTAssertTrue(model.proposals.isEmpty)
+    }
+
+    func testRestoreOlderStepThenRecomputeAppends() async throws {
+        let context = try makeContext()
+        let (project, idea) = makeIdea(context)
+        let model = RefineModel(idea: idea)
+        model.togglePin("wohnen")
+        await model.recompute(project: project, context: context) { _, _, _, _, _, _, _ in self.response([100, 200], title: "Eins") }
+        model.togglePin("wohnen")
+        await model.recompute(project: project, context: context) { _, _, _, _, _, _, _ in self.response([300, 400], title: "Zwei") }
+        XCTAssertEqual(idea.steps?.count, 2)
+        let first = try XCTUnwrap((idea.steps ?? []).min { $0.createdAt < $1.createdAt })
+        model.restore(step: first)
+        XCTAssertEqual(model.pinned, ["wohnen"])
+        XCTAssertEqual(model.currentLayout, candidate(100).layout)
+        XCTAssertEqual(model.currentConcept?.title, "Eins")
+        var sentX: Int?
+        await model.recompute(project: project, context: context) { _, concept, _, layout, _, _, _ in
+            sentX = layout.rooms.first?.xMm
+            XCTAssertEqual(concept.title, "Eins")
+            return self.response([500])
+        }
+        XCTAssertEqual(sentX, 100)
+        XCTAssertEqual(idea.steps?.count, 3)
+    }
+
+    func testRoomHitTest() {
+        let layout = candidate(0).layout
+        let size = CGSize(width: 400, height: 400)
+        let hull = CGRect(x: 0, y: 0, width: 12, height: 10)
+        let t = ArchitecturalRenderer.fitTransform(for: hull, in: size)
+        let inside = CGPoint(x: 2.5, y: 2).applying(t)
+        XCTAssertEqual(RefineModel.roomID(at: inside, in: size, layout: layout, envelope: envelope), "wohnen")
+        let outside = CGPoint(x: 9, y: 8).applying(t)
+        XCTAssertNil(RefineModel.roomID(at: outside, in: size, layout: layout, envelope: envelope))
+    }
+}

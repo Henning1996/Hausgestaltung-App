@@ -1,0 +1,140 @@
+import CoreGraphics
+import Foundation
+import Observation
+import SwiftData
+
+/// Zustand und Ablauf von „Weiterentwickeln“: Räume festhalten, Wunsch, neu berechnen, Vorschläge, Schritte.
+@MainActor
+@Observable
+final class RefineModel {
+    enum State: Equatable {
+        case idle
+        case loading
+        case failed(String)
+    }
+
+    /// (Raumprogramm, Konzept, Hülle, Grundriss, festgehaltene Räume, Wunsch, Projektbrief) → Vorschläge; im Test ersetzbar.
+    typealias Client = (PlanProgram, PlanConcept, PlanRect, PlanLayout, [String], String, String) async throws -> PlanRefineResponse
+
+    let idea: IdeaRecord
+    private(set) var state: State = .idle
+    private(set) var usage: PlanUsage?
+    var pinned: Set<String> = []
+    var wish = ""
+    private(set) var proposals: [PlanCandidate] = []
+    private(set) var selected = 0
+    private(set) var notes: [String] = []
+    private(set) var explanation = ""
+    /// Ausgangslage für die nächste Berechnung.
+    private(set) var currentConcept: PlanConcept?
+    private(set) var currentEnvelope: PlanRect?
+    private(set) var currentCandidate: PlanCandidate?
+    /// Der Schritt, dessen Vorschläge gerade angezeigt werden.
+    private var activeStep: IdeaStep?
+    private var generation = 0
+
+    var currentLayout: PlanLayout? { currentCandidate?.layout }
+
+    init(idea: IdeaRecord) {
+        self.idea = idea
+        if let current = IdeaStore.currentCandidate(of: idea) {
+            currentConcept = current.concept
+            currentEnvelope = current.envelope
+            currentCandidate = current.candidate
+        }
+        if let last = Self.sortedSteps(of: idea).last { restore(step: last) }
+    }
+
+    static func sortedSteps(of idea: IdeaRecord) -> [IdeaStep] {
+        (idea.steps ?? []).enumerated().sorted {
+            ($0.element.createdAt, $0.offset) < ($1.element.createdAt, $1.offset)
+        }.map(\.element)
+    }
+
+    func togglePin(_ roomID: String) {
+        if pinned.contains(roomID) { pinned.remove(roomID) } else { pinned.insert(roomID) }
+    }
+
+    func recompute(project: Project, context: ModelContext, client: Client) async {
+        guard let concept = currentConcept, let envelope = currentEnvelope, let layout = currentLayout else {
+            state = .failed("Für diese Idee gibt es keinen Grundriss zum Weiterentwickeln.")
+            return
+        }
+        generation += 1
+        let mine = generation
+        state = .loading
+        let program = PlanMapping.program(for: project)
+        let brief = IdeaStore.briefText(for: project)
+        let sentWish = wish.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sentPinned = pinned.sorted()
+        do {
+            let response = try await client(program, concept, envelope, layout, sentPinned, sentWish, brief)
+            guard mine == generation, !Task.isCancelled else { return }
+            guard let step = IdeaStore.addStep(response, wish: sentWish, pinned: sentPinned, to: idea, context: context) else {
+                // Nichts Neues: Plan, Konzept und Vorschläge bleiben, die zurückgegebene Konzeptänderung wird ignoriert.
+                let text = response.message.trimmingCharacters(in: .whitespacesAndNewlines)
+                state = .failed(text.isEmpty ? "Mit diesen Vorgaben gibt es keinen passenden Grundriss." : text)
+                return
+            }
+            try? context.save()
+            usage = response.usage
+            wish = ""
+            apply(step: step, response: response)
+            state = .idle
+        } catch {
+            guard mine == generation, !Task.isCancelled, !IdeasModel.isCancellation(error) else { return }
+            state = .failed(IdeasModel.message(for: error))
+        }
+    }
+
+    func cancel() {
+        generation += 1
+        if state == .loading { state = .idle }
+    }
+
+    func choose(_ index: Int) {
+        guard proposals.indices.contains(index) else { return }
+        selected = index
+        activeStep?.chosenIndex = index
+        currentCandidate = proposals[index]
+    }
+
+    /// Geht zu einem früheren Schritt zurück (Plan, Konzept, Festgehaltenes); gelöscht wird nichts.
+    func restore(step: IdeaStep) {
+        guard let response = try? JSONDecoder().decode(PlanRefineResponse.self, from: step.responseData),
+              !response.candidates.isEmpty else { return }
+        let index = response.candidates.indices.contains(step.chosenIndex) ? step.chosenIndex : 0
+        step.chosenIndex = index
+        pinned = Set(step.pinnedIDs)
+        wish = ""
+        usage = response.usage
+        state = .idle
+        apply(step: step, response: response)
+    }
+
+    private func apply(step: IdeaStep, response: PlanRefineResponse) {
+        let index = response.candidates.indices.contains(step.chosenIndex) ? step.chosenIndex : 0
+        activeStep = step
+        proposals = response.candidates
+        selected = index
+        notes = response.notes
+        explanation = response.explanation
+        currentConcept = response.concept
+        currentEnvelope = response.envelope
+        currentCandidate = response.candidates[index]
+    }
+
+    /// Welcher Raum liegt unter dem Tippunkt? (gleiche Abbildung wie die Vorschau)
+    static func roomID(at point: CGPoint, in size: CGSize, layout: PlanLayout, envelope: PlanRect) -> String? {
+        guard envelope.widthMm > 0, envelope.depthMm > 0 else { return nil }
+        let hull = CGRect(x: PlanMapping.meters(envelope.xMm), y: PlanMapping.meters(envelope.yMm),
+                          width: PlanMapping.meters(envelope.widthMm), height: PlanMapping.meters(envelope.depthMm))
+        let transform = ArchitecturalRenderer.fitTransform(for: hull, in: size)
+        for room in layout.rooms.reversed() where room.storey == 0 {
+            let rect = CGRect(x: PlanMapping.meters(room.xMm), y: PlanMapping.meters(room.yMm),
+                              width: PlanMapping.meters(room.widthMm), height: PlanMapping.meters(room.depthMm))
+            if rect.applying(transform).contains(point) { return room.id }
+        }
+        return nil
+    }
+}

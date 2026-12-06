@@ -7,6 +7,8 @@ struct IdeaCard: View {
     let project: Project
     /// „Als Variante übernehmen“ wurde gedrückt.
     var onAdopt: (IdeaRecord) -> Void
+    /// Rücksprung zum Projekt, nachdem im Weiterentwickeln-Bildschirm eine Variante übernommen wurde.
+    var onAdopted: () -> Void = {}
 
     private func program(_ plan: PlanProgram, envelope: PlanRect) -> PlanProgram {
         var copy = plan
@@ -42,7 +44,7 @@ struct IdeaCard: View {
                     }
                 }
                 NavigationLink {
-                    Text("Kommt im nächsten Schritt")
+                    RefineView(idea: idea, project: project, onAdopted: onAdopted)
                 } label: {
                     Label("Weiterentwickeln", systemImage: "wand.and.stars").frame(maxWidth: .infinity)
                 }

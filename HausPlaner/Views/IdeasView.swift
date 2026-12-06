@@ -109,7 +109,7 @@ struct IdeasView: View {
             TabView(selection: $page) {
                 ForEach(Array(latest.enumerated()), id: \.element.persistentModelID) { index, idea in
                     ScrollView {
-                        IdeaCard(idea: idea, project: project) { adoptRequest = $0 }
+                        IdeaCard(idea: idea, project: project, onAdopt: { adoptRequest = $0 }, onAdopted: onAdopted)
                             .padding(.bottom, 24)
                     }
                     .tag(index)
@@ -164,7 +164,7 @@ struct IdeaDetailView: View {
 
     var body: some View {
         ScrollView {
-            IdeaCard(idea: idea, project: project) { adoptRequest = $0 }
+            IdeaCard(idea: idea, project: project, onAdopt: { adoptRequest = $0 }, onAdopted: onAdopted)
         }
         .navigationTitle("Idee")
         .navigationBarTitleDisplayMode(.inline)
