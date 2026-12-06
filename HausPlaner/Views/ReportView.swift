@@ -19,6 +19,17 @@ struct ReportSummary: Equatable {
         "✓ \(passed) bestanden · ✕ \(failed) nicht bestanden · ! \(warnings) Warnungen · ○ \(notChecked) nicht geprüft"
     }
 
+    /// Räume (Programm-IDs), die in mindestens einem nicht bestandenen Ergebnis genannt werden.
+    static func failedElementIDs(_ report: PlanReport) -> Set<String> {
+        Set(report.results.filter { $0.status == .fail }.flatMap(\.elementIds))
+    }
+
+    /// Kurzer Hinweis über dem Plan; ein `FAIL` wird nie von einem Gesamtstatus verdeckt.
+    static func bannerText(_ report: PlanReport) -> String {
+        let failed = report.results.filter { $0.status == .fail }.count
+        return failed > 0 ? "Prüfung: ✕ \(failed) nicht bestanden" : "Prüfung bestanden (im implementierten Umfang)"
+    }
+
     /// Reihenfolge der Abschnitte: Nicht bestanden, Warnungen, Nicht geprüft, Bestanden.
     static let order: [PlanCheckStatus] = [.fail, .warning, .notChecked, .pass]
 

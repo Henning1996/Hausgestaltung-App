@@ -14,9 +14,27 @@ struct VariantEditorView: View {
     @State private var editingRoom: Room?
     @State private var editingArea: OutdoorArea?
     @State private var showAI = false
+    @State private var isChecking = false
+    @State private var checkReport: PlanReport?
+    @State private var checkNames: [String: String] = [:]
+    @State private var checkNotes: [String] = []
+    @State private var showReport = false
+    @State private var flaggedIDs: Set<String> = []
+    @State private var bannerReport: PlanReport?
+    @State private var checkError: String?
 
     var body: some View {
         VStack(spacing: 0) {
+            if let bannerReport {
+                let failed = ReportSummary(bannerReport).failed > 0
+                Label(ReportSummary.bannerText(bannerReport),
+                      systemImage: failed ? "xmark.octagon.fill" : "checkmark.seal.fill")
+                    .font(.footnote.bold())
+                    .foregroundStyle(failed ? .red : .green)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(.bar)
+            }
             ScrollView([.horizontal, .vertical]) {
                 FloorPlanCanvas(
                     project: project,
@@ -24,7 +42,8 @@ struct VariantEditorView: View {
                     floor: floor,
                     pointsPerMeter: pointsPerMeter,
                     onSelectRoom: { editingRoom = $0 },
-                    onSelectArea: { editingArea = $0 }
+                    onSelectArea: { editingArea = $0 },
+                    flaggedRoomIDs: flaggedIDs
                 )
                 .padding(24)
             }
@@ -51,6 +70,16 @@ struct VariantEditorView: View {
                 .frame(width: 120)
             }
             ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    runCheck()
+                } label: {
+                    if isChecking {
+                        ProgressView()
+                    } else {
+                        Label("Prüfen", systemImage: "checkmark.seal")
+                    }
+                }
+                .disabled(isChecking || AIServerConfig.current == nil || (project.programRooms ?? []).isEmpty)
                 Button("KI-Entwurf", systemImage: "sparkles") { showAI = true }
                 addMenu
                 Button(variant.isFavorite ? "Favorit entfernen" : "Als Favorit markieren",
@@ -61,8 +90,68 @@ struct VariantEditorView: View {
         }
         .sheet(item: $editingRoom) { RoomInspector(room: $0) }
         .sheet(item: $editingArea) { OutdoorInspector(area: $0) }
+        .onChange(of: roomFingerprint) { _, _ in clearCheck() }
+        .sheet(isPresented: $showReport) {
+            NavigationStack {
+                if let checkReport {
+                    ReportView(report: checkReport, roomNames: checkNames, extraNotes: checkNotes)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Fertig") { showReport = false }
+                            }
+                        }
+                }
+            }
+        }
+        .alert("Prüfung fehlgeschlagen", isPresented: Binding(get: { checkError != nil }, set: { if !$0 { checkError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(checkError ?? "")
+        }
         .sheet(isPresented: $showAI) {
             AIExchangeView(project: project, variant: variant)
+        }
+    }
+
+    /// Billiger Fingerabdruck der Räume: ändert sich er, sind Prüfmarkierungen veraltet.
+    private var roomFingerprint: [String] {
+        (variant.rooms ?? []).map { "\($0.programID ?? "-")|\($0.x)|\($0.y)|\($0.width)|\($0.depth)|\($0.floor)" }.sorted()
+    }
+
+    private func clearCheck() {
+        flaggedIDs = []
+        bannerReport = nil
+    }
+
+    private func runCheck() {
+        guard !isChecking else { return }
+        guard let config = AIServerConfig.current else {
+            checkError = AIServerError.notConfigured.localizedDescription
+            return
+        }
+        let plan = PlanMapping.program(for: project)
+        let mapped = PlanMapping.layout(for: variant)
+        let names = Dictionary(plan.rooms.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let fingerprint = roomFingerprint
+        clearCheck()
+        isChecking = true
+        Task {
+            defer { isChecking = false }
+            do {
+                let report = try await AIServerClient(config: config).validate(program: plan, layout: mapped.layout)
+                checkReport = report
+                checkNames = names
+                checkNotes = mapped.unlinkedRoomNames.isEmpty ? [] :
+                    ["Nicht im Raumprogramm (nicht geprüft): \(mapped.unlinkedRoomNames.joined(separator: ", "))"]
+                if roomFingerprint == fingerprint {
+                    flaggedIDs = ReportSummary.failedElementIDs(report)
+                    bannerReport = report
+                }
+                showReport = true
+            } catch is CancellationError {
+            } catch {
+                checkError = error.localizedDescription
+            }
         }
     }
 

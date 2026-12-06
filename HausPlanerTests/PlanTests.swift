@@ -158,4 +158,16 @@ final class PlanTests: XCTestCase {
         XCTAssertEqual(ReportSummary(report).text, "✓ 2 bestanden · ✕ 1 nicht bestanden · ! 1 Warnungen · ○ 2 nicht geprüft")
         XCTAssertEqual(ReportSummary.grouped(report).map(\.status), [.fail, .warning, .notChecked, .pass])
     }
+
+    func testFailedElementIDsAndBanner() {
+        let metrics = PlanMetrics(totalRoomAreaM2: 1, envelopeAreaM2: 1, areaDeviationM2: 0)
+        let bad = PlanReport(valid: false, results: [
+            PlanCheckResult(ruleId: "a", status: .fail, elementIds: ["kueche"], message: "m"),
+            PlanCheckResult(ruleId: "b", status: .fail, elementIds: ["kueche", "wohnen"], message: "m"),
+            PlanCheckResult(ruleId: "c", status: .pass, elementIds: ["bad"], message: "m")], metrics: metrics)
+        XCTAssertEqual(ReportSummary.failedElementIDs(bad), ["kueche", "wohnen"])
+        XCTAssertEqual(ReportSummary.bannerText(bad), "Prüfung: ✕ 2 nicht bestanden")
+        let good = PlanReport(valid: true, results: [PlanCheckResult(ruleId: "c", status: .notChecked, elementIds: [], message: "m")], metrics: metrics)
+        XCTAssertEqual(ReportSummary.bannerText(good), "Prüfung bestanden (im implementierten Umfang)")
+    }
 }

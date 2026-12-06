@@ -12,6 +12,9 @@ Konzept: siehe Projekt-Dokument „Konzept: Hausdesign-App“.
 - **2D-Editor:** Räume (EG/OG) und Außenflächen (Einfahrt, Carport, Terrasse, Rasen …) als Rechtecke, verschieben im 10-cm-Raster, Maße per Eingabe, Zoom per Pinch.
 - **Live-Kosten:** Raumfläche × Baukosten pro m², Außenflächen × Preis pro m², eigene Positionen; Ampel gegen Budget und Puffer; Budget-Kategorien frei wählbar.
 - **KI-Entwurf per Kopieren und Einfügen:** Die App baut eine Anfrage mit Projektbrief, Grundstück und aktuellem Plan. In ChatGPT oder Claude einfügen, Antwort zurück einfügen, die App liest den JSON-Block und zeichnet den Grundriss (als neue Variante oder in die aktuelle).
+- **Raumprogramm (Version 0.3.0):** Pflicht- und Wunschräume mit Zielfläche, Toleranz und Mindestbreite, Raumbeziehungen und Gebäudehülle werden im Projekt gespeichert; Vorlagen kommen vom Server.
+- **Grundriss-Engine:** „Grundriss erstellen“ lässt den Server mehrere maßstäbliche Kandidaten berechnen. Kandidaten lassen sich vergleichen und als Variante übernehmen; unlösbare Programme werden erklärt.
+- **Prüfen:** Im Varianten-Editor prüft der Knopf „Prüfen“ die Variante gegen das Raumprogramm. Der Bericht trennt bestanden, Warnungen, nicht bestanden und nicht geprüft; durchgefallene Räume sind im Plan rot umrandet, bis die Variante geändert wird. Räume ohne Programmbezug werden als „nicht geprüft“ ausgewiesen.
 
 Die Kostenwerte für Außenflächen und Baukosten sind **Platzhalter** und müssen durch eigene Recherche oder Angebote ersetzt werden.
 

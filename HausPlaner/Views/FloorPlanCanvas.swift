@@ -10,6 +10,8 @@ struct FloorPlanCanvas: View {
     let pointsPerMeter: CGFloat
     var onSelectRoom: (Room) -> Void
     var onSelectArea: (OutdoorArea) -> Void
+    /// Programm-IDs von Räumen, die rot umrandet werden (Prüfergebnis).
+    var flaggedRoomIDs: Set<String> = []
 
     private var size: CGSize {
         CGSize(width: project.plotWidth * pointsPerMeter, height: project.plotDepth * pointsPerMeter)
@@ -41,7 +43,8 @@ struct FloorPlanCanvas: View {
                     title: room.name,
                     subtitle: "\(PromptBuilder.format(room.area)) m²",
                     fill: Color(.systemBackground).opacity(0.9),
-                    stroke: .primary,
+                    stroke: isFlagged(room) ? .red : .primary,
+                    strokeWidth: isFlagged(room) ? 4 : 2,
                     x: room.x, y: room.y, width: room.width, depth: room.depth,
                     pointsPerMeter: pointsPerMeter,
                     onMove: { room.x = $0; room.y = $1 },
@@ -53,6 +56,11 @@ struct FloorPlanCanvas: View {
                 .offset(x: size.width - 40, y: 8)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+
+    private func isFlagged(_ room: Room) -> Bool {
+        guard let id = room.programID else { return false }
+        return flaggedRoomIDs.contains(id)
     }
 
     @ViewBuilder
@@ -102,6 +110,7 @@ private struct PlanElement: View {
     let subtitle: String
     let fill: Color
     let stroke: Color
+    var strokeWidth: CGFloat = 2
     let x: Double
     let y: Double
     let width: Double
@@ -115,7 +124,7 @@ private struct PlanElement: View {
     var body: some View {
         ZStack {
             Rectangle().fill(fill)
-            Rectangle().strokeBorder(stroke, lineWidth: 2)
+            Rectangle().strokeBorder(stroke, lineWidth: strokeWidth)
             VStack(spacing: 2) {
                 Text(title).font(.caption.bold())
                 Text(subtitle).font(.caption2).foregroundStyle(.secondary)
