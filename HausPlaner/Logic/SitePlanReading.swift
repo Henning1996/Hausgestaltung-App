@@ -87,6 +87,7 @@ struct SitePlanReading: Decodable, Equatable {
         project.houseRect = SiteRules.clampHouse(project.houseRect, plotWidth: widthM, plotDepth: depthM)
         let range = SiteRules.drivewayRange(side: project.streetSide, plotWidth: widthM, plotDepth: depthM)
         project.drivewayOffset = min(max(project.drivewayOffset, range.lowerBound), range.upperBound)
+        project.drivewayLength = SiteRules.clampDrivewayLength(project.drivewayLength, side: project.streetSide, plotWidth: widthM, plotDepth: depthM)
     }
 
     /// Bild für den Versand: längste Seite höchstens `maxDimension` Pixel, als JPEG.

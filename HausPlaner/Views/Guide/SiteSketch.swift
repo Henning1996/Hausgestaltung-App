@@ -13,13 +13,11 @@ struct SiteSketch: View {
     /// Feste Höhe; die Zeichnung wird darin eingepasst (in Listen ist die Zeilenhöhe sonst unbestimmt).
     var height: CGFloat = 280
 
-    private enum DragTarget { case house(CGRect), driveway(Double) }
+    private enum DragTarget { case house(CGRect), driveway(Double), drivewayLength(Double) }
     @State private var dragTarget: DragTarget?
 
     /// Rand um das Grundstück in Metern (Platz für Straße und Nordpfeil).
     private static let margin: CGFloat = 3.5
-    /// Tiefe der gezeichneten Einfahrt in Metern.
-    private static let drivewayDepth = 5.0
 
     private var plot: CGSize {
         let w = project.plotWidth, d = project.plotDepth
@@ -38,19 +36,20 @@ struct SiteSketch: View {
         return CGAffineTransform(translationX: dx, y: dy).scaledBy(x: s, y: s)
     }
 
-    static func drivewayRect(side: PlotSide, offset: Double, width: Double, plot: CGSize) -> CGRect {
-        let depth = min(drivewayDepth, Double(side.isHorizontal ? plot.height : plot.width))
-        let w = max(0, width)
-        switch side {
-        case .top: return CGRect(x: offset - w / 2, y: 0, width: w, height: depth)
-        case .bottom: return CGRect(x: offset - w / 2, y: Double(plot.height) - depth, width: w, height: depth)
-        case .left: return CGRect(x: 0, y: offset - w / 2, width: depth, height: w)
-        case .right: return CGRect(x: Double(plot.width) - depth, y: offset - w / 2, width: depth, height: w)
-        }
+    private var drivewayRect: CGRect {
+        SiteRules.drivewayRect(side: project.streetSide, offset: project.drivewayOffset, width: project.drivewayWidth,
+                               length: project.drivewayLength, plot: plot)
     }
 
-    private var drivewayRect: CGRect {
-        Self.drivewayRect(side: project.streetSide, offset: project.drivewayOffset, width: project.drivewayWidth, plot: plot)
+    /// Griff am inneren Ende der Einfahrt (in Metern), an dem sie länger oder kürzer gezogen wird.
+    private var drivewayHandle: CGPoint {
+        let r = drivewayRect
+        switch project.streetSide {
+        case .top: return CGPoint(x: r.midX, y: r.maxY)
+        case .bottom: return CGPoint(x: r.midX, y: r.minY)
+        case .left: return CGPoint(x: r.maxX, y: r.midY)
+        case .right: return CGPoint(x: r.minX, y: r.midY)
+        }
     }
 
     private var houseViolates: Bool {
@@ -65,10 +64,7 @@ struct SiteSketch: View {
         GeometryReader { proxy in
             let size = proxy.size
             let t = transform(in: size)
-            ZStack(alignment: .topLeading) {
-                sitePlanImage(scale: scale(in: size), origin: CGPoint.zero.applying(t), clip: CGRect(origin: .zero, size: plot).applying(t))
-                Canvas { ctx, _ in draw(&ctx, t) }
-            }
+            Canvas { ctx, _ in draw(&ctx, t) }
             .contentShape(Rectangle())
             .gesture(tapGesture(t), including: interaction == .pickStreetSide ? .all : .none)
             .gesture(dragGesture(scale: scale(in: size), t), including: interaction == .moveHouseAndDriveway ? .all : .none)
@@ -85,19 +81,6 @@ struct SiteSketch: View {
             text += ", Haus \(PromptBuilder.format(project.envelopeWidth)) mal \(PromptBuilder.format(project.envelopeDepth)) Meter"
         }
         return text
-    }
-
-    @ViewBuilder
-    private func sitePlanImage(scale: CGFloat, origin: CGPoint, clip: CGRect) -> some View {
-        if let data = project.sitePlanImage, let image = UIImage(data: data) {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFit()
-                .frame(width: max(1, project.sitePlanWidthMeters * scale))
-                .opacity(project.sitePlanOpacity)
-                .offset(x: origin.x + project.sitePlanOffsetX * scale, y: origin.y + project.sitePlanOffsetY * scale)
-                .allowsHitTesting(false)
-        }
     }
 
     // MARK: Zeichnen
@@ -122,8 +105,7 @@ struct SiteSketch: View {
         label.draw(Text("Straße").font(.caption.weight(.semibold)).foregroundStyle(Color(.label)), at: .zero)
 
         // Grundstück.
-        let hasImage = project.sitePlanImage != nil
-        ctx.fill(Path(plotRect.applying(t)), with: .color(.green.opacity(hasImage ? 0.08 : 0.18)))
+        ctx.fill(Path(plotRect.applying(t)), with: .color(.green.opacity(0.18)))
 
         // Grenzabstand: schraffierter Rand.
         if showSetback, project.ruleBoundaryDistance > 0 {
@@ -145,6 +127,8 @@ struct SiteSketch: View {
         }
         ctx.stroke(Path(plotRect.applying(t)), with: .color(Color(.label)), style: StrokeStyle(lineWidth: 1.5, dash: [6, 3]))
 
+        drawPlotMeasures(&ctx, plotRect.applying(t))
+
         if showHouse {
             // Einfahrt.
             let drive = drivewayRect.intersection(plotRect).applying(t)
@@ -153,6 +137,12 @@ struct SiteSketch: View {
                 ctx.stroke(Path(drive), with: .color(Color(.label).opacity(0.5)), lineWidth: 1)
                 if min(drive.width, drive.height) > 14 {
                     ctx.draw(Text(Image(systemName: "car.fill")).font(.caption2).foregroundStyle(.white), at: CGPoint(x: drive.midX, y: drive.midY))
+                }
+                if interaction == .moveHouseAndDriveway {
+                    let h = drivewayHandle.applying(t)
+                    let knob = CGRect(x: h.x - 7, y: h.y - 7, width: 14, height: 14)
+                    ctx.fill(Path(ellipseIn: knob), with: .color(.white))
+                    ctx.stroke(Path(ellipseIn: knob), with: .color(.accentColor), lineWidth: 2.5)
                 }
             }
             // Haus.
@@ -195,6 +185,18 @@ struct SiteSketch: View {
         north.draw(Text("N").font(.system(size: 9, weight: .bold)).foregroundStyle(Color(.label)), at: CGPoint(x: 0, y: 8))
     }
 
+    /// Maße des Grundstücks an den Kanten, die nicht an der Straße liegen.
+    private func drawPlotMeasures(_ ctx: inout GraphicsContext, _ rect: CGRect) {
+        let side = project.streetSide
+        let widthText = Text("\(PromptBuilder.format(Double(plot.width))) m").font(.caption2).foregroundStyle(Color(.secondaryLabel))
+        let depthText = Text("\(PromptBuilder.format(Double(plot.height))) m").font(.caption2).foregroundStyle(Color(.secondaryLabel))
+        ctx.draw(widthText, at: CGPoint(x: rect.midX, y: side == .top ? rect.maxY + 9 : rect.minY - 9))
+        var turned = ctx
+        turned.translateBy(x: side == .left ? rect.maxX + 9 : rect.minX - 9, y: rect.midY)
+        turned.rotate(by: .degrees(-90))
+        turned.draw(depthText, at: .zero)
+    }
+
     // MARK: Gesten
 
     private func tapGesture(_ t: CGAffineTransform) -> some Gesture {
@@ -206,6 +208,7 @@ struct SiteSketch: View {
             project.streetSide = side
             let range = SiteRules.drivewayRange(side: side, plotWidth: project.plotWidth, plotDepth: project.plotDepth)
             project.drivewayOffset = min(max(project.drivewayOffset, range.lowerBound), range.upperBound)
+            project.drivewayLength = SiteRules.clampDrivewayLength(project.drivewayLength, side: side, plotWidth: project.plotWidth, plotDepth: project.plotDepth)
         }
     }
 
@@ -214,7 +217,10 @@ struct SiteSketch: View {
             .onChanged { value in
                 if dragTarget == nil {
                     let start = value.startLocation.applying(t.inverted())
-                    if project.houseRect.insetBy(dx: -0.5, dy: -0.5).contains(start) {
+                    let handle = drivewayHandle
+                    if hypot(start.x - handle.x, start.y - handle.y) < max(1.5, 22 / scale) {
+                        dragTarget = .drivewayLength(project.drivewayLength)
+                    } else if project.houseRect.insetBy(dx: -0.5, dy: -0.5).contains(start) {
                         dragTarget = .house(project.houseRect)
                     } else if drivewayRect.insetBy(dx: -1.5, dy: -1.5).contains(start) {
                         dragTarget = .driveway(project.drivewayOffset)
@@ -233,6 +239,15 @@ struct SiteSketch: View {
                     let moved = start + (project.streetSide.isHorizontal ? dx : dy)
                     let snapped = (moved / SiteRules.grid).rounded() * SiteRules.grid
                     project.drivewayOffset = min(max(snapped, min(half, range.upperBound)), max(range.upperBound - half, 0))
+                case .drivewayLength(let start):
+                    let inward: Double = switch project.streetSide {
+                    case .top: dy
+                    case .bottom: -dy
+                    case .left: dx
+                    case .right: -dx
+                    }
+                    project.drivewayLength = SiteRules.clampDrivewayLength(start + inward, side: project.streetSide,
+                                                                           plotWidth: project.plotWidth, plotDepth: project.plotDepth)
                 case nil:
                     break
                 }

@@ -121,7 +121,7 @@ struct FloorPlanCanvas: View {
 
     @ViewBuilder
     private var sitePlan: some View {
-        if let data = project.sitePlanImage, let image = UIImage(data: data) {
+        if project.sitePlanAsBackground, let data = project.sitePlanImage, let image = UIImage(data: data) {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFit()

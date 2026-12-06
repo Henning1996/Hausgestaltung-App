@@ -11,7 +11,7 @@ struct PlacementStepView: View {
     var body: some View {
         Form {
             StepHeader(question: "Wo soll das Haus stehen?",
-                       explanation: "Schiebt das Haus mit dem Finger. Der schraffierte Rand muss frei bleiben. Die Einfahrt verschiebt ihr an der Straße.")
+                       explanation: "Schiebt das Haus mit dem Finger. Der schraffierte Rand muss frei bleiben. Die Einfahrt verschiebt ihr an der Straße; am runden Griff zieht ihr sie länger, zum Beispiel bis zu einem Haus weiter hinten.")
             Section {
                 SiteSketch(project: project, showSetback: project.rulesConfirmed, interaction: .moveHouseAndDriveway, height: 360)
                     .listRowBackground(Color.clear)
@@ -23,6 +23,7 @@ struct PlacementStepView: View {
                     LabeledNumberField(title: "Haus: Abstand von oben (m)", value: $project.envelopeY)
                     LabeledNumberField(title: "Einfahrt: Mitte (m)", value: $project.drivewayOffset)
                     LabeledNumberField(title: "Einfahrt: Breite (m)", value: $project.drivewayWidth)
+                    LabeledNumberField(title: "Einfahrt: Länge (m)", value: $project.drivewayLength)
                 }
             } footer: {
                 Text("Die Einfahrt-Mitte zählt entlang der Straßenseite, von links bzw. von oben.")

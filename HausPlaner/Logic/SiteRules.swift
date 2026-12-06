@@ -61,6 +61,8 @@ struct SiteInput: Equatable {
     var rules: SiteRuleSet
     var rulesConfirmed: Bool
     var northDegrees: Double = 0
+    /// Länge der Einfahrt von der Straße ins Grundstück hinein.
+    var drivewayLength: Double = SiteRules.defaultDrivewayLength
 
     var plotArea: Double { plotWidth > 0 && plotDepth > 0 ? plotWidth * plotDepth : 0 }
     var houseArea: Double { house.width > 0 && house.height > 0 ? Double(house.width * house.height) : 0 }
@@ -170,6 +172,28 @@ enum SiteRules {
     /// Bereich, in dem die Mitte der Einfahrt entlang der Straßenkante liegen kann.
     static func drivewayRange(side: PlotSide, plotWidth: Double, plotDepth: Double) -> ClosedRange<Double> {
         0...max(0, side.isHorizontal ? plotWidth : plotDepth)
+    }
+
+    static let defaultDrivewayLength = 5.0
+    static let minDrivewayLength = 3.0
+
+    /// Länge der Einfahrt: aufs Raster gerundet, mindestens 3 m, höchstens bis zur gegenüberliegenden Grenze.
+    static func clampDrivewayLength(_ length: Double, side: PlotSide, plotWidth: Double, plotDepth: Double) -> Double {
+        let available = max(0, side.isHorizontal ? plotDepth : plotWidth)
+        let wanted = length.isFinite ? snap(length) : defaultDrivewayLength
+        return min(max(wanted, minDrivewayLength), available)
+    }
+
+    /// Fläche der Einfahrt im Grundstück: von der Straßenkante `length` Meter hinein.
+    static func drivewayRect(side: PlotSide, offset: Double, width: Double, length: Double, plot: CGSize) -> CGRect {
+        let depth = min(max(0, length), Double(side.isHorizontal ? plot.height : plot.width))
+        let w = max(0, width)
+        switch side {
+        case .top: return CGRect(x: offset - w / 2, y: 0, width: w, height: depth)
+        case .bottom: return CGRect(x: offset - w / 2, y: Double(plot.height) - depth, width: w, height: depth)
+        case .left: return CGRect(x: 0, y: offset - w / 2, width: depth, height: w)
+        case .right: return CGRect(x: Double(plot.width) - depth, y: offset - w / 2, width: depth, height: w)
+        }
     }
 
     /// Prüft alle Regeln; liefert immer jede `RuleID` in fester Reihenfolge.
@@ -318,7 +342,7 @@ enum SiteRules {
     static func briefLines(_ input: SiteInput, northDegrees: Double) -> [String] {
         var lines = [
             "Die Straße liegt \(input.streetSide.label(northDegrees: northDegrees)) (\(input.streetSide.drawingLabel) im Plan).",
-            "Die Einfahrt ist \(f(input.drivewayWidth)) m breit und liegt an der Straßenseite, Mitte bei \(f(input.drivewayOffset)) m.",
+            "Die Einfahrt ist \(f(input.drivewayWidth)) m breit und \(f(input.drivewayLength)) m lang; sie beginnt an der Straßenseite, Mitte bei \(f(input.drivewayOffset)) m.",
             input.storeyCount >= 2 ? "Das Haus bekommt \(input.storeyCount) Geschosse." : "Das Haus bekommt ein Geschoss.",
         ]
         if input.rulesConfirmed, input.rules.flatRoofRequired { lines.append("Vorgeschrieben ist ein Flachdach.") }

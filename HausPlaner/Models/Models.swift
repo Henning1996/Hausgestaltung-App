@@ -60,6 +60,10 @@ final class Project {
     /// Mitte der Einfahrt in Metern entlang der Straßenkante (ab deren linkem bzw. oberem Ende).
     var drivewayOffset: Double = 4
     var drivewayWidth: Double = 3
+    /// Länge der Einfahrt von der Straße ins Grundstück hinein (m).
+    var drivewayLength: Double = 5
+    /// Lageplan-Foto im Grundriss-Editor als Hintergrund zeigen.
+    var sitePlanAsBackground: Bool = false
     var targetLivingArea: Double = 140
     var storeyCount: Int = 1
     /// Regler „eher tief ↔ eher breit“ (0…1).
@@ -145,7 +149,7 @@ final class Project {
             rules: SiteRuleSet(boundaryDistance: ruleBoundaryDistance, maxBuiltShare: ruleMaxBuiltShare,
                                maxSealedShare: ruleMaxSealedShare, maxStoreys: ruleMaxStoreys,
                                maxDrivewayWidth: ruleMaxDrivewayWidth, flatRoofRequired: ruleFlatRoofRequired),
-            rulesConfirmed: rulesConfirmed, northDegrees: northDegrees)
+            rulesConfirmed: rulesConfirmed, northDegrees: northDegrees, drivewayLength: drivewayLength)
     }
 
     var groundFloorRoomArea: Double {

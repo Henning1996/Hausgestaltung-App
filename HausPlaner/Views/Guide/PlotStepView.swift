@@ -53,8 +53,9 @@ struct PlotStepView: View {
                 Text("Der rote Pfeil in der Zeichnung zeigt nach Norden. Mit + und − dreht ihr ihn.")
             }
             Section {
-                DisclosureGroup("Bild unter die Zeichnung legen") {
+                DisclosureGroup("Bild später unter den Grundriss legen") {
                     if project.sitePlanImage != nil {
+                        Toggle("Im Grundriss-Editor zeigen", isOn: $project.sitePlanAsBackground)
                         LabeledNumberField(title: "Bild ist so breit (m)", value: $project.sitePlanWidthMeters)
                         LabeledNumberField(title: "Nach rechts schieben (m)", value: $project.sitePlanOffsetX)
                         LabeledNumberField(title: "Nach unten schieben (m)", value: $project.sitePlanOffsetY)
@@ -67,7 +68,7 @@ struct PlotStepView: View {
                     }
                 }
             } footer: {
-                Text("Freiwillig. Das Bild liegt dann unter der Zeichnung und unter euren Grundrissen.")
+                Text("Freiwillig. Die Zeichnung hier zeigt euer Grundstück immer sauber mit Maßen; das Foto kann später unter euren Grundrissen liegen.")
             }
         }
         .onChange(of: photoItem) { _, item in

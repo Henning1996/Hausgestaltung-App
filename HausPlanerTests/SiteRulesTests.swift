@@ -180,4 +180,30 @@ final class SiteRulesTests: XCTestCase {
         XCTAssertEqual(PlotSide.bottom.label(northDegrees: 180), "im Norden")
         XCTAssertEqual(PlotSide.right.label(northDegrees: 0), "im Osten")
     }
+
+    func testDrivewayRectUsesLength() {
+        let plot = CGSize(width: 20, height: 30)
+        XCTAssertEqual(SiteRules.drivewayRect(side: .bottom, offset: 4, width: 3, length: 12, plot: plot),
+                       CGRect(x: 2.5, y: 18, width: 3, height: 12))
+        XCTAssertEqual(SiteRules.drivewayRect(side: .top, offset: 4, width: 3, length: 12, plot: plot),
+                       CGRect(x: 2.5, y: 0, width: 3, height: 12))
+        XCTAssertEqual(SiteRules.drivewayRect(side: .left, offset: 4, width: 3, length: 8, plot: plot),
+                       CGRect(x: 0, y: 2.5, width: 8, height: 3))
+        XCTAssertEqual(SiteRules.drivewayRect(side: .right, offset: 4, width: 3, length: 8, plot: plot),
+                       CGRect(x: 12, y: 2.5, width: 8, height: 3))
+    }
+
+    func testDrivewayLengthIsClampedToPlot() {
+        XCTAssertEqual(SiteRules.clampDrivewayLength(50, side: .bottom, plotWidth: 20, plotDepth: 30), 30)
+        XCTAssertEqual(SiteRules.clampDrivewayLength(50, side: .left, plotWidth: 20, plotDepth: 30), 20)
+        XCTAssertEqual(SiteRules.clampDrivewayLength(0.2, side: .bottom, plotWidth: 20, plotDepth: 30), 3)
+        XCTAssertEqual(SiteRules.clampDrivewayLength(.nan, side: .bottom, plotWidth: 20, plotDepth: 30), 5)
+        XCTAssertEqual(SiteRules.clampDrivewayLength(7.3, side: .bottom, plotWidth: 20, plotDepth: 30), 7.5)
+        XCTAssertEqual(SiteRules.clampDrivewayLength(5, side: .bottom, plotWidth: 20, plotDepth: 2), 2)
+    }
+
+    func testBriefLinesMentionDrivewayLength() {
+        var i = input(); i.drivewayLength = 14
+        XCTAssertTrue(SiteRules.briefLines(i, northDegrees: 0).joined(separator: " ").contains("14 m lang"))
+    }
 }
