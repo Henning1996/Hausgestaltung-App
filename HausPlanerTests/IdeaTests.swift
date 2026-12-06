@@ -218,7 +218,10 @@ final class IdeaTests: XCTestCase {
         let small = Project(name: "Q")
         small.wishes = "Garten"
         XCTAssertTrue(IdeaStore.briefText(for: small).contains("Garten"))
-        XCTAssertEqual(IdeaStore.briefText(for: Project(name: "Leer")), "")
+        // Auch ohne Freitext gehen Straße, Einfahrt und Geschosse an die KI.
+        let empty = IdeaStore.briefText(for: Project(name: "Leer"))
+        XCTAssertTrue(empty.hasPrefix("Die Straße liegt im Süden"))
+        XCTAssertFalse(empty.contains("Wünsche"))
     }
 
     func testDeletingProjectCascadesToIdeasAndSteps() throws {

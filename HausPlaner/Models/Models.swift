@@ -53,6 +53,26 @@ final class Project {
     var envelopeWidth: Double = 12
     var envelopeDepth: Double = 10
 
+    // Geführter Ablauf: Straße, Einfahrt, Größe und Bauregeln.
+    var streetSideRaw: String = PlotSide.bottom.rawValue
+    /// Mitte der Einfahrt in Metern entlang der Straßenkante (ab deren linkem bzw. oberem Ende).
+    var drivewayOffset: Double = 4
+    var drivewayWidth: Double = 3
+    var targetLivingArea: Double = 140
+    var storeyCount: Int = 1
+    /// Regler „eher tief ↔ eher breit“ (0…1).
+    var houseProportion: Double = 0.5
+    var ruleBoundaryDistance: Double = 3
+    var ruleMaxBuiltShare: Double = 0.4
+    var ruleMaxSealedShare: Double = 0.6
+    var ruleMaxStoreys: Int = 2
+    var ruleFlatRoofRequired: Bool = false
+    var ruleMaxDrivewayWidth: Double = 5
+    /// Erst wenn der Schritt „Bauregeln“ angesehen wurde, gelten die Regeln als eingegeben.
+    var rulesConfirmed: Bool = false
+    /// Der geführte Ablauf wurde einmal beendet oder übersprungen.
+    var guideFinished: Bool = false
+
     /// Gespeicherte KI-Ideen (Phase 2b).
     @Relationship(deleteRule: .cascade, inverse: \IdeaRecord.project)
     var ideas: [IdeaRecord]? = []
@@ -83,6 +103,56 @@ final class Project {
 
     var sortedVariants: [Variant] {
         (variants ?? []).sorted { $0.createdAt < $1.createdAt }
+    }
+
+    var streetSide: PlotSide {
+        get { PlotSide(rawValue: streetSideRaw) ?? .bottom }
+        set { streetSideRaw = newValue.rawValue }
+    }
+
+    /// Lage und Größe des Hauses auf dem Grundstück (Meter).
+    var houseRect: CGRect {
+        get { CGRect(x: envelopeX, y: envelopeY, width: envelopeWidth, height: envelopeDepth) }
+        set {
+            envelopeX = Double(newValue.origin.x)
+            envelopeY = Double(newValue.origin.y)
+            envelopeWidth = Double(newValue.width)
+            envelopeDepth = Double(newValue.height)
+        }
+    }
+
+    /// Grundrisse mit Inhalt (leere Platzhalter zählen nicht).
+    var currentFloorPlans: [Variant] {
+        sortedVariants.filter { !($0.rooms ?? []).isEmpty || !($0.outdoorAreas ?? []).isEmpty }
+    }
+
+    /// Der geführte Ablauf startet nur, wenn noch nichts geplant wurde.
+    var needsGuide: Bool {
+        !guideFinished && (programRooms ?? []).isEmpty && currentFloorPlans.isEmpty
+    }
+
+    /// Eingabe für die Regelprüfung; befestigte Außenflächen aus dem Favoriten, sonst dem ersten Grundriss.
+    var siteInput: SiteInput {
+        let plans = currentFloorPlans
+        let reference = plans.first(where: \.isFavorite) ?? plans.first
+        let sealed = (reference?.outdoorAreas ?? []).filter { $0.kind.isSealed }.reduce(0) { $0 + $1.area }
+        return SiteInput(
+            plotWidth: plotWidth, plotDepth: plotDepth, house: houseRect, storeyCount: storeyCount,
+            streetSide: streetSide, drivewayOffset: drivewayOffset, drivewayWidth: drivewayWidth,
+            sealedOutdoorArea: sealed,
+            rules: SiteRuleSet(boundaryDistance: ruleBoundaryDistance, maxBuiltShare: ruleMaxBuiltShare,
+                               maxSealedShare: ruleMaxSealedShare, maxStoreys: ruleMaxStoreys,
+                               maxDrivewayWidth: ruleMaxDrivewayWidth, flatRoofRequired: ruleFlatRoofRequired),
+            rulesConfirmed: rulesConfirmed, northDegrees: northDegrees)
+    }
+
+    var groundFloorRoomArea: Double {
+        (programRooms ?? []).filter { $0.storey == 0 }.reduce(0) { $0 + $1.targetArea }
+    }
+
+    func status(of step: GuideStep) -> StepStatus {
+        SiteRules.status(of: step, input: siteInput, roomCount: (programRooms ?? []).count,
+                         groundFloorRoomArea: groundFloorRoomArea, budget: budgetTotal)
     }
 }
 
