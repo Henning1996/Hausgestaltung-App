@@ -23,6 +23,11 @@ struct VariantEditorView: View {
     @State private var bannerReport: PlanReport?
     @State private var checkError: String?
     @State private var checkTitle = "Prüfung fehlgeschlagen"
+    @State private var mode: PlanEditMode = .rooms
+    @State private var editingOpening: Opening?
+    @State private var plannerHints: (unreachable: [String], withoutWindow: [String]) = ([], [])
+    @State private var confirmRegenerate = false
+    @AppStorage("showFurniture") private var showFurniture = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,6 +41,11 @@ struct VariantEditorView: View {
                     .padding(.vertical, 6)
                     .background(.bar)
             }
+            OpeningHintBar(lines: OpeningEditing.hintLines(
+                unreachable: plannerHints.unreachable,
+                withoutWindow: plannerHints.withoutWindow,
+                detached: variant.detachedOpenings(floor: floor).count))
+            editBar
             ScrollView([.horizontal, .vertical]) {
                 FloorPlanCanvas(
                     project: project,
@@ -44,7 +54,11 @@ struct VariantEditorView: View {
                     pointsPerMeter: pointsPerMeter,
                     onSelectRoom: { editingRoom = $0 },
                     onSelectArea: { editingArea = $0 },
-                    flaggedRoomIDs: flaggedIDs
+                    flaggedRoomIDs: flaggedIDs,
+                    mode: mode,
+                    showFurniture: showFurniture,
+                    onSelectOpening: { editingOpening = $0 },
+                    onTapWall: addOpening
                 )
                 .padding(24)
             }
@@ -87,11 +101,37 @@ struct VariantEditorView: View {
                        systemImage: variant.isFavorite ? "star.fill" : "star") {
                     variant.isFavorite.toggle()
                 }
+                Menu {
+                    Button("Türen & Fenster neu setzen", systemImage: "door.left.hand.open") {
+                        confirmRegenerate = true
+                    }
+                    .disabled((variant.rooms ?? []).isEmpty)
+                } label: {
+                    Label("Mehr", systemImage: "ellipsis.circle")
+                }
             }
         }
+        .confirmationDialog("Türen & Fenster neu setzen", isPresented: $confirmRegenerate, titleVisibility: .visible) {
+            Button("Neu setzen", role: .destructive) { regenerateOpenings() }
+        } message: {
+            Text("Ersetzt alle Türen und Fenster dieser Variante.")
+        }
+        .sheet(item: $editingOpening) { opening in
+            OpeningInspector(opening: opening, walls: WallBuilder.walls(rooms: variant.planRooms(floor: opening.floor)))
+        }
+        .onAppear {
+            if !(variant.rooms ?? []).isEmpty && !variant.openingsGenerated {
+                regenerateOpenings()
+            }
+            updateHints()
+        }
+        .onChange(of: floor) { _, _ in updateHints() }
         .sheet(item: $editingRoom) { RoomInspector(room: $0) }
         .sheet(item: $editingArea) { OutdoorInspector(area: $0) }
-        .onChange(of: roomFingerprint) { _, _ in clearCheck() }
+        .onChange(of: roomFingerprint) { _, _ in
+            clearCheck()
+            updateHints()
+        }
         .sheet(isPresented: $showReport) {
             NavigationStack {
                 if let checkReport {
@@ -131,6 +171,46 @@ struct VariantEditorView: View {
             hasher.combine(r.fromID); hasher.combine(r.toID); hasher.combine(r.typeRaw); hasher.combine(r.isRequired)
         }
         return hasher.finalize()
+    }
+
+    /// Leiste über dem Plan: Bearbeitungsmodus und Möbel-Schalter.
+    private var editBar: some View {
+        HStack {
+            Picker("Bearbeiten", selection: $mode) {
+                Text("Räume").tag(PlanEditMode.rooms)
+                Text("Öffnungen").tag(PlanEditMode.openings)
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 260)
+            Spacer()
+            Button {
+                showFurniture.toggle()
+            } label: {
+                Label("Möbel", systemImage: showFurniture ? "sofa.fill" : "sofa")
+            }
+            .accessibilityValue(showFurniture ? "an" : "aus")
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 6)
+        .background(.bar)
+    }
+
+    private func updateHints() {
+        plannerHints = variant.openingHints(project: project, floor: floor)
+    }
+
+    private func regenerateOpenings() {
+        variant.regenerateOpenings(project: project, context: context)
+        try? context.save()
+    }
+
+    private func addOpening(at point: CGPoint) {
+        let walls = WallBuilder.walls(rooms: variant.planRooms(floor: floor))
+        let existing = (variant.openings ?? []).filter { $0.floor == floor }.map(\.spec)
+        guard let spec = OpeningEditing.newOpening(at: point, walls: walls, existing: existing) else { return }
+        let opening = Opening(spec: spec, floor: floor)
+        context.insert(opening)
+        variant.openings?.append(opening)
     }
 
     private func clearCheck() {

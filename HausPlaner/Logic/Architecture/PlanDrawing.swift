@@ -51,9 +51,7 @@ extension Variant {
     func regenerateOpenings(project: Project, context: ModelContext) -> OpeningPlan {
         for opening in openings ?? [] { context.delete(opening) }
         openings = []
-        let links = (project.programRelations ?? []).map {
-            RoomLink(a: $0.fromID, b: $0.toID, open: $0.typeRaw == "open_connection")
-        }
+        let links = project.roomLinks
         var combined = OpeningPlan(openings: [], unreachable: [], withoutWindow: [])
         for floor in Set((rooms ?? []).map(\.floor)).sorted() {
             let planRooms = planRooms(floor: floor)
