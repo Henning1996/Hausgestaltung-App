@@ -10,6 +10,8 @@ struct SiteSketch: View {
     var showHouse = true
     var showSetback = false
     var interaction: Interaction = .none
+    /// Feste Höhe; die Zeichnung wird darin eingepasst (in Listen ist die Zeilenhöhe sonst unbestimmt).
+    var height: CGFloat = 280
 
     private enum DragTarget { case house(CGRect), driveway(Double) }
     @State private var dragTarget: DragTarget?
@@ -23,10 +25,6 @@ struct SiteSketch: View {
         let w = project.plotWidth, d = project.plotDepth
         guard w.isFinite, d.isFinite, w > 0, d > 0 else { return CGSize(width: 20, height: 30) }
         return CGSize(width: w, height: d)
-    }
-
-    private var aspect: CGFloat {
-        (plot.width + 2 * Self.margin) / (plot.height + 2 * Self.margin)
     }
 
     private func scale(in size: CGSize) -> CGFloat {
@@ -75,8 +73,8 @@ struct SiteSketch: View {
             .gesture(tapGesture(t), including: interaction == .pickStreetSide ? .all : .none)
             .gesture(dragGesture(scale: scale(in: size), t), including: interaction == .moveHouseAndDriveway ? .all : .none)
         }
-        .aspectRatio(aspect, contentMode: .fit)
         .frame(maxWidth: .infinity)
+        .frame(height: height)
         .accessibilityElement()
         .accessibilityLabel(accessibilityText)
     }
@@ -174,23 +172,27 @@ struct SiteSketch: View {
             }
         }
 
-        // Nordpfeil in der Ecke gegenüber der Straße.
+        // Nordpfeil: kleine Plakette in einer Grundstücksecke abseits der Straße.
+        let inset = min(2.4, plot.width / 4, plot.height / 4)
         let cornerMeters: CGPoint = switch side {
-        case .top, .right: CGPoint(x: -m / 2, y: plot.height + m / 2)
-        case .bottom, .left: CGPoint(x: plot.width + m / 2, y: -m / 2)
+        case .top: CGPoint(x: inset, y: plot.height - inset)
+        case .right: CGPoint(x: inset, y: inset)
+        case .bottom, .left: CGPoint(x: plot.width - inset, y: inset)
         }
         let center = cornerMeters.applying(t)
+        ctx.fill(Path(ellipseIn: CGRect(x: center.x - 15, y: center.y - 15, width: 30, height: 30)),
+                 with: .color(Color(.systemBackground).opacity(0.9)))
         var north = ctx
         north.translateBy(x: center.x, y: center.y)
         north.rotate(by: .degrees(project.northDegrees.isFinite ? project.northDegrees : 0))
         var arrow = Path()
-        arrow.move(to: CGPoint(x: 0, y: -13))
-        arrow.addLine(to: CGPoint(x: 6, y: 6))
-        arrow.addLine(to: CGPoint(x: 0, y: 2))
-        arrow.addLine(to: CGPoint(x: -6, y: 6))
+        arrow.move(to: CGPoint(x: 0, y: -12))
+        arrow.addLine(to: CGPoint(x: 5, y: 1))
+        arrow.addLine(to: CGPoint(x: 0, y: -2))
+        arrow.addLine(to: CGPoint(x: -5, y: 1))
         arrow.closeSubpath()
         north.fill(arrow, with: .color(.red))
-        ctx.draw(Text("N").font(.caption2.bold()).foregroundStyle(Color(.label)), at: CGPoint(x: center.x, y: center.y + 16))
+        north.draw(Text("N").font(.system(size: 9, weight: .bold)).foregroundStyle(Color(.label)), at: CGPoint(x: 0, y: 8))
     }
 
     // MARK: Gesten

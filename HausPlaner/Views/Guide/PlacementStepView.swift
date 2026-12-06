@@ -13,8 +13,7 @@ struct PlacementStepView: View {
             StepHeader(question: "Wo soll das Haus stehen?",
                        explanation: "Schiebt das Haus mit dem Finger. Der schraffierte Rand muss frei bleiben. Die Einfahrt verschiebt ihr an der Straße.")
             Section {
-                SiteSketch(project: project, showSetback: project.rulesConfirmed, interaction: .moveHouseAndDriveway)
-                    .frame(maxHeight: 380)
+                SiteSketch(project: project, showSetback: project.rulesConfirmed, interaction: .moveHouseAndDriveway, height: 360)
                     .listRowBackground(Color.clear)
                 RuleFindingsList(findings: findings, okText: "Das Haus steht richtig.")
             }

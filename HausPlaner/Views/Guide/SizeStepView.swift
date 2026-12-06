@@ -39,8 +39,7 @@ struct SizeStepView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
-                SiteSketch(project: project, showSetback: project.rulesConfirmed)
-                    .frame(maxHeight: 300)
+                SiteSketch(project: project, showSetback: project.rulesConfirmed, height: 260)
                     .listRowBackground(Color.clear)
                 LabeledContent("Grundfläche",
                                value: "\(PromptBuilder.format(project.envelopeWidth)) × \(PromptBuilder.format(project.envelopeDepth)) m = \(PromptBuilder.format(houseArea)) m²")

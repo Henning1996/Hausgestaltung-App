@@ -53,8 +53,11 @@ struct RoomsStepView: View {
                 Button {
                     loadStarter()
                 } label: {
-                    Label("Vorschlag übernehmen", systemImage: "wand.and.stars")
-                        .frame(maxWidth: .infinity)
+                    HStack(spacing: 8) {
+                        Image(systemName: "wand.and.stars").accessibilityHidden(true)
+                        Text("Vorschlag übernehmen")
+                    }
+                    .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .listRowBackground(Color.clear)
@@ -66,10 +69,10 @@ struct RoomsStepView: View {
                             .frame(width: 28)
                             .foregroundStyle(.tint)
                         VStack(alignment: .leading) {
-                            Text(room.name).foregroundStyle(.primary)
+                            Text(room.name).foregroundStyle(Color.primary)
                             Text("\(PromptBuilder.format(room.targetArea)) m² · \(room.isRequired ? "Muss rein" : "Wäre schön")")
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.secondary)
                         }
                         Spacer()
                         if room.storey == 1 {
@@ -117,7 +120,7 @@ struct RoomsStepView: View {
                 Button { editingRelation = relation } label: {
                     HStack {
                         Text("\(roomName(relation.fromID)) ↔ \(roomName(relation.toID)) · \(relation.typeRaw == "open_connection" ? "offen ineinander" : "nebeneinander") · \(relation.isRequired ? "Muss" : "Wäre schön")")
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.primary)
                         Spacer()
                         Image(systemName: "chevron.right")
                             .font(.caption)

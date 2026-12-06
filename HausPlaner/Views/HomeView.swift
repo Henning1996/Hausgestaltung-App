@@ -32,8 +32,7 @@ struct HomeView: View {
         NavigationStack(path: $path) {
             List {
                 Section {
-                    SiteSketch(project: project)
-                        .frame(maxHeight: 220)
+                    SiteSketch(project: project, height: 220)
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets())
                 }
@@ -90,8 +89,11 @@ struct HomeView: View {
         Section {
             Button(action: startProposals) {
                 VStack(spacing: 4) {
-                    Label("Grundriss-Vorschläge erstellen", systemImage: "wand.and.stars")
-                        .font(.headline)
+                    HStack(spacing: 8) {
+                        Image(systemName: "wand.and.stars").accessibilityHidden(true)
+                        Text("Grundriss-Vorschläge erstellen")
+                    }
+                    .font(.headline)
                     if let hint = proposalsHint {
                         Text(hint).font(.caption)
                     }
@@ -145,10 +147,10 @@ struct HomeView: View {
                     HStack(spacing: 12) {
                         statusIcon(status)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(step.title).foregroundStyle(.primary)
+                            Text(step.title).foregroundStyle(Color.primary)
                             Text(status.text)
                                 .font(.subheadline)
-                                .foregroundStyle(isProblem(status) ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                                .foregroundStyle(isProblem(status) ? AnyShapeStyle(.orange) : AnyShapeStyle(Color.secondary))
                         }
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)

@@ -6,10 +6,13 @@ struct LabeledNumberField: View {
     @Binding var value: Double
 
     var body: some View {
-        LabeledContent(title) {
+        HStack {
+            Text(title)
+            Spacer(minLength: 12)
             TextField(title, value: $value, format: .number.precision(.fractionLength(0...2)))
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.trailing)
+                .frame(maxWidth: 110)
         }
     }
 }

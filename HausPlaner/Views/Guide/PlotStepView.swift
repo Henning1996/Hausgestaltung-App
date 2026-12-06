@@ -18,8 +18,7 @@ struct PlotStepView: View {
                 LabeledNumberField(title: "Tiefe (m)", value: $project.plotDepth)
             }
             Section {
-                SiteSketch(project: project, showHouse: false, interaction: .pickStreetSide)
-                    .frame(maxHeight: 300)
+                SiteSketch(project: project, showHouse: false, interaction: .pickStreetSide, height: 280)
                     .listRowBackground(Color.clear)
                 Picker("Straße liegt", selection: $project.streetSide) {
                     ForEach(PlotSide.allCases) { side in
