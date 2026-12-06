@@ -162,7 +162,7 @@ extension Variant {
         guard !rooms.isEmpty else { return ([], []) }
         let names = Dictionary(rooms.map { ($0.key, $0.name) }, uniquingKeysWith: { a, _ in a })
         let plan = OpeningPlanner.plan(rooms: rooms, links: project.roomLinks, northDegrees: project.northDegrees,
-                                       includeEntrance: floor == 0)
+                                       includeEntrance: floor == 0, entranceSide: project.entrancePlanSide)
         return (plan.unreachable.map { names[$0] ?? $0 }, plan.withoutWindow.map { names[$0] ?? $0 })
     }
 }

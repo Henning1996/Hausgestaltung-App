@@ -43,6 +43,8 @@ struct PlanProgram: Codable, Equatable {
     var budgetEur: Double?
     /// Gewünschte Hausformen (rectangle, l, u); fehlt, wenn die KI frei wählen soll.
     var shapes: [String]?
+    /// Hausseite mit der Haustür auf dem Plan (top, right, bottom, left); fehlt bei „egal“.
+    var entranceSide: String?
 }
 
 struct PlanPlacedRoom: Codable, Equatable {

@@ -133,3 +133,33 @@ enum CostStatus: String, CaseIterable, Codable, Identifiable {
         }
     }
 }
+
+/// Hausseite mit der Haustür, von der Straße aus gesehen.
+enum EntranceSide: String, CaseIterable, Identifiable {
+    case street, left, right, back, any
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .street: "Zur Straße"
+        case .left: "Links"
+        case .right: "Rechts"
+        case .back: "Hinten"
+        case .any: "Egal"
+        }
+    }
+
+    /// Seite auf dem Plan. „Links“ und „rechts“ gelten für jemanden, der von der Straße aufs Haus schaut.
+    func planSide(street: PlotSide) -> PlotSide? {
+        let order: [PlotSide] = [.top, .right, .bottom, .left]
+        guard let index = order.firstIndex(of: street) else { return nil }
+        switch self {
+        case .street: return street
+        case .back: return order[(index + 2) % 4]
+        case .left: return order[(index + 1) % 4]
+        case .right: return order[(index + 3) % 4]
+        case .any: return nil
+        }
+    }
+}

@@ -59,6 +59,51 @@ final class RefineEditTests: XCTestCase {
         XCTAssertTrue(SiteRules.roomSizeFits(area: room.targetArea, tolerancePercent: room.tolerancePercent, minWidth: room.minWidth))
     }
 
+    func testEntranceSideIsSeenFromTheStreet() {
+        XCTAssertEqual(EntranceSide.street.planSide(street: .bottom), .bottom)
+        XCTAssertEqual(EntranceSide.back.planSide(street: .bottom), .top)
+        XCTAssertEqual(EntranceSide.left.planSide(street: .bottom), .left)
+        XCTAssertEqual(EntranceSide.right.planSide(street: .bottom), .right)
+        XCTAssertEqual(EntranceSide.left.planSide(street: .top), .right)
+        XCTAssertEqual(EntranceSide.left.planSide(street: .left), .top)
+        XCTAssertEqual(EntranceSide.right.planSide(street: .right), .top)
+        XCTAssertNil(EntranceSide.any.planSide(street: .bottom))
+    }
+
+    func testProgramSendsEntranceSideUnlessAny() throws {
+        let (project, context) = try makeProject()
+        RefineEdit.addRoom(type: .hallway, name: "Diele", area: 8, storey: 0, project: project, context: context)
+        project.streetSide = .left
+        XCTAssertEqual(PlanMapping.program(for: project).entranceSide, "left")
+        project.entranceSide = .back
+        XCTAssertEqual(PlanMapping.program(for: project).entranceSide, "right")
+        project.entranceSide = .any
+        XCTAssertNil(PlanMapping.program(for: project).entranceSide)
+    }
+
+    func testFrontDoorGoesToTheWantedSide() {
+        // Diele in der linken unteren Ecke: Außenwände links (3 m) und unten (2 m).
+        let rooms = [
+            PlanRoom(key: "diele", name: "Diele", type: .hallway, rect: CGRect(x: 0, y: 3, width: 2, height: 3)),
+            PlanRoom(key: "wohnen", name: "Wohnen", type: .living, rect: CGRect(x: 2, y: 0, width: 5, height: 6)),
+            PlanRoom(key: "kueche", name: "Küche", type: .kitchen, rect: CGRect(x: 0, y: 0, width: 2, height: 3)),
+        ]
+        func door(_ side: PlotSide?) -> OpeningSpec? {
+            OpeningPlanner.plan(rooms: rooms, links: [], northDegrees: 0, entranceSide: side).openings.first { $0.kind == .entrance }
+        }
+        XCTAssertEqual(door(nil)?.center.x ?? -1, 0, accuracy: 0.01)
+        XCTAssertEqual(door(.bottom)?.center.y ?? -1, 6, accuracy: 0.01)
+        XCTAssertEqual(door(.left)?.center.x ?? -1, 0, accuracy: 0.01)
+        // Die Diele hat oben keine Außenwand: Es bleibt bei der längsten.
+        XCTAssertEqual(door(.top)?.center.x ?? -1, 0, accuracy: 0.01)
+    }
+
+    func testStreetNoteText() {
+        XCTAssertEqual(StreetNote.text(street: .bottom, northDegrees: 0, entrance: .street),
+                       "Straße: unten im Bild (im Süden) · Haustür: zur Straße")
+        XCTAssertEqual(StreetNote.text(street: .left, northDegrees: 0, entrance: .any), "Straße: links im Bild (im Westen)")
+    }
+
     func testOpenWallCreatesOrUpgradesOneRelation() throws {
         let (project, context) = try makeProject()
         XCTAssertFalse(RefineEdit.isOpen("wohnen", "kueche", in: project))

@@ -61,6 +61,8 @@ final class Project {
 
     // Geführter Ablauf: Straße, Einfahrt, Größe und Bauregeln.
     var streetSideRaw: String = PlotSide.bottom.rawValue
+    /// Hausseite mit der Haustür (`EntranceSide`), von der Straße aus gesehen.
+    var entranceSideRaw: String = EntranceSide.street.rawValue
     /// Mitte der Einfahrt in Metern entlang der Straßenkante (ab deren linkem bzw. oberem Ende).
     var drivewayOffset: Double = 4
     var drivewayWidth: Double = 3
@@ -122,6 +124,14 @@ final class Project {
     var sortedVariants: [Variant] {
         (variants ?? []).sorted { $0.createdAt < $1.createdAt }
     }
+
+    var entranceSide: EntranceSide {
+        get { EntranceSide(rawValue: entranceSideRaw) ?? .street }
+        set { entranceSideRaw = newValue.rawValue }
+    }
+
+    /// Hausseite mit der Haustür auf dem Plan (`nil` = egal).
+    var entrancePlanSide: PlotSide? { entranceSide.planSide(street: streetSide) }
 
     var streetSide: PlotSide {
         get { PlotSide(rawValue: streetSideRaw) ?? .bottom }

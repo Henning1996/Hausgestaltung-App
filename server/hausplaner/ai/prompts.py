@@ -4,7 +4,7 @@ nie Koordinaten – Lage und Maße der Räume bestimmt die Engine."""
 import json
 
 from hausplaner.engine.budget import form_limits
-from hausplaner.engine.compass import Direction
+from hausplaner.engine.compass import Direction, facing
 from hausplaner.engine.concept import SHAPE_LABELS, Concept
 from hausplaner.model.schema import RoomProgram
 
@@ -79,6 +79,9 @@ def program_block(program: RoomProgram, brief: str) -> str:
             if rel.from_id in ids and rel.to_id in ids
         ],
     }
+    if program.entrance_side is not None:
+        # Die Bauherren haben gewählt, an welcher Hausseite die Haustür liegt.
+        data["haustuerSeite"] = facing(program.entrance_side, program.plot.north_degrees).value
     text = "Raumprogramm Erdgeschoss:\n" + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     brief = brief.strip()[:MAX_BRIEF_CHARS]
     if brief:
@@ -109,7 +112,8 @@ def concepts_prompt(count: int, wishes: str) -> str:
         "bekommt später denselben Umriss wie das Erdgeschoss. "
         "Gib je Idee die Hüllenmaße, optionale Aussparungen, Fassadenwünsche und zusätzliche "
         "Beziehungen an (Beziehungen helfen, Räume sinnvoll nebeneinander zu legen, etwa Küche – "
-        "Essen oder Diele – Garderobe).\n"
+        "Essen oder Diele – Garderobe). Steht im Raumprogramm haustuerSeite, liegt die Diele an "
+        "dieser Hausseite (dort ist die Haustür); plane die übrigen Räume passend dazu.\n"
         f"Antwortformat (JSON):\n{_CONCEPT_SCHEMA}\n{_RULES}"
     )
     wishes = wishes.strip()

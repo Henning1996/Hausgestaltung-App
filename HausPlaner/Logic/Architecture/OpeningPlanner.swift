@@ -65,7 +65,9 @@ enum OpeningPlanner {
     }
 
     /// `includeEntrance`: nur im Erdgeschoss eine Haustür setzen; der Eingangsraum bleibt Startpunkt der Erreichbarkeit.
-    static func plan(rooms input: [PlanRoom], links: [RoomLink], northDegrees: Double, includeEntrance: Bool = true) -> OpeningPlan {
+    /// `entranceSide`: Hausseite, an der die Haustür liegen soll, wenn der Eingangsraum dort eine Außenwand hat.
+    static func plan(rooms input: [PlanRoom], links: [RoomLink], northDegrees: Double, includeEntrance: Bool = true,
+                     entranceSide: PlotSide? = nil) -> OpeningPlan {
         let rooms = input.sorted { $0.key < $1.key }
         guard !rooms.isEmpty else { return OpeningPlan(openings: [], unreachable: [], withoutWindow: []) }
         let byKey = Dictionary(rooms.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
@@ -78,7 +80,9 @@ enum OpeningPlanner {
 
         // 1. Haustür
         let entranceRoom = pickEntranceRoom(rooms, exterior: exterior)
-        if includeEntrance, let wall = longest(exterior.filter { $0.roomKeys == [entranceRoom.key] }) {
+        let entranceWalls = exterior.filter { $0.roomKeys == [entranceRoom.key] }
+        let wanted = entranceWalls.filter { wall in entranceSide.map { faces(wall, $0) } ?? false }
+        if includeEntrance, let wall = longest(wanted.filter { $0.length >= entranceWidth + 0.2 }) ?? longest(entranceWalls) {
             openings.append(entrance(on: wall))
         }
 
@@ -178,6 +182,17 @@ private func point(on w: WallSegment, at t: CGFloat) -> CGPoint {
 }
 
 /// Längste Wand; bei Gleichstand stabil nach Achse, Lage, Anfang.
+/// Zeigt die Außenwand zur Planseite `side`? (y wächst nach unten.)
+private func faces(_ wall: WallSegment, _ side: PlotSide) -> Bool {
+    guard let n = wall.outwardNormal else { return false }
+    switch side {
+    case .top: return n.dy < -0.5
+    case .bottom: return n.dy > 0.5
+    case .left: return n.dx < -0.5
+    case .right: return n.dx > 0.5
+    }
+}
+
 private func longest(_ walls: [WallSegment]) -> WallSegment? {
     walls.sorted(by: wallOrder).first
 }

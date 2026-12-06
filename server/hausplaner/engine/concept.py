@@ -22,6 +22,7 @@ from hausplaner.model.schema import (
     Rect,
     Relationship,
     RoomProgram,
+    RoomType,
 )
 
 GRID_MM = 500
@@ -186,6 +187,42 @@ def shape_of(resolved: "ResolvedConcept") -> HouseShape | None:
     return _shape(resolved.envelope, resolved.cutouts)
 
 
+def entrance_room_id(program: RoomProgram) -> str | None:
+    """Raum mit der Haustür: die erste Diele im Erdgeschoss."""
+    for room in program.rooms:
+        if room.storey == 0 and room.type == RoomType.HALLWAY:
+            return room.id
+    return None
+
+
+_CLOCKWISE = {Direction.N: Direction.E, Direction.E: Direction.S,
+              Direction.S: Direction.W, Direction.W: Direction.N}
+
+
+def turned(concept: Concept) -> Concept:
+    """Das Konzept um 90° im Uhrzeigersinn gedreht (Hülle, Aussparungen, Fassadenwünsche)."""
+    depth = _snap(concept.envelope_depth_mm)
+    return concept.model_copy(update={
+        "envelope_width_mm": concept.envelope_depth_mm,
+        "envelope_depth_mm": concept.envelope_width_mm,
+        "cutouts": [
+            ConceptRect(x_mm=depth - _snap(c.y_mm) - _snap(c.depth_mm), y_mm=_snap(c.x_mm),
+                        width_mm=_snap(c.depth_mm), depth_mm=_snap(c.width_mm))
+            for c in concept.cutouts
+        ],
+        "facade": [w.model_copy(update={"side": _CLOCKWISE[w.side]}) for w in concept.facade],
+    })
+
+
+def turned_rect(rect: Rect, old: Rect, new: Rect) -> Rect:
+    """Ein Rechteck aus der Hülle `old` in die um 90° im Uhrzeigersinn gedrehte Hülle `new`."""
+    return Rect(
+        x_mm=new.x_mm + old.depth_mm - (rect.y_mm - old.y_mm) - rect.depth_mm,
+        y_mm=new.y_mm + (rect.x_mm - old.x_mm),
+        width_mm=rect.depth_mm, depth_mm=rect.width_mm,
+    )
+
+
 # Zielgröße der Hülle, wenn sie ans Raumprogramm angepasst wird (Räume + Wände/Raster).
 ADAPT_RESERVE = 1.08
 
@@ -329,6 +366,11 @@ def resolve(
         FacadeRule(w.room_id, envelope_side(w.side, plot.north_degrees), w.priority)
         for w in concept.facade
     ]
+    entry = entrance_room_id(program)
+    if program.entrance_side is not None and entry is not None:
+        # Die Bauherren haben die Haustür-Seite gewählt: Das geht vor Wünschen der KI.
+        facade = [f for f in facade if f.room_id != entry]
+        facade.append(FacadeRule(entry, program.entrance_side, Priority.REQUIRED))
 
     relationships = list(program.relationships)
     pairs = {frozenset((r.from_id, r.to_id)) for r in relationships}

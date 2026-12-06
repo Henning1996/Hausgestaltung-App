@@ -45,6 +45,7 @@ struct RefineView: View {
                         selectedID = selectedID == $0 ? nil : $0
                     }
                     roomActions(layout: layout, storey: shown)
+                    StreetNote(project: project)
                     if !model.pinned.isEmpty {
                         Label("\(model.pinned.count) Raum\(model.pinned.count == 1 ? "" : "e") festgehalten", systemImage: "lock.fill")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -116,8 +117,13 @@ struct RefineView: View {
             if let id = selectedID, layout.rooms.contains(where: { $0.id == id && $0.storey == storey }) {
                 selectedRoomCard(id: id, layout: layout, storey: storey)
             }
-            Button { addingRoom = true } label: {
-                Label("Raum hinzufügen", systemImage: "plus").frame(maxWidth: .infinity)
+            HStack(spacing: 8) {
+                Button { addingRoom = true } label: {
+                    Label("Raum hinzufügen", systemImage: "plus").frame(maxWidth: .infinity)
+                }
+                Button { model.turn() } label: {
+                    Label("Haus drehen", systemImage: "rotate.right").frame(maxWidth: .infinity)
+                }
             }
             .buttonStyle(.bordered)
             if !model.changes.isEmpty {
@@ -296,9 +302,10 @@ struct RefineView: View {
             return
         }
         let client = AIServerClient(config: config)
+        let turn = model.turns
         model.start(project: project, context: context) { program, concept, envelope, layout, pinned, wish, brief in
             try await client.refine(program: program, concept: concept, envelope: envelope, layout: layout,
-                                    pinned: pinned, wish: wish, brief: brief, provider: .standard)
+                                    pinned: pinned, wish: wish, brief: brief, provider: .standard, turn: turn)
         }
     }
 

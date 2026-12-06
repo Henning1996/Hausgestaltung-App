@@ -32,6 +32,8 @@ from hausplaner.engine.concept import (
     parse_concepts,
     resolve,
     room_sides,
+    turned,
+    turned_rect,
 )
 from hausplaner.engine.geometry import contains, overlap_area_mm2
 from hausplaner.engine.storeys import add_upper
@@ -93,6 +95,7 @@ PROVIDER_NOT_SET_UP = (
     "Dieser KI-Zugang ist auf dem Server nicht eingerichtet. Details stehen in der "
     "Server-Anleitung (API-Schlüssel oder Abo-Login)."
 )
+TURNED_HOUSE = "Das Haus ist um 90° gedreht; die Räume wurden dafür neu angeordnet."
 RESIZED_HOUSE = "Die Hausgröße habe ich an eure geänderten Räume angepasst."
 KEPT_ENVELOPE = "Die Hausform habe ich gelassen, weil festgehaltene Räume sonst außerhalb lägen."
 
@@ -159,6 +162,8 @@ class RefineRequest(ApiModel):
     wish: str = Field(default="", max_length=1000)
     brief: str = ""
     provider: str | None = None
+    # Vierteldrehungen im Uhrzeigersinn, um die das Haus vor dem Rechnen gedreht wird.
+    turn: int = Field(default=0, ge=0, le=3)
 
 
 class RefineResponse(ApiModel):
@@ -181,6 +186,29 @@ def _refined_concept(data: dict, current: Concept, program: RoomProgram) -> Conc
         changes = {k: v for k, v in data.items() if k not in ("explanation", "concept")}
     merged = current.model_dump(mode="json", by_alias=True) | changes
     return check_concept(merged, program)
+
+
+def _turned_request(req: RefineRequest) -> RefineRequest:
+    """Dreht Konzept, Hülle und Grundriss der Anfrage um `turn` Vierteldrehungen im Uhrzeigersinn.
+    Danach rechnet /refine wie gewohnt weiter (der gedrehte Grundriss ist die Vorlage)."""
+    concept, envelope, rooms = req.concept, req.envelope, list(req.layout.rooms)
+    for _ in range(req.turn):
+        concept = turned(concept)
+        try:
+            new = resolve(concept, req.program, anchor=envelope, keep_position=False).envelope
+        except ConceptError as exc:
+            raise ApiError(f"Gedreht geht es nicht: {exc}") from None
+        rooms = [
+            room.model_copy(update=turned_rect(
+                Rect(x_mm=room.x_mm, y_mm=room.y_mm, width_mm=room.width_mm, depth_mm=room.depth_mm),
+                envelope, new,
+            ).model_dump())
+            for room in rooms
+        ]
+        envelope = new
+    return req.model_copy(update={
+        "concept": concept, "envelope": envelope, "layout": Layout(rooms=rooms),
+    })
 
 
 def _pins_fit(resolved: ResolvedConcept, pinned: dict[str, Rect]) -> bool:
@@ -551,6 +579,8 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
     async def plan_refine(request: Request):
         started = time.monotonic()
         req = await _parse_body(request, RefineRequest)
+        if req.turn:
+            req = _turned_request(req)
         ground = {room.id: room for room in req.layout.rooms if room.storey == 0}
         pinned: dict[str, Rect] = {}
         for rid in req.pinned:
@@ -561,7 +591,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 x_mm=room.x_mm, y_mm=room.y_mm, width_mm=room.width_mm, depth_mm=room.depth_mm
             )
 
-        notes: list[str] = []
+        notes: list[str] = [TURNED_HOUSE] if req.turn else []
         usage: Usage | None = None
         explanation = ""
         # Die App kann das Raumprogramm geändert haben (Raum dazu, weg, größer, kleiner).

@@ -23,6 +23,9 @@ final class RefineModel {
     var wish = ""
     /// Per Knopf gemachte, noch nicht berechnete Änderungen (in Worten, für Anzeige und Verlauf).
     private(set) var changes: [String] = []
+    /// Vorgemerkte Vierteldrehungen des Hauses im Uhrzeigersinn (0–3).
+    private(set) var turns = 0
+    static let turnPrefix = "Haus gedreht"
     private(set) var proposals: [PlanCandidate] = []
     private(set) var selected = 0
     private(set) var notes: [String] = []
@@ -63,6 +66,13 @@ final class RefineModel {
     func note(_ change: String, replacing prefix: String? = nil) {
         changes.removeAll { $0 == change || (prefix.map($0.hasPrefix) ?? false) }
         changes.append(change)
+    }
+
+    /// Merkt eine Vierteldrehung im Uhrzeigersinn vor; vier Drehungen heben sich auf.
+    func turn() {
+        turns = (turns + 1) % 4
+        changes.removeAll { $0.hasPrefix(Self.turnPrefix) }
+        if turns > 0 { changes.append("\(Self.turnPrefix) (\(turns * 90)° im Uhrzeigersinn)") }
     }
 
     /// Ein Raum wurde entfernt: Er kann nicht mehr festgehalten sein.
@@ -110,6 +120,7 @@ final class RefineModel {
             usage = response.usage
             wish = ""
             changes = []
+            turns = 0
             apply(step: step, response: response)
             state = .idle
         } catch {
@@ -149,6 +160,7 @@ final class RefineModel {
         pinned = Set(step.pinnedIDs)
         wish = ""
         changes = []
+        turns = 0
         usage = response.usage
         state = .idle
         apply(step: step, response: response)

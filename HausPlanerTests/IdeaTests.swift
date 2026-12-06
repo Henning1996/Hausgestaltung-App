@@ -402,6 +402,24 @@ final class RefineModelTests: XCTestCase {
         XCTAssertEqual(sentPinned, ["wohnen"])
     }
 
+    func testTurnIsNotedAndFourTurnsCancelOut() async throws {
+        let context = try makeContext()
+        let (project, idea) = makeIdea(context)
+        let model = RefineModel(idea: idea)
+        model.turn()
+        model.turn()
+        XCTAssertEqual(model.turns, 2)
+        XCTAssertEqual(model.changes, ["Haus gedreht (180° im Uhrzeigersinn)"])
+        model.turn()
+        model.turn()
+        XCTAssertEqual(model.turns, 0)
+        XCTAssertTrue(model.changes.isEmpty)
+        model.turn()
+        await model.recompute(project: project, context: context) { _, _, _, _, _, _, _ in self.response([100]) }
+        XCTAssertEqual(model.turns, 0)
+        XCTAssertEqual(idea.steps?.first?.wish, "Haus gedreht (90° im Uhrzeigersinn)")
+    }
+
     func testButtonChangesGoIntoHistoryButNotToTheAI() async throws {
         let context = try makeContext()
         let (project, idea) = makeIdea(context)

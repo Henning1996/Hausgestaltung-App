@@ -43,7 +43,8 @@ enum PlanMapping {
             rooms: rooms,
             relationships: relations,
             budgetEur: project.budgetTotal > 0 ? project.budgetTotal : nil,
-            shapes: project.preferredShapes.isEmpty ? nil : project.preferredShapes.map(\.rawValue))
+            shapes: project.preferredShapes.isEmpty ? nil : project.preferredShapes.map(\.rawValue),
+            entranceSide: project.entrancePlanSide?.rawValue)
     }
 
     /// Grundfläche der Treppe (2 × 2,5 m) und Wunschgröße des Flurs im Obergeschoss.

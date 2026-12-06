@@ -91,3 +91,20 @@ struct StoreyPicker: View {
         }
     }
 }
+
+/// Kurzer Hinweis unter einem Grundriss: wo auf dem Bild die Straße liegt und wo die Haustür hin soll.
+struct StreetNote: View {
+    let project: Project
+
+    static func text(street: PlotSide, northDegrees: Double, entrance: EntranceSide) -> String {
+        var text = "Straße: \(street.drawingLabel) im Bild (\(street.label(northDegrees: northDegrees)))"
+        if entrance != .any { text += " · Haustür: \(entrance == .street ? "zur Straße" : entrance.label.lowercased())" }
+        return text
+    }
+
+    var body: some View {
+        Label(Self.text(street: project.streetSide, northDegrees: project.northDegrees, entrance: project.entranceSide),
+              systemImage: "road.lanes")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+}

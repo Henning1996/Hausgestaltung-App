@@ -155,6 +155,7 @@ struct CandidatesView: View {
                 StoreyPicker(layout: candidate.layout, storey: $storey)
                 LayoutPreview(layout: candidate.layout, envelope: plan.envelope, program: plan, flaggedIDs: flagged,
                               northDegrees: project.northDegrees, storey: candidate.layout.hasUpperStorey ? storey : 0)
+                StreetNote(project: project)
                 LabeledContent("Wohnfläche im Erdgeschoss", value: "\(PromptBuilder.format(metrics.totalRoomAreaM2)) m²")
                 CostLine(project: project, costs: project.estimate(layout: candidate.layout, program: plan, exteriorCorners: metrics.exteriorCorners))
                 NavigationLink {

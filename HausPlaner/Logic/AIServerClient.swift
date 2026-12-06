@@ -132,6 +132,8 @@ struct AIServerClient {
         var wish: String
         var brief: String
         var provider: String?
+        /// Vierteldrehungen im Uhrzeigersinn; fehlt ohne Drehung.
+        var turn: Int?
     }
 
     func makeConceptsRequest(
@@ -149,14 +151,14 @@ struct AIServerClient {
 
     func makeRefineRequest(
         program: PlanProgram, concept: PlanConcept, envelope: PlanRect, layout: PlanLayout,
-        pinned: [String], wish: String, brief: String, provider: AIProviderChoice
+        pinned: [String], wish: String, brief: String, provider: AIProviderChoice, turn: Int = 0
     ) throws -> URLRequest {
         var request = try makeJSONRequest(
             path: "v1/plan/refine",
             body: RefineBody(
                 program: program, concept: concept, envelope: envelope, layout: layout,
                 pinned: pinned, wish: wish, brief: brief,
-                provider: provider == .standard ? nil : provider.rawValue))
+                provider: provider == .standard ? nil : provider.rawValue, turn: turn > 0 ? turn % 4 : nil))
         // Server-Budget: 40 s mit API, 80 s mit Abo-Anbieter – plus Puffer.
         request.timeoutInterval = 95
         return request
@@ -240,11 +242,11 @@ struct AIServerClient {
 
     func refine(
         program: PlanProgram, concept: PlanConcept, envelope: PlanRect, layout: PlanLayout,
-        pinned: [String], wish: String, brief: String, provider: AIProviderChoice
+        pinned: [String], wish: String, brief: String, provider: AIProviderChoice, turn: Int = 0
     ) async throws -> PlanRefineResponse {
         let data = try await send(try makeRefineRequest(
             program: program, concept: concept, envelope: envelope, layout: layout,
-            pinned: pinned, wish: wish, brief: brief, provider: provider))
+            pinned: pinned, wish: wish, brief: brief, provider: provider, turn: turn))
         return try decode(PlanRefineResponse.self, from: data)
     }
 

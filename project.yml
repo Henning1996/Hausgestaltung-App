@@ -21,8 +21,8 @@ targets:
       base:
         INFOPLIST_FILE: Config/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: de.henning.hausplaner
-        MARKETING_VERSION: "0.7.6"
-        CURRENT_PROJECT_VERSION: "14"
+        MARKETING_VERSION: "0.7.7"
+        CURRENT_PROJECT_VERSION: "15"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: HausPlaner

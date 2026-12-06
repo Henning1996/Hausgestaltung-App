@@ -18,6 +18,15 @@ struct PlacementStepView: View {
                 RuleFindingsList(findings: findings, okText: "Das Haus steht richtig.")
             }
             Section {
+                Picker("Haustür", selection: $project.entranceSide) {
+                    ForEach(EntranceSide.allCases) { Text($0.label).tag($0) }
+                }
+            } header: {
+                Text("Wo soll die Haustür sein?")
+            } footer: {
+                Text("Die Diele wird an diese Hausseite geplant. „Links“ und „rechts“ gelten, wenn ihr von der Straße aufs Haus schaut. Das ganze Haus drehen könnt ihr später bei einem Vorschlag unter „Anpassen“.")
+            }
+            Section {
                 DisclosureGroup("Genau eingeben") {
                     LabeledNumberField(title: "Haus: Abstand von links (m)", value: $project.envelopeX)
                     LabeledNumberField(title: "Haus: Abstand von oben (m)", value: $project.envelopeY)

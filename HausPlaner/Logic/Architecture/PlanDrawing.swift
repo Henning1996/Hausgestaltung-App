@@ -27,7 +27,8 @@ struct PlanDrawing {
                              width: PlanMapping.meters(placed.widthMm), height: PlanMapping.meters(placed.depthMm)))
         }
         let links = program.relationships.map { RoomLink(a: $0.from, b: $0.to, open: $0.type == "open_connection") }
-        let plan = OpeningPlanner.plan(rooms: rooms, links: links, northDegrees: northDegrees)
+        let plan = OpeningPlanner.plan(rooms: rooms, links: links, northDegrees: northDegrees, includeEntrance: storey == 0,
+                                       entranceSide: program.entranceSide.flatMap(PlotSide.init(rawValue:)))
         return make(rooms: rooms, openings: plan.openings, showFurniture: showFurniture)
     }
 }
@@ -56,7 +57,8 @@ extension Variant {
         for floor in Set((rooms ?? []).map(\.floor)).sorted() {
             let planRooms = planRooms(floor: floor)
             guard !planRooms.isEmpty else { continue }
-            let plan = OpeningPlanner.plan(rooms: planRooms, links: links, northDegrees: project.northDegrees, includeEntrance: floor == 0)
+            let plan = OpeningPlanner.plan(rooms: planRooms, links: links, northDegrees: project.northDegrees, includeEntrance: floor == 0,
+                                           entranceSide: project.entrancePlanSide)
             for spec in plan.openings {
                 let opening = Opening(spec: spec, floor: floor)
                 context.insert(opening)

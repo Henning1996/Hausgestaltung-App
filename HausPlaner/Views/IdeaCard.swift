@@ -30,6 +30,7 @@ struct IdeaCard: View {
                 StoreyPicker(layout: current.candidate.layout, storey: $storey)
                 LayoutPreview(layout: current.candidate.layout, envelope: current.envelope, program: program(plan, envelope: current.envelope),
                               flaggedIDs: flagged, northDegrees: project.northDegrees, showHull: false, storey: shown)
+                StreetNote(project: project)
                 let metrics = current.candidate.report.metrics
                 LabeledContent(current.candidate.layout.hasUpperStorey ? "Fläche beider Geschosse" : "Wohnfläche im Erdgeschoss",
                                value: "\(PromptBuilder.format(metrics.totalRoomAreaM2)) m²")
