@@ -8,6 +8,8 @@ struct LayoutPreview: View {
     let program: PlanProgram
     var flaggedIDs: Set<String> = []
     var northDegrees: Double = 0
+    /// Die gestrichelte Hüllenlinie zeigen (Ideen-Karten blenden sie aus).
+    var showHull = true
 
     @AppStorage("showFurniture") private var showFurniture = true
 
@@ -28,8 +30,10 @@ struct LayoutPreview: View {
             guard envelope.widthMm > 0, envelope.depthMm > 0 else { return }
             // Hülle füllt die Breite, Ursprung an der Hüllenecke (plus Rand für die Außenwände).
             let transform = ArchitecturalRenderer.fitTransform(for: hull, in: size)
-            ctx.stroke(Path(hull.applying(transform)), with: .color(.gray.opacity(0.5)),
-                       style: StrokeStyle(lineWidth: 1, dash: [5, 3]))
+            if showHull {
+                ctx.stroke(Path(hull.applying(transform)), with: .color(.gray.opacity(0.5)),
+                           style: StrokeStyle(lineWidth: 1, dash: [5, 3]))
+            }
             ArchitecturalRenderer.draw(drawing, in: &ctx, transform: transform, flaggedKeys: flaggedIDs)
         }
         .aspectRatio(aspect, contentMode: .fit)

@@ -12,6 +12,9 @@ struct ProgramView: View {
     @State private var loadingTemplate = false
     @State private var openRoom: ProgramRoom?
     @State private var showCandidates = false
+    @State private var ideaWishes = ""
+    @State private var ideasStart: String?
+    @State private var showIdeas = false
     @State private var returnToProject = false
     @State private var askNewRoom = false
     @State private var newRoomName = ""
@@ -34,6 +37,7 @@ struct ProgramView: View {
             relationsSection
             templateSection
             solveSection
+            ideasSection
         }
         .navigationTitle("Raumprogramm")
         .navigationBarTitleDisplayMode(.inline)
@@ -44,8 +48,14 @@ struct ProgramView: View {
                 showCandidates = false
             }
         }
+        .navigationDestination(isPresented: $showIdeas) {
+            IdeasView(project: project, startWith: ideasStart) {
+                returnToProject = true
+                showIdeas = false
+            }
+        }
         .onAppear {
-            // Erst wenn die Kandidaten-Ansicht ganz zurückgenommen ist, weiter zum Projekt.
+            // Erst wenn die Kandidaten- oder Ideen-Ansicht ganz zurückgenommen ist, weiter zum Projekt.
             if returnToProject {
                 returnToProject = false
                 dismiss()
@@ -247,6 +257,32 @@ struct ProgramView: View {
             } else {
                 Text("Die Engine konstruiert gültige Grundrisse aus dem Raumprogramm und prüft sie.")
             }
+        }
+    }
+
+    private var ideasSection: some View {
+        Section {
+            TextField("Was ist euch wichtig? (optional)", text: $ideaWishes, axis: .vertical)
+                .lineLimit(1...4)
+            Button {
+                ideasStart = ideaWishes
+                showIdeas = true
+            } label: {
+                Label("Ideen entwickeln", systemImage: "lightbulb")
+            }
+            .disabled(AIServerConfig.current == nil || rooms.isEmpty || !problems.isEmpty)
+            if !(project.ideas ?? []).isEmpty {
+                Button {
+                    ideasStart = nil
+                    showIdeas = true
+                } label: {
+                    Label("Ideen ansehen", systemImage: "square.stack")
+                }
+            }
+        } header: {
+            Text("Ideen")
+        } footer: {
+            Text("Die KI entwirft einige Grundidee-Varianten (Hüllenform, Fassadenwünsche); die Engine konstruiert und prüft daraus Grundrisse.")
         }
     }
 

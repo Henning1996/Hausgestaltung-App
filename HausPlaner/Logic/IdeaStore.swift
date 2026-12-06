@@ -52,6 +52,11 @@ enum IdeaStore {
     /// Aktueller Stand einer Idee: gewählter Kandidat des letzten Schritts,
     /// sonst der Ursprungskandidat (nil, wenn es keinen gibt).
     static func current(of idea: IdeaRecord) -> (concept: PlanConcept, envelope: PlanRect, layout: PlanLayout)? {
+        currentCandidate(of: idea).map { ($0.concept, $0.envelope, $0.candidate.layout) }
+    }
+
+    /// Wie `current`, aber mit dem ganzen Kandidaten (Grundriss und Prüfbericht).
+    static func currentCandidate(of idea: IdeaRecord) -> (concept: PlanConcept, envelope: PlanRect, candidate: PlanCandidate)? {
         let decoder = JSONDecoder()
         let steps = (idea.steps ?? []).enumerated().sorted {
             ($0.element.createdAt, $0.offset) < ($1.element.createdAt, $1.offset)
@@ -59,11 +64,11 @@ enum IdeaStore {
         if let last = steps.last,
            let response = try? decoder.decode(PlanRefineResponse.self, from: last.responseData),
            response.candidates.indices.contains(last.chosenIndex) {
-            return (response.concept, response.envelope, response.candidates[last.chosenIndex].layout)
+            return (response.concept, response.envelope, response.candidates[last.chosenIndex])
         }
         guard let result = try? decoder.decode(PlanConceptResult.self, from: idea.resultData),
               let candidate = result.candidate else { return nil }
-        return (result.concept, result.envelope, candidate.layout)
+        return (result.concept, result.envelope, candidate)
     }
 
     /// Hängt einen Weiterentwickeln-Schritt an; nil (und nichts gespeichert) ohne Kandidaten.

@@ -212,3 +212,100 @@ final class IdeaTests: XCTestCase {
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<IdeaStep>()), 0)
     }
 }
+
+@MainActor
+final class IdeasModelTests: XCTestCase {
+    private func makeContext() throws -> ModelContext {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(
+            for: Project.self, Variant.self, Room.self, OutdoorArea.self, CostItem.self, ProgramRoom.self, ProgramRelation.self, Opening.self, IdeaRecord.self, IdeaStep.self,
+            configurations: config)
+        return ModelContext(container)
+    }
+
+    private let envelope = PlanRect(xMm: 0, yMm: 0, widthMm: 12000, depthMm: 10000)
+
+    private func usage() -> PlanUsage { PlanUsage(inputTokens: 1000, outputTokens: 234, provider: "fake", model: "m") }
+
+    private func result(_ title: String, feasible: Bool) -> PlanConceptResult {
+        let candidate = PlanCandidate(
+            layout: PlanLayout(rooms: [PlanPlacedRoom(id: "wohnen", xMm: 0, yMm: 0, widthMm: 5000, depthMm: 4000, storey: 0)]),
+            report: PlanReport(valid: true, results: [], metrics: PlanMetrics(totalRoomAreaM2: 20, envelopeAreaM2: 120, areaDeviationM2: 0)))
+        return PlanConceptResult(
+            concept: PlanConcept(title: title, idea: "Idee", envelopeWidthMm: 12000, envelopeDepthMm: 10000, cutouts: [], facade: [], relationships: []),
+            status: feasible ? .ok : .infeasible, candidate: feasible ? candidate : nil,
+            message: feasible ? "" : "Passt nicht.", envelope: envelope, cutouts: [])
+    }
+
+    private func makeProject(_ context: ModelContext) -> Project {
+        let project = Project(name: "P")
+        context.insert(project)
+        return project
+    }
+
+    func testGenerateStoresBatchAndShowsUsage() async throws {
+        let context = try makeContext()
+        let project = makeProject(context)
+        let model = IdeasModel()
+        await model.generate(project: project, context: context) { _, _, _ in
+            PlanConceptsResponse(results: [self.result("A", feasible: true), self.result("B", feasible: true)], dropped: [], usage: self.usage())
+        }
+        XCTAssertEqual(model.state, .loaded)
+        XCTAssertEqual(model.usage?.displayText, "Verbrauch: 1.234 Tokens")
+        XCTAssertEqual(IdeaStore.latestBatch(of: project).map(\.title), ["A", "B"])
+    }
+
+    func testAllInfeasibleShowsRetry() async throws {
+        let context = try makeContext()
+        let project = makeProject(context)
+        let model = IdeasModel()
+        await model.generate(project: project, context: context) { _, _, _ in
+            PlanConceptsResponse(results: [self.result("A", feasible: false)], dropped: [], usage: self.usage())
+        }
+        XCTAssertEqual(model.state, .loaded)
+        XCTAssertEqual(IdeaStore.latestBatch(of: project).count, 1)
+        XCTAssertNil(IdeaStore.current(of: IdeaStore.latestBatch(of: project)[0]))
+
+        let empty = IdeasModel()
+        let other = makeProject(context)
+        await empty.generate(project: other, context: context) { _, _, _ in
+            PlanConceptsResponse(results: [], dropped: ["x"], usage: self.usage())
+        }
+        XCTAssertEqual(empty.state, .empty("Keine brauchbaren Ideen erhalten."))
+        XCTAssertTrue(IdeaStore.latestBatch(of: other).isEmpty)
+    }
+
+    func testNoKeyMessage() async throws {
+        let context = try makeContext()
+        let project = makeProject(context)
+        let model = IdeasModel()
+        await model.generate(project: project, context: context) { _, _, _ in
+            throw AIServerError.server("Auf dem Server ist noch kein KI-API-Schlüssel hinterlegt.")
+        }
+        XCTAssertEqual(model.state, .failed(
+            "Auf dem Server ist noch kein KI-API-Schlüssel hinterlegt.\nDen Schlüssel trägst du auf dem Server in /opt/hausplaner/.env ein."))
+
+        let other = IdeasModel()
+        await other.generate(project: project, context: context) { _, _, _ in throw AIServerError.unreachable }
+        XCTAssertEqual(other.state, .failed(AIServerError.unreachable.localizedDescription))
+    }
+
+    func testCancelLeavesNothingSaved() async throws {
+        let context = try makeContext()
+        let project = makeProject(context)
+        let model = IdeasModel()
+        let started = expectation(description: "gestartet")
+        let task = Task { @MainActor in
+            await model.generate(project: project, context: context) { _, _, _ in
+                started.fulfill()
+                try await Task.sleep(for: .milliseconds(200))
+                return PlanConceptsResponse(results: [self.result("A", feasible: true)], dropped: [], usage: self.usage())
+            }
+        }
+        await fulfillment(of: [started], timeout: 2)
+        model.cancel()
+        await task.value
+        XCTAssertEqual(model.state, .idle)
+        XCTAssertTrue(IdeaStore.latestBatch(of: project).isEmpty)
+    }
+}
