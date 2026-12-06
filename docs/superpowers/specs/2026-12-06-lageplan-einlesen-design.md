@@ -23,7 +23,6 @@ vorschlagen; der Mensch bestätigt oder korrigiert.
 - Baufenster, Baugrenzen oder Bauregeln aus dem Bild lesen (Bauregeln: Teil 3).
 - Bild automatisch passgenau unter die Zeichnung legen.
 - Foto direkt in der App aufnehmen (Fotos-Auswahl und Dateien reichen).
-- Lesen über die Abo-Anbieter (Claude Code / Codex im Terminal). Diese laufen bewusst ohne Dateizugriff.
 
 ## Anti-Ziele
 
@@ -100,9 +99,14 @@ Geschätzte Maße können 1–2 m abweichen. Genaue Maße stehen im amtlichen La
   `found: false`. Grenzen: Seiten 5–200 m, Verhältnis 0,2–5, Fläche 50–20 000 m²; außerhalb → nicht gefunden.
   Unlesbare KI-Antwort → Fehlermeldung, kein Absturz.
 - Anbieter bekommen ein optionales Bild: `complete(system, prompt, cache_prefix=None, image=None)` mit
-  `image = (media_type, bytes)`. Claude- und ChatGPT-API schicken es als Bildblock. Anbieter haben ein
-  Merkmal `supports_images`; die Abo-Anbieter haben es nicht. Ist für `siteplan` kein Anbieter mit
-  Bildern da: „Zum Lesen von Bildern braucht der Server einen API-Schlüssel (Claude oder ChatGPT).“
+  `image = (media_type, bytes)`; jeder Anbieter hat ein Merkmal `supports_images`.
+  - **Claude (Abo)** – der Hauptweg (Henning, 2026-12-06: „sollte über Abo laufen“). Das Bild geht als
+    Bildblock über die Standardeingabe (`--input-format stream-json`), die Werkzeuge bleiben aus
+    (`--tools ""`): weiterhin kein Datei- oder Shell-Zugriff. Fällt dieser Weg beim Prüfen durch, ist
+    der Ersatz: Bild in den leeren Wegwerf-Ordner legen und nur das Lese-Werkzeug erlauben.
+  - **ChatGPT (Abo)**: Bild als Datei im Wegwerf-Ordner über `codex exec --image`.
+  - **Claude-/ChatGPT-API**: Bildblock in der Anfrage.
+  - Kann kein eingerichteter Anbieter Bilder lesen: „Auf dem Server kann gerade keine KI Bilder lesen.“
 - Bildgrenzen: nur JPEG/PNG, höchstens 6 MB nach Dekodierung, sonst klare Meldung. Bild und Antwort
   werden nicht gespeichert und nicht geloggt (nur Dauer, Anbieter, Tokens).
 - `/v1/config` meldet je Anbieter `supportsImages`, damit die App vorab weiß, ob Einlesen geht.
@@ -124,7 +128,8 @@ Geschätzte Maße können 1–2 m abweichen. Genaue Maße stehen im amtlichen La
 |------|-----------|
 | Kein Bild gewählt | Knopf „lesen“ ist ausgegraut, darunter „Zuerst ein Bild wählen“ |
 | Server nicht eingerichtet | Hinweis mit Verweis auf „Erweitert“ |
-| Nur Abo-Anbieter | Meldung vom Server (siehe oben) |
+| Kein Anbieter kann Bilder | Meldung vom Server (siehe oben) |
+| Abo-Anmeldung abgelaufen | vorhandene Meldung „… neu anmelden“ |
 | KI findet das Grundstück nicht | „nichts gefunden“-Text, Felder bleiben |
 | Maße unplausibel | wie „nichts gefunden“ |
 | Abbruch / Zeitüberschreitung | zurück zu „bereit“, keine Änderung |
@@ -132,7 +137,7 @@ Geschätzte Maße können 1–2 m abweichen. Genaue Maße stehen im amtlichen La
 ## Tests
 
 - Server: Umrechnung Fläche + Verhältnis → Maße (476 m², 0,76 → 19 × 25), abgelesene Maße haben Vorrang,
-  Grenzen, kaputtes JSON, Anbieter ohne Bilder, zu großes Bild, falscher Bildtyp; Endpunkt mit
+  Grenzen, kaputtes JSON, Anbieter ohne Bilder, Abo-Aufruf mit Bild (Argumente und Eingabe), zu großes Bild, falscher Bildtyp; Endpunkt mit
   Schein-Anbieter.
 - App: Dekodieren der Antwort, Kartentexte (abgelesen/geschätzt), `apply` (Haus und Einfahrt bleiben
   gültig, Norden nur wenn erkannt), Bildverkleinerung.
@@ -140,7 +145,7 @@ Geschätzte Maße können 1–2 m abweichen. Genaue Maße stehen im amtlichen La
 
 ## Meine eigenen Entscheidungen (nicht mit Henning besprochen)
 
-1. Nur die API-Anbieter lesen Bilder; die Abo-Anbieter nicht.
+1. Beim Abo-Weg bleibt Claude ohne Werkzeuge; das Bild kommt über die Eingabe, nicht über Dateizugriff.
 2. Der Server rechnet die Maße aus Fläche und Seitenverhältnis; die KI liefert nur Beobachtungen.
 3. Norden wird nur übernommen, wenn ein Nordpfeil auf dem Plan ist; sonst bleibt die eigene Einstellung.
 4. Ein Bild für beides: Einlesen und Hintergrund.
