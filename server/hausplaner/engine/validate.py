@@ -20,14 +20,15 @@ from hausplaner.model.schema import (
     Priority,
     Rect,
     RoomProgram,
+    RoomType,
 )
 
 MAX_HOLE_M2 = 1.0  # größere geschlossene Lücken zwischen den Räumen werden gemeldet
+MAX_UNUSED_UPPER_M2 = 2.0  # so viel Fläche darf im Obergeschoss über dem Erdgeschoss leer bleiben
 
 NOT_IMPLEMENTED_RULES = (
     "access.doors",
     "openings",
-    "stairs",
     "plot.buildable_area",
     "walls",
 )
@@ -106,6 +107,7 @@ def validate(
         else:
             placed[room.id] = room
     requirements = {r.id: r for r in program.rooms}
+    upper_planned = any(room.storey != 0 for room in layout.rooms)
 
     for req in program.rooms:
         if req.id in duplicates:
@@ -114,7 +116,7 @@ def validate(
         elif req.id in placed:
             add("room.present", CheckStatus.PASS, [req.id],
                 f"Raum '{req.id}' ist platziert.")
-        elif req.storey != 0:
+        elif req.storey != 0 and not upper_planned:
             add("room.present", CheckStatus.NOT_CHECKED, [req.id],
                 UPPER_STOREY_MESSAGE)
         else:
@@ -145,6 +147,10 @@ def validate(
                   f"Toleranz ±{_num(tolerance)} m²")
         if abs(actual - req.target_area_m2) <= tolerance:
             add("area.target", CheckStatus.PASS, [rid], f"Fläche von '{rid}' passt: {detail}.")
+        elif room.storey != 0 and actual > req.target_area_m2 and req.type != RoomType.STAIRS:
+            # Das Obergeschoss füllt den Umriss des Erdgeschosses: Räume dürfen dort größer werden.
+            add("area.target", CheckStatus.PASS, [rid],
+                f"'{rid}' ist größer als gewünscht, weil das Obergeschoss den Umriss füllt: {detail}.")
         else:
             add("area.target", _violation(req.priority), [rid],
                 f"Fläche von '{rid}' außerhalb der Toleranz: {detail}.")
@@ -247,6 +253,46 @@ def validate(
             else:
                 add("cost.corners", CheckStatus.PASS, [],
                     f"Der Umriss hat {stats.corners} Ecken und passt zum Budget.")
+
+    upper = [r for r in layout.rooms if r.storey == 1]
+    if ground and upper:
+        stairs = {
+            s: [r for r in rooms if r.id in requirements
+                and requirements[r.id].type == RoomType.STAIRS]
+            for s, rooms in ((0, ground), (1, upper))
+        }
+        ids = sorted(r.id for r in stairs[0] + stairs[1])
+        below = {(r.x_mm, r.y_mm, r.width_mm, r.depth_mm) for r in stairs[0]}
+        above = {(r.x_mm, r.y_mm, r.width_mm, r.depth_mm) for r in stairs[1]}
+        if not below or not above:
+            add("stairs.aligned", CheckStatus.FAIL, ids,
+                "Zwischen Erd- und Obergeschoss fehlt eine Treppe.")
+        elif below == above:
+            add("stairs.aligned", CheckStatus.PASS, ids,
+                "Die Treppe liegt in beiden Geschossen an derselben Stelle.")
+        else:
+            add("stairs.aligned", CheckStatus.FAIL, ids,
+                "Die Treppe liegt im Obergeschoss nicht über der Treppe im Erdgeschoss.")
+
+        overhang = [
+            r.id for r in upper
+            if sum(overlap_area_mm2(r, g) for g in ground) < r.width_mm * r.depth_mm
+        ]
+        ground_mm2 = sum(g.width_mm * g.depth_mm for g in ground)
+        covered_mm2 = sum(overlap_area_mm2(r, g) for r in upper for g in ground)
+        unused_m2 = (ground_mm2 - covered_mm2) / 1e6
+        if overhang:
+            add("storey.footprint", CheckStatus.FAIL, sorted(overhang),
+                "Im Obergeschoss ragen Räume über das Erdgeschoss hinaus: "
+                + ", ".join(f"'{i}'" for i in sorted(overhang)) + ".")
+        elif unused_m2 >= MAX_UNUSED_UPPER_M2:
+            add("storey.footprint", CheckStatus.WARNING, [],
+                f"Im Obergeschoss bleiben {_num(unused_m2)} m² über dem Erdgeschoss ungenutzt.")
+        else:
+            add("storey.footprint", CheckStatus.PASS, [],
+                "Das Obergeschoss liegt genau über dem Erdgeschoss.")
+    else:
+        add("stairs.aligned", CheckStatus.NOT_CHECKED, [], "Nur ein Geschoss geplant.")
 
     if previous is None:
         for rid in locked_ids:

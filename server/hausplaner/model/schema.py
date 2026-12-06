@@ -50,6 +50,7 @@ class RoomType(StrEnum):
     STORAGE = "storage"
     HALLWAY = "hallway"
     TECHNICAL = "technical"
+    STAIRS = "stairs"
     OTHER = "other"
 
 

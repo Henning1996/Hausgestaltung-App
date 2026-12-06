@@ -142,7 +142,7 @@ def test_locked_room_moved_fails():
 
 def test_unimplemented_checks_are_visible():
     report = validate(program(), good_layout())
-    for rule_id in ["access.doors", "openings", "stairs", "plot.buildable_area", "walls"]:
+    for rule_id in ["access.doors", "openings", "plot.buildable_area", "walls"]:
         found = results(report, rule_id)
         assert found and found[0].status == CheckStatus.NOT_CHECKED
         assert found[0].message == "Noch nicht implementiert."

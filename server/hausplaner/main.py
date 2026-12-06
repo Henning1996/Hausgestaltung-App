@@ -33,6 +33,7 @@ from hausplaner.engine.concept import (
     room_sides,
 )
 from hausplaner.engine.geometry import contains, overlap_area_mm2
+from hausplaner.engine.storeys import add_upper
 from hausplaner.engine.solver import Candidate, SolveStatus, solve
 from hausplaner.engine.validate import validate
 from hausplaner.fixtures import FIXTURE_IDS, load_fixture
@@ -51,6 +52,7 @@ IMAGE_UNREADABLE = "Das Bild konnte nicht gelesen werden."
 NO_IMAGE_PROVIDER = "Auf dem Server kann gerade keine KI Bilder lesen."
 
 CONCEPT_SOLVE_S = 6
+UPPER_SOLVE_S = 5  # Obergeschoss je Vorschlag
 MAX_PARALLEL_SOLVES = 2
 REFINE_SOLVE_S = 15
 
@@ -446,9 +448,20 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
     @app.post("/v1/plan/solve", dependencies=[Depends(require_token)])
     async def plan_solve(request: Request):
         req = await _parse_body(request, SolveRequest)
-        result = await run_in_threadpool(
-            solve, req.program, candidates=req.candidates, time_limit_s=req.time_limit_s
-        )
+        def run():
+            result = solve(req.program, candidates=req.candidates, time_limit_s=req.time_limit_s)
+            notes: list[str] = []
+            merged = []
+            for cand in result.candidates:
+                cand, note = add_upper(req.program, cand, time_limit_s=UPPER_SOLVE_S)
+                merged.append(cand)
+                if note and note not in notes:
+                    notes.append(note)
+            return result.model_copy(update={
+                "candidates": merged, "message": " ".join([result.message, *notes]),
+            })
+
+        result = await run_in_threadpool(run)
         return result.model_dump(mode="json", by_alias=True)
 
     @app.post("/v1/plan/concepts", dependencies=[Depends(require_token)])
@@ -508,11 +521,18 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                     time_limit_s=min(CONCEPT_SOLVE_S, remaining),
                     cutouts=item.cutouts, facade=item.facade,
                 )
-            ok = result.status == SolveStatus.OK and result.candidates
+                ok = result.status == SolveStatus.OK and result.candidates
+                candidate, message = (result.candidates[0] if ok else None), result.message
+                if candidate is not None:
+                    candidate, note = await asyncio.to_thread(
+                        add_upper, item.program, candidate, cutouts=item.cutouts,
+                        time_limit_s=max(1.0, min(UPPER_SOLVE_S, deadline - time.monotonic())),
+                    )
+                    if note:
+                        message = f"{message} {note}"
             return ConceptResult(
-                concept=item.concept, status=result.status,
-                candidate=result.candidates[0] if ok else None,
-                message=result.message, envelope=item.envelope, cutouts=item.cutouts,
+                concept=item.concept, status=result.status, candidate=candidate,
+                message=message, envelope=item.envelope, cutouts=item.cutouts,
             )
 
         results = await asyncio.gather(*(build(item) for item in resolved))
@@ -617,6 +637,16 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 fixed=pinned, near=req.layout, min_diff=REFINE_MIN_DIFF,
             )
             result_status, candidates, message = result.status, result.candidates, result.message
+            with_upper = []
+            for cand in candidates:
+                cand, note = await asyncio.to_thread(
+                    add_upper, resolved.program, cand, cutouts=resolved.cutouts, fixed=pinned,
+                    near=req.layout, time_limit_s=UPPER_SOLVE_S,
+                )
+                with_upper.append(cand)
+                if note and note not in notes:
+                    notes.append(note)
+            candidates = with_upper
         if result_status != SolveStatus.OK and pinned:
             message = PINS_INFEASIBLE
         log.info(

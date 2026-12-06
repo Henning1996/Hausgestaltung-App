@@ -1,4 +1,4 @@
-"""CP-SAT-Solver: platziert das Raumprogramm (Phase 1: nur Geschoss 0) im Raster
+"""CP-SAT-Solver: platziert das Raumprogramm (je Aufruf ein Geschoss) im Raster
 und liefert mehrere unterschiedliche, vom Validator geprüfte Kandidaten."""
 
 import logging
@@ -142,9 +142,11 @@ def _no_option_reason(req: RoomRequirement, env_w_mm: int, env_d_mm: int) -> str
     )
 
 
-def _ground_program(program: RoomProgram, dropped: frozenset[str] = frozenset()) -> RoomProgram:
-    """Teilprogramm nur mit Räumen (und Beziehungen) im Geschoss 0, ohne `dropped`."""
-    rooms = [r for r in program.rooms if r.storey == 0 and r.id not in dropped]
+def _storey_program(
+    program: RoomProgram, storey: int = 0, dropped: frozenset[str] = frozenset()
+) -> RoomProgram:
+    """Teilprogramm nur mit Räumen (und Beziehungen) eines Geschosses, ohne `dropped`."""
+    rooms = [r for r in program.rooms if r.storey == storey and r.id not in dropped]
     ids = {r.id for r in rooms}
     rels = [
         r for r in program.relationships if r.from_id in ids and r.to_id in ids
@@ -434,22 +436,24 @@ def solve(
     fixed: Mapping[str, Rect] = _NO_FIXED,
     near: Layout | None = None,
     min_diff: int | None = None,
+    storey: int = 0,
 ) -> SolveResult:
     """`cutouts` und `fixed` in absoluten Grundstücks-mm. `near`: Vorlayout, dem
     Kandidat 1 möglichst nahe kommen soll. `min_diff`: so viele Räume müssen sich
     zwischen Kandidaten unterscheiden (Standard: ein Drittel der Räume)."""
-    skipped = [r.id for r in program.rooms if r.storey != 0]
+    skipped = [r.id for r in program.rooms if r.storey != storey]
+    has_stairs = any(r.type == RoomType.STAIRS for r in program.rooms)
     skipped_note = (
-        " Nicht platziert (Phase 1 plant nur Geschoss 0): " + ", ".join(f"'{rid}'" for rid in skipped) + "."
-        if skipped
+        " Nicht platziert (anderes Geschoss): " + ", ".join(f"'{rid}'" for rid in skipped) + "."
+        if skipped and storey == 0 and not has_stairs
         else ""
     )
-    ground = _ground_program(program)
+    ground = _storey_program(program, storey)
     if not ground.rooms:
         return SolveResult(
             status=SolveStatus.INFEASIBLE,
             candidates=[],
-            message="Keine Räume im Geschoss 0 – nichts zu planen." + skipped_note,
+            message=f"Keine Räume im Geschoss {storey} – nichts zu planen." + skipped_note,
         )
 
     env = ground.envelope
@@ -486,7 +490,7 @@ def solve(
         rect = fixed[rid]
         if rid not in options:
             return infeasible(
-                f"Festgehaltener Raum '{rid}' steht nicht im Raumprogramm des Erdgeschosses."
+                f"Festgehaltener Raum '{rid}' steht nicht im Raumprogramm dieses Geschosses."
             )
         g = _to_grid(rect, env, grid_mm)
         if not contains(env, rect) or (
@@ -510,7 +514,7 @@ def solve(
     near_grid: dict[str, GridRect] = {}
     if near is not None:
         for room in near.rooms:
-            if room.storey == 0 and room.id in options and room.id not in fixed_grid:
+            if room.storey == storey and room.id in options and room.id not in fixed_grid:
                 near_grid[room.id] = (
                     round((room.x_mm - env.x_mm) / grid_mm),
                     round((room.y_mm - env.y_mm) / grid_mm),
@@ -530,14 +534,14 @@ def solve(
             for rid in dropped
         )
         skipped_note += dropped_note
-        ground = _ground_program(program, frozenset(dropped))
+        ground = _storey_program(program, storey, frozenset(dropped))
         for rid in dropped:
             options.pop(rid)
         if not ground.rooms:
             return SolveResult(
                 status=SolveStatus.INFEASIBLE,
                 candidates=[],
-                message="Kein Raum im Geschoss 0 ist platzierbar." + skipped_note,
+                message=f"Kein Raum im Geschoss {storey} ist platzierbar." + skipped_note,
             )
     problems = [
         _no_option_reason(r, env_w * grid_mm, env_d * grid_mm)
@@ -585,7 +589,7 @@ def solve(
     fixed_layout = (
         Layout(rooms=[
             PlacedRoom(id=rid, x_mm=r.x_mm, y_mm=r.y_mm, width_mm=r.width_mm,
-                       depth_mm=r.depth_mm, storey=0)
+                       depth_mm=r.depth_mm, storey=storey)
             for rid, r in sorted(fixed.items())
         ])
         if fixed
@@ -657,12 +661,12 @@ def solve(
                     y_mm=env.y_mm + y * grid_mm,
                     width_mm=w * grid_mm,
                     depth_mm=d * grid_mm,
-                    storey=0,
+                    storey=storey,
                 )
             )
         layout = Layout(rooms=placed)
         report = validate(
-            program,
+            program if storey == 0 else ground,
             layout,
             previous=fixed_layout,
             locked_ids=tuple(sorted(fixed)),

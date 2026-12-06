@@ -1,0 +1,154 @@
+"""Obergeschoss: wird nach dem Erdgeschoss in denselben Umriss geplant.
+Die Treppe liegt oben genau über der Treppe unten; die Räume oben füllen den Umriss."""
+
+from collections.abc import Mapping, Sequence
+
+from hausplaner.engine.solver import Candidate, SolveStatus, solve
+from hausplaner.engine.validate import validate
+from hausplaner.model.schema import (
+    Layout,
+    PlacedRoom,
+    Rect,
+    RoomProgram,
+    RoomType,
+)
+
+# Die Räume oben werden höchstens so stark vergrößert bzw. verkleinert, damit sie den Umriss füllen.
+MAX_GROW = 1.5
+MIN_SHRINK = 0.9
+NO_STAIRS = (
+    "Das Obergeschoss wurde nicht geplant: Im Raumprogramm fehlt eine Treppe in beiden Geschossen."
+)
+
+
+def _num(value: float) -> str:
+    return f"{value:.1f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def footprint(rooms: Sequence[Rect], grid_mm: int) -> tuple[Rect, list[Rect]]:
+    """Umriss-Quader der Räume und die Rechtecke darin, die kein Raum bedeckt."""
+    x0 = min(r.x_mm for r in rooms)
+    y0 = min(r.y_mm for r in rooms)
+    x1 = max(r.right for r in rooms)
+    y1 = max(r.bottom for r in rooms)
+    bbox = Rect(x_mm=x0, y_mm=y0, width_mm=x1 - x0, depth_mm=y1 - y0)
+    cols, rows = (x1 - x0) // grid_mm, (y1 - y0) // grid_mm
+    filled = [[False] * cols for _ in range(rows)]
+    for r in rooms:
+        for row in range((r.y_mm - y0) // grid_mm, (r.bottom - y0) // grid_mm):
+            for col in range((r.x_mm - x0) // grid_mm, (r.right - x0) // grid_mm):
+                filled[row][col] = True
+    # Leere Zellen zeilenweise zu Läufen, gleiche Läufe untereinander zu Rechtecken.
+    open_runs: dict[tuple[int, int], int] = {}  # (Spalte von, bis) → Startzeile
+    cutouts: list[Rect] = []
+
+    def close(run: tuple[int, int], start: int, end: int) -> None:
+        cutouts.append(Rect(
+            x_mm=x0 + run[0] * grid_mm, y_mm=y0 + start * grid_mm,
+            width_mm=(run[1] - run[0]) * grid_mm, depth_mm=(end - start) * grid_mm,
+        ))
+
+    for row in range(rows + 1):
+        runs: set[tuple[int, int]] = set()
+        if row < rows:
+            col = 0
+            while col < cols:
+                if filled[row][col]:
+                    col += 1
+                    continue
+                start = col
+                while col < cols and not filled[row][col]:
+                    col += 1
+                runs.add((start, col))
+        for run in [r for r in open_runs if r not in runs]:
+            close(run, open_runs.pop(run), row)
+        for run in runs:
+            open_runs.setdefault(run, row)
+    return bbox, cutouts
+
+
+def add_upper(
+    program: RoomProgram,
+    candidate: Candidate,
+    *,
+    time_limit_s: float,
+    cutouts: Sequence[Rect] = (),
+    fixed: Mapping[str, Rect] | None = None,
+    near: Layout | None = None,
+    grid_mm: int = 500,
+) -> tuple[Candidate, str]:
+    """Plant die Räume des Obergeschosses über das Erdgeschoss von `candidate`.
+    Liefert den ergänzten Kandidaten und einen Hinweis (leer, wenn alles geklappt hat)."""
+    upper_reqs = [r for r in program.rooms if r.storey == 1]
+    if not upper_reqs:
+        return candidate, ""
+    reqs = {r.id: r for r in program.rooms}
+    ground = [r for r in candidate.layout.rooms if r.storey == 0]
+    stairs_down = [r for r in ground if r.id in reqs and reqs[r.id].type == RoomType.STAIRS]
+    stairs_up = [r for r in upper_reqs if r.type == RoomType.STAIRS]
+    if not stairs_down or not stairs_up or not ground:
+        return candidate, NO_STAIRS
+    stair, stair_req = stairs_down[0], stairs_up[0]
+
+    bbox, holes = footprint(ground, grid_mm)
+    available = sum(r.area_m2 for r in ground) - stair.area_m2
+    others = [r for r in upper_reqs if r.id != stair_req.id]
+    wanted = sum(r.target_area_m2 for r in others)
+    if not others or wanted <= 0:
+        return candidate, ""
+    scale = available / wanted
+    if scale < MIN_SHRINK:
+        return candidate, (
+            f"Das Obergeschoss wurde nicht geplant: Die Räume oben brauchen {_num(wanted)} m², "
+            f"über dem Erdgeschoss sind aber nur {_num(available)} m² Platz. "
+            "Macht Räume oben kleiner, legt einen nach unten oder vergrößert das Erdgeschoss."
+        )
+    note = ""
+    if scale > MAX_GROW:
+        note = (
+            f"Im Obergeschoss bleibt Platz frei: Die Räume oben brauchen nur {_num(wanted)} m² "
+            f"von {_num(available)} m². Ihr könnt oben weitere Räume einplanen."
+        )
+        scale = MAX_GROW
+
+    rooms = []
+    for req in upper_reqs:
+        if req.id == stair_req.id:
+            rooms.append(req.model_copy(update={
+                "target_area_m2": stair.area_m2, "area_tolerance_pct": 0.0,
+                "min_width_mm": min(stair.width_mm, stair.depth_mm, req.min_width_mm),
+            }))
+        else:
+            rooms.append(req.model_copy(update={
+                "target_area_m2": round(req.target_area_m2 * scale, 2),
+                "area_tolerance_pct": max(req.area_tolerance_pct, 10.0),
+            }))
+    ids = {r.id for r in rooms}
+    sub = program.model_copy(update={
+        "envelope": bbox,
+        "rooms": rooms,
+        "relationships": [r for r in program.relationships if r.from_id in ids and r.to_id in ids],
+    })
+    stair_rect = Rect(x_mm=stair.x_mm, y_mm=stair.y_mm, width_mm=stair.width_mm, depth_mm=stair.depth_mm)
+    result = solve(
+        sub, candidates=1, grid_mm=grid_mm, time_limit_s=time_limit_s, storey=1,
+        cutouts=holes, fixed={stair_req.id: stair_rect}, near=near,
+    )
+    if result.status != SolveStatus.OK or not result.candidates:
+        return candidate, "Das Obergeschoss ließ sich über diesem Erdgeschoss nicht anordnen."
+
+    merged = Layout(rooms=[*ground, *result.candidates[0].layout.rooms])
+    fixed = fixed or {}
+    previous = (
+        Layout(rooms=[
+            PlacedRoom(id=rid, x_mm=r.x_mm, y_mm=r.y_mm, width_mm=r.width_mm,
+                       depth_mm=r.depth_mm, storey=0)
+            for rid, r in sorted(fixed.items())
+        ])
+        if fixed else None
+    )
+    report = validate(program, merged, previous=previous, locked_ids=tuple(sorted(fixed)),
+                      cutouts=cutouts)
+    if not report.valid:
+        return candidate, "Das Obergeschoss ließ sich über diesem Erdgeschoss nicht anordnen."
+    return Candidate(layout=merged, report=report), note
