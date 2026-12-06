@@ -186,6 +186,13 @@ def test_resolve_envelope_too_big_for_plot():
         resolve(c, make_program(), anchor=ANCHOR, keep_position=False)
 
 
+@pytest.mark.parametrize("width,depth", [(200, 10000), (12000, 249), (1, 1)])
+def test_resolve_envelope_too_small_is_concept_error(width, depth):
+    c = make_concept(envelope_width_mm=width, envelope_depth_mm=depth)
+    with pytest.raises(ConceptError, match="zu klein"):
+        resolve(c, make_program(), anchor=ANCHOR, keep_position=False)
+
+
 def test_room_sides():
     env = Rect(x_mm=0, y_mm=0, width_mm=10000, depth_mm=8000)
     layout = Layout(

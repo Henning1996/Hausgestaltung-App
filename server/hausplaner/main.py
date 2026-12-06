@@ -7,7 +7,7 @@ import re
 import sys
 import time
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -38,14 +38,33 @@ from hausplaner.settings import Settings
 
 MAX_BODY_BYTES = 25 * 1024 * 1024
 
-CONCEPTS_AI_TIMEOUT_S = 30
 CONCEPT_SOLVE_S = 6
 MAX_PARALLEL_SOLVES = 2
-CONCEPTS_TOTAL_S = 60
-
-REFINE_AI_TIMEOUT_S = 30
 REFINE_SOLVE_S = 15
-REFINE_TOTAL_S = 40
+
+
+class TimeLimits(NamedTuple):
+    """Zeitbudgets in Sekunden: KI-Aufruf und Gesamtzeit je Endpunkt."""
+
+    concepts_ai_s: float
+    concepts_total_s: float
+    refine_ai_s: float
+    refine_total_s: float
+
+
+# Abo-Programme (claude-cli, codex-cli) antworten langsamer als die APIs und bekommen
+# deshalb längere Budgets. Beim Verfeinern bleiben dem Solver jeweils 10–15 s.
+CLI_PROVIDER_IDS = frozenset({"claude-cli", "codex-cli"})
+TIME_LIMITS: dict[str, TimeLimits] = {
+    "api": TimeLimits(concepts_ai_s=30, concepts_total_s=60, refine_ai_s=30, refine_total_s=40),
+    "cli": TimeLimits(concepts_ai_s=90, concepts_total_s=120, refine_ai_s=65, refine_total_s=80),
+}
+
+
+def time_limits(provider_id: str | None) -> TimeLimits:
+    return TIME_LIMITS["cli" if provider_id in CLI_PROVIDER_IDS else "api"]
+
+
 MAX_EXPLANATION_CHARS = 300
 REFINE_PROPOSALS = 2
 REFINE_MIN_DIFF = 2
@@ -53,6 +72,11 @@ AI_TIMEOUT_MESSAGE = "Die KI hat nicht rechtzeitig geantwortet. Bitte nochmal ve
 PINS_INFEASIBLE = (
     "Mit diesen festgehaltenen Räumen passt der Rest nicht – "
     "lös eine Festhaltung oder ändere den Wunsch."
+)
+NO_PROVIDER = "Auf dem Server ist noch kein KI-API-Schlüssel hinterlegt."
+PROVIDER_NOT_SET_UP = (
+    "Dieser KI-Zugang ist auf dem Server nicht eingerichtet. Details stehen in der "
+    "Server-Anleitung (API-Schlüssel oder Abo-Login)."
 )
 KEPT_ENVELOPE = "Die Hausform habe ich gelassen, weil festgehaltene Räume sonst außerhalb lägen."
 
@@ -134,7 +158,7 @@ def _refined_concept(data: dict, current: Concept, program: RoomProgram) -> Conc
     Felder auf oberster Ebene; fehlende Felder bleiben wie im aktuellen Konzept."""
     changes = data.get("concept")
     if not isinstance(changes, dict):
-        changes = {k: v for k, v in data.items() if k != "explanation"}
+        changes = {k: v for k, v in data.items() if k not in ("explanation", "concept")}
     merged = current.model_dump(mode="json", by_alias=True) | changes
     return check_concept(merged, program)
 
@@ -261,12 +285,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             else None
         )
         if provider is None:
-            raise ApiError(
-                f"Für „{provider_id}“ ist auf dem Server kein API-Schlüssel hinterlegt."
-                if provider_id
-                else "Auf dem Server ist noch kein KI-API-Schlüssel hinterlegt.",
-                503,
-            )
+            raise ApiError(PROVIDER_NOT_SET_UP if providers else NO_PROVIDER, 503)
         return provider_id, provider
 
     @app.get("/health")
@@ -340,6 +359,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
         started = time.monotonic()
         req = await _parse_body(request, ConceptsRequest)
         provider_id, provider = pick_provider("concepts", req.provider)
+        limits = time_limits(provider_id)
         brief = req.brief.strip()[:MAX_BRIEF_CHARS]
         try:
             completion = await asyncio.wait_for(
@@ -348,7 +368,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                     concepts_prompt(req.count, req.wishes),
                     cache_prefix=program_block(req.program, brief),
                 ),
-                CONCEPTS_AI_TIMEOUT_S,
+                limits.concepts_ai_s,
             )
         except TimeoutError:
             raise ApiError(AI_TIMEOUT_MESSAGE, 504) from None
@@ -365,6 +385,8 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
 
         resolved = []
         for concept in concepts:
+            if len(resolved) >= req.count:
+                break
             try:
                 resolved.append(
                     resolve(concept, req.program, anchor=req.program.envelope, keep_position=False)
@@ -372,7 +394,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             except ConceptError as exc:
                 dropped.append(f"Idee „{concept.title}“ verworfen: {exc}")
 
-        deadline = started + CONCEPTS_TOTAL_S
+        deadline = started + limits.concepts_total_s
         gate = asyncio.Semaphore(MAX_PARALLEL_SOLVES)
 
         async def build(item) -> ConceptResult:
@@ -425,8 +447,10 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
         explanation = ""
         concept = req.concept
         wish = req.wish.strip()
+        limits = time_limits(None)
         if wish:
             provider_id, provider = pick_provider("refine", req.provider)
+            limits = time_limits(provider_id)
             sides = room_sides(req.layout, req.envelope, req.program.plot.north_degrees)
             try:
                 completion = await asyncio.wait_for(
@@ -437,7 +461,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                             req.program, req.brief.strip()[:MAX_BRIEF_CHARS]
                         ),
                     ),
-                    REFINE_AI_TIMEOUT_S,
+                    limits.refine_ai_s,
                 )
             except TimeoutError:
                 raise ApiError(AI_TIMEOUT_MESSAGE, 504) from None
@@ -483,7 +507,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             except ConceptError as exc:
                 raise ApiError(str(exc)) from None
 
-        remaining = started + REFINE_TOTAL_S - time.monotonic()
+        remaining = started + limits.refine_total_s - time.monotonic()
         if remaining <= 0:
             result_status, candidates, message = (
                 SolveStatus.TIMEOUT, [], "Die Zeit für das Weiterentwickeln ist abgelaufen."

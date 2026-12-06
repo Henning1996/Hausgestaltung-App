@@ -24,8 +24,8 @@ _RULES = (
     "die Raumflächen aufnehmen können. Aussparungen (0 bis 2) liegen relativ zur Hülle "
     "(links oben = 0/0) vollständig innerhalb der Hülle, z. B. für L- oder U-Formen. "
     "Himmelsrichtungen in facade.side: N, E, S oder W (echte Himmelsrichtung, nicht Bildrichtung). "
-    "Räume nur mit den IDs aus dem Raumprogramm. Beziehungstypen: adjacent, open_connection, "
-    "separate; Priorität immer preferred. Liefere niemals Koordinaten einzelner Räume. "
+    "Räume nur mit den IDs aus dem Raumprogramm. Beziehungstypen: adjacent oder "
+    "open_connection; Priorität immer preferred. Liefere niemals Koordinaten einzelner Räume. "
     "Antworte ausschließlich mit JSON ohne Erklärtext."
 )
 

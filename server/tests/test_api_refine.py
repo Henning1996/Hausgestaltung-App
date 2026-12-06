@@ -81,7 +81,7 @@ def test_refine_without_wish_needs_no_key():
     body = r.json()
     assert body["usage"] is None
     assert body["status"] == "OK"
-    assert 1 <= len(body["candidates"]) <= 2
+    assert len(body["candidates"]) == 2
     assert body["concept"] == CONCEPT
     assert body["envelope"] == ENVELOPE_JSON
     assert body["cutouts"] == []
@@ -90,10 +90,9 @@ def test_refine_without_wish_needs_no_key():
         assert got["wohnen"] == INPUT["wohnen"]
         assert got["kueche"] == INPUT["kueche"]
         assert cand["report"]["valid"] is True
-    if len(body["candidates"]) == 2:
-        one, two = (rects(c["layout"]) for c in body["candidates"])
-        changed = [rid for rid in one.keys() | two.keys() if one.get(rid) != two.get(rid)]
-        assert len(changed) >= 2
+    one, two = (rects(c["layout"]) for c in body["candidates"])
+    changed = [rid for rid in one.keys() | two.keys() if one.get(rid) != two.get(rid)]
+    assert len(changed) >= 2
 
 
 def test_refine_first_proposal_stays_close():
@@ -213,7 +212,9 @@ def test_refine_wish_without_key():
 
 
 def test_refine_ai_timeout(monkeypatch):
-    monkeypatch.setattr(main_mod, "REFINE_AI_TIMEOUT_S", 0.1)
+    monkeypatch.setitem(
+        main_mod.TIME_LIMITS, "api", main_mod.TIME_LIMITS["api"]._replace(refine_ai_s=0.1)
+    )
     r = post(client(FakeAI(json.dumps({"concept": CONCEPT}), delay=2)), wish="Mehr Licht")
     assert r.status_code == 504
 
@@ -263,3 +264,38 @@ def test_refine_prompt_sends_current_concept_without_pins():
     assert CONCEPT["idea"] in state
     assert "Festgehaltene Räume bleiben genau dort" not in state
 
+
+
+def test_refine_tiny_envelope_ignores_wish_with_note():
+    tiny = {**CONCEPT, "envelopeWidthMm": 200}
+    ai = FakeAI(json.dumps({"concept": tiny, "explanation": "Winzig."}))
+    r = post(client(ai), wish="Ganz klein")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["concept"] == CONCEPT
+    assert body["explanation"] == ""
+    assert body["envelope"] == ENVELOPE_JSON
+    assert len(body["notes"]) == 1
+    assert body["notes"][0].startswith("Den Wunsch konnte ich nicht umsetzen: ")
+    assert "zu klein" in body["notes"][0]
+    assert body["status"] == "OK"
+
+
+def test_refine_null_concept_uses_top_level_fields():
+    answer = {
+        "concept": None,
+        "explanation": "Büro an die Ostseite.",
+        "facade": [{"roomId": "buero-1", "side": "E", "priority": "preferred"}],
+    }
+    r = post(client(FakeAI(json.dumps(answer))), wish="Büro nach Osten")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["notes"] == []
+    assert body["concept"]["facade"] == answer["facade"]
+    assert body["concept"]["title"] == CONCEPT["title"]
+
+
+def test_refine_unregistered_provider_message_is_neutral():
+    r = post(client(FakeAI("{}")), wish="Mehr Licht", provider="codex-cli")
+    assert r.status_code == 503
+    assert r.json() == {"error": main_mod.PROVIDER_NOT_SET_UP}

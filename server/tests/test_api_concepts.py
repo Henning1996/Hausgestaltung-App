@@ -122,7 +122,9 @@ def test_concepts_without_key():
 
 
 def test_concepts_ai_timeout(monkeypatch):
-    monkeypatch.setattr(main_mod, "CONCEPTS_AI_TIMEOUT_S", 0.1)
+    monkeypatch.setitem(
+        main_mod.TIME_LIMITS, "api", main_mod.TIME_LIMITS["api"]._replace(concepts_ai_s=0.1)
+    )
     r = post(client(FakeAI(json.dumps(FOUR), delay=2)))
     assert r.status_code == 504
     assert r.json() == {"error": "Die KI hat nicht rechtzeitig geantwortet. Bitte nochmal versuchen."}
@@ -144,3 +146,73 @@ def test_concepts_needs_token():
 def test_concepts_count_out_of_range():
     r = post(client(FakeAI(json.dumps(FOUR))), count=9)
     assert r.status_code == 422
+
+
+def test_concepts_tiny_envelope_dropped_others_kept():
+    data = {"concepts": [concept(1, 200, 10000), concept(2), concept(3, 13000, 10000)]}
+    r = post(client(FakeAI(json.dumps(data))))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert [res["concept"]["title"] for res in body["results"]] == ["Idee 2", "Idee 3"]
+    assert len(body["dropped"]) == 1
+    assert "Idee 1" in body["dropped"][0] and "zu klein" in body["dropped"][0]
+
+
+def test_concepts_bad_relation_and_tiny_envelope_drop_only_themselves():
+    separate = [{"from": "wohnen", "to": "kueche", "type": "separate", "priority": "preferred"}]
+    data = {"concepts": [
+        concept(1),
+        concept(2, 12500, 10000, relationships=separate),
+        concept(3, 200, 10000),
+    ]}
+    r = post(client(FakeAI(json.dumps(data))))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert [res["concept"]["title"] for res in body["results"]] == ["Idee 1"]
+    assert len(body["dropped"]) == 2
+
+
+def test_concepts_results_clamped_to_count():
+    five = {"concepts": FOUR["concepts"] + [concept(5, 13500, 10000)]}
+    r = post(client(FakeAI(json.dumps(five))), count=3)
+    assert r.status_code == 200, r.text
+    assert len(r.json()["results"]) == 3
+
+
+def test_concepts_unregistered_provider_message_is_neutral():
+    r = post(client(FakeAI(json.dumps(FOUR))), provider="claude-cli")
+    assert r.status_code == 503
+    assert r.json() == {"error": main_mod.PROVIDER_NOT_SET_UP}
+    assert main_mod.PROVIDER_NOT_SET_UP == (
+        "Dieser KI-Zugang ist auf dem Server nicht eingerichtet. Details stehen in der "
+        "Server-Anleitung (API-Schlüssel oder Abo-Login)."
+    )
+
+
+@pytest.mark.parametrize(
+    "provider_id,expected",
+    [
+        ("claude-cli", (90, 120, 65, 80)),
+        ("codex-cli", (90, 120, 65, 80)),
+        ("anthropic", (30, 60, 30, 40)),
+        ("openai", (30, 60, 30, 40)),
+        ("fake", (30, 60, 30, 40)),
+    ],
+)
+def test_time_limits_per_provider(provider_id, expected):
+    limits = main_mod.time_limits(provider_id)
+    assert (
+        limits.concepts_ai_s, limits.concepts_total_s, limits.refine_ai_s, limits.refine_total_s
+    ) == expected
+
+
+def test_concepts_cli_provider_gets_longer_ai_timeout(monkeypatch):
+    # Mit Abo-Anbieter gilt die CLI-Zeile der Tabelle, nicht die API-Zeile.
+    monkeypatch.setitem(
+        main_mod.TIME_LIMITS, "api", main_mod.TIME_LIMITS["api"]._replace(concepts_ai_s=0.1)
+    )
+    ai = FakeAI(json.dumps(FOUR), delay=0.3)
+    ai.id = "claude-cli"
+    c = TestClient(create_app(Settings.from_env({"APP_TOKEN": "geheim"}), {"claude-cli": ai}))
+    assert post(c).status_code == 200
+    assert post(client(FakeAI(json.dumps(FOUR), delay=0.3))).status_code == 504

@@ -161,6 +161,8 @@ def resolve(
     _validate_rooms(concept, program)
     width = _snap(concept.envelope_width_mm)
     depth = _snap(concept.envelope_depth_mm)
+    if width < GRID_MM or depth < GRID_MM:
+        raise ConceptError(f"Die Hausform von „{concept.title}“ ist zu klein.")
     if width > plot.width_mm or depth > plot.depth_mm:
         raise ConceptError(f"Die Hausform von „{concept.title}“ passt nicht aufs Grundstück.")
     if keep_position:
@@ -170,7 +172,10 @@ def resolve(
         y = _snap(anchor.y_mm + (anchor.depth_mm - depth) // 2)
         x = max(0, min(x, plot.width_mm - width))
         y = max(0, min(y, plot.depth_mm - depth))
-    envelope = Rect(x_mm=x, y_mm=y, width_mm=width, depth_mm=depth)
+    try:
+        envelope = Rect(x_mm=x, y_mm=y, width_mm=width, depth_mm=depth)
+    except ValidationError as exc:
+        raise ConceptError(f"Die Hausform von „{concept.title}“ ist ungültig.") from exc
     if envelope.right > plot.width_mm or envelope.bottom > plot.depth_mm:
         raise ConceptError(f"Die Hausform von „{concept.title}“ passt nicht aufs Grundstück.")
 

@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from hausplaner import main as main_mod
 from hausplaner.ai.providers import Completion, ProviderError
 from hausplaner.main import create_app
 from hausplaner.settings import Settings
@@ -105,7 +106,7 @@ def test_missing_key_gives_readable_503():
     c = client(providers={"anthropic": FakeProvider("anthropic")})
     r = post(c, {"task": "floorplan", "prompt": "x", "provider": "openai"})
     assert r.status_code == 503
-    assert "openai" in r.json()["error"]
+    assert r.json() == {"error": main_mod.PROVIDER_NOT_SET_UP}
 
 
 @pytest.mark.parametrize("body", [{"task": "nix", "prompt": "x"}, {"task": "floorplan", "prompt": "  "}])
@@ -151,7 +152,7 @@ def test_non_string_provider_is_503_not_500():
     for value in (5, ["openai"], {"a": 1}):
         r = post(c, {"task": "floorplan", "prompt": "x", "provider": value})
         assert r.status_code == 503, value
-        assert r.json() == {"error": f"Für „{value}“ ist auf dem Server kein API-Schlüssel hinterlegt."}
+        assert r.json() == {"error": main_mod.PROVIDER_NOT_SET_UP}
 
 
 def test_bearer_parsing_matches_node():
