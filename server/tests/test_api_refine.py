@@ -113,7 +113,8 @@ def test_refine_with_wish_uses_ai_once():
     call = ai.calls[0]
     assert call["cache_prefix"] == program_block(PROGRAM, "Zwei Homeoffices")
     assert "Büro nach Osten" in call["prompt"]
-    assert "x_mm" not in call["prompt"] and "xMm" not in call["prompt"]
+    state = call["prompt"].split("Antwortformat")[0]
+    assert "x_mm" not in call["prompt"] and "xMm" not in state
     coords = {str(v) for rid, (x, y, w, d) in INPUT.items() for v in (x, y) if v not in (0, 12000, 10000)}
     assert not [c for c in coords if c in call["prompt"]]
     assert body["explanation"] == "Küche nach Osten gelegt."
@@ -239,5 +240,26 @@ def test_refine_prompt_has_wish_pins_sides_but_no_coordinates():
         for v in (room.x_mm, room.y_mm):
             if v not in (0, 12000, 10000):
                 assert str(v) not in prompt
-    assert "xMm" not in prompt.split("Antwortformat")[0]
+    state, schema = prompt.split("Antwortformat")
+    assert "xMm" not in state
+    assert "Festgehaltene Räume bleiben genau dort" in state
+    answer = json.loads(schema.split("\n")[1])
+    assert set(answer) == {"concept", "explanation"}
+    assert {"envelopeWidthMm", "envelopeDepthMm", "cutouts", "facade", "relationships",
+            "title", "idea"} <= set(answer["concept"])
+    Concept.model_validate(answer["concept"])
+
+
+def test_refine_prompt_sends_current_concept_without_pins():
+    concept = Concept.model_validate({
+        **CONCEPT,
+        "cutouts": [{"xMm": 0, "yMm": 0, "widthMm": 3000, "depthMm": 3000}],
+        "facade": [{"roomId": "wohnen", "side": "S", "priority": "preferred"}],
+    })
+    prompt = refine_prompt(concept, {}, [], "Hof größer")
+    state = prompt.split("Antwortformat")[0]
+    assert '"aussparungen":[{"xMm":0,"yMm":0,"widthMm":3000,"depthMm":3000}]' in state
+    assert '"fassade":[{"roomId":"wohnen","side":"S","priority":"preferred"}]' in state
+    assert CONCEPT["idea"] in state
+    assert "Festgehaltene Räume bleiben genau dort" not in state
 

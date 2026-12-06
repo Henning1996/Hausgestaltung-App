@@ -9,14 +9,15 @@ from hausplaner.model.schema import RoomProgram
 
 MAX_BRIEF_CHARS = 1500
 
-_CONCEPT_SCHEMA = (
-    '{"concepts": [{"title": "Kurzer Titel (max. 40 Zeichen)", '
+_ONE_CONCEPT = (
+    '{"title": "Kurzer Titel (max. 40 Zeichen)", '
     '"idea": "Ein bis zwei Sätze zur Idee (max. 300 Zeichen)", '
     '"envelopeWidthMm": 12000, "envelopeDepthMm": 10000, '
     '"cutouts": [{"xMm": 0, "yMm": 0, "widthMm": 3000, "depthMm": 3000}], '
     '"facade": [{"roomId": "wohnen", "side": "S", "priority": "preferred"}], '
-    '"relationships": [{"from": "diele", "to": "buero-1", "type": "adjacent", "priority": "preferred"}]}]}'
+    '"relationships": [{"from": "diele", "to": "buero-1", "type": "adjacent", "priority": "preferred"}]}'
 )
+_CONCEPT_SCHEMA = '{"concepts": [' + _ONE_CONCEPT + "]}"
 
 _RULES = (
     "Regeln: Maße in Millimetern, Vielfache von 500. Die Hülle muss aufs Grundstück passen und "
@@ -84,9 +85,8 @@ def concepts_prompt(count: int, wishes: str) -> str:
 
 
 _REFINE_SCHEMA = (
-    '{"explanation": "Kurze Erklärung (max. 300 Zeichen)", "facade": '
-    '[{"roomId": "wohnen", "side": "S", "priority": "preferred"}], "relationships": '
-    '[{"from": "diele", "to": "buero-1", "type": "adjacent", "priority": "preferred"}]}'
+    '{"concept": ' + _ONE_CONCEPT + ', "explanation": "Kurze Erklärung, was du geändert hast '
+    '(max. 300 Zeichen)"}'
 )
 
 
@@ -98,14 +98,28 @@ def refine_prompt(
 ) -> str:
     current = {
         "titel": concept.title,
+        "idee": concept.idea,
         "huelleMm": [concept.envelope_width_mm, concept.envelope_depth_mm],
+        "aussparungen": [c.model_dump(by_alias=True) for c in concept.cutouts],
+        "fassade": [w.model_dump(mode="json", by_alias=True) for w in concept.facade],
+        "beziehungen": [r.model_dump(mode="json", by_alias=True) for r in concept.relationships],
         "seiten": {rid: [d.value for d in ds] for rid, ds in sides.items()},
         "festgehalten": pinned,
     }
+    pins = (
+        "Festgehaltene Räume bleiben genau dort, wo sie sind, und die Hülle bleibt an ihrer "
+        "Stelle (links oben fest): Ändere Hüllenmaße und Aussparungen nur so, dass die "
+        "festgehaltenen Räume weiterhin vollständig in der Hülle und außerhalb der "
+        "Aussparungen liegen.\n"
+        if pinned
+        else ""
+    )
     return (
         "Verfeinere diese Idee nach dem Wunsch. Aktueller Stand (ohne Koordinaten):\n"
         + json.dumps(current, ensure_ascii=False, separators=(",", ":"))
         + f"\nWunsch: {wish.strip()}\n"
-        "Ändere nur Fassadenwünsche und Beziehungen; festgehaltene Räume bleiben unverändert.\n"
-        f"Antwortformat (JSON):\n{_REFINE_SCHEMA}\n{_RULES}"
+        "Gib das vollständige geänderte Konzept zurück. Du darfst Titel, Idee, Hüllenmaße, "
+        "Aussparungen, Fassadenwünsche und Beziehungen ändern.\n"
+        + pins
+        + f"Antwortformat (JSON):\n{_REFINE_SCHEMA}\n{_RULES}"
     )
