@@ -56,4 +56,195 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertTrue(walls.filter { $0.kind == .interior }.isEmpty)
         XCTAssertEqual(sum(walls, .exterior), 26, accuracy: 0.001)
     }
+
+    // MARK: - OpeningPlanner
+
+    private func onLine(_ o: OpeningSpec, _ w: WallSegment) -> Bool {
+        guard o.axis == w.axis else { return false }
+        if w.axis == .horizontal {
+            return abs(o.center.y - w.start.y) < 0.001 && o.center.x >= w.start.x - 0.001 && o.center.x <= w.end.x + 0.001
+        }
+        return abs(o.center.x - w.start.x) < 0.001 && o.center.y >= w.start.y - 0.001 && o.center.y <= w.end.y + 0.001
+    }
+
+    /// Türen zwischen zwei Räumen: Öffnung (keine Haustür/Fenster) auf einer ihrer gemeinsamen Wände.
+    private func doors(between a: PlanRoom, _ b: PlanRoom, in plan: OpeningPlan) -> [OpeningSpec] {
+        let shared = WallBuilder.sharedSegments(a, b)
+        return plan.openings.filter { o in
+            (o.kind == .door || o.kind == .passage) && shared.contains { onLine(o, $0) }
+        }
+    }
+
+    func testCompassFacing() {
+        XCTAssertEqual(Compass.facing(CGVector(dx: 0, dy: -1), northDegrees: 0), .north)
+        XCTAssertEqual(Compass.facing(CGVector(dx: 0, dy: -1), northDegrees: 90), .west)
+        XCTAssertEqual(Compass.facing(CGVector(dx: 1, dy: 0), northDegrees: 0), .east)
+        XCTAssertEqual(Compass.facing(CGVector(dx: 0, dy: 1), northDegrees: 180), .north)
+    }
+
+    func testEntranceDoorOnHallwayExteriorWall() {
+        let diele = room("diele", 0, 0, 3, 3, type: .hallway)
+        let wohnen = room("wohnen", 3, 0, 5, 5, type: .living)
+        let plan = OpeningPlanner.plan(rooms: [wohnen, diele], links: [], northDegrees: 0)
+        let entrances = plan.openings.filter { $0.kind == .entrance }
+        XCTAssertEqual(entrances.count, 1)
+        XCTAssertEqual(entrances.first?.width ?? 0, 1.01, accuracy: 0.001)
+        let dieleExterior = WallBuilder.walls(rooms: [wohnen, diele]).filter { $0.kind == .exterior && $0.roomKeys == ["diele"] }
+        XCTAssertTrue(dieleExterior.contains { onLine(entrances[0], $0) })
+    }
+
+    func testOpenConnectionBecomesPassage() {
+        let wohnen = room("wohnen", 0, 0, 5, 4, type: .living)
+        let kueche = room("kueche", 5, 0, 4, 4, type: .kitchen)
+        let open = OpeningPlanner.plan(rooms: [wohnen, kueche], links: [RoomLink(a: "wohnen", b: "kueche", open: true)], northDegrees: 0)
+        let passages = open.openings.filter { $0.kind == .passage }
+        XCTAssertEqual(passages.count, 1)
+        XCTAssertEqual(passages.first?.width ?? 0, 2.5, accuracy: 0.001)
+        XCTAssertTrue(open.openings.filter { $0.kind == .door }.isEmpty)
+
+        let closed = OpeningPlanner.plan(rooms: [wohnen, kueche], links: [RoomLink(a: "wohnen", b: "kueche", open: false)], northDegrees: 0)
+        let doorList = closed.openings.filter { $0.kind == .door }
+        XCTAssertEqual(doorList.count, 1)
+        XCTAssertEqual(doorList.first?.width ?? 0, 0.885, accuracy: 0.001)
+        XCTAssertTrue(closed.openings.filter { $0.kind == .passage }.isEmpty)
+    }
+
+    private func referenceRooms() -> [PlanRoom] {
+        [
+            room("diele", 4, 3, 3, 3, type: .hallway),
+            room("wohnen", 0, 0, 4, 6, type: .living),
+            room("kueche", 4, 0, 3, 3, type: .kitchen),
+            room("speis", 7, 0, 2, 3, type: .storage),
+            room("buero", 7, 3, 3, 3, type: .office),
+            room("wc", 4, 6, 3, 2, type: .wc),
+        ]
+    }
+
+    func testEveryRoomReachable() {
+        let rooms = referenceRooms()
+        let byKey = Dictionary(uniqueKeysWithValues: rooms.map { ($0.key, $0) })
+        let plan = OpeningPlanner.plan(rooms: rooms, links: [], northDegrees: 0)
+        XCTAssertEqual(plan.unreachable, [])
+        XCTAssertEqual(doors(between: byKey["kueche"]!, byKey["speis"]!, in: plan).count, 1)
+        let wcDoors = doors(between: byKey["diele"]!, byKey["wc"]!, in: plan)
+        XCTAssertEqual(wcDoors.count, 1)
+        XCTAssertEqual(wcDoors.first?.width ?? 0, 0.76, accuracy: 0.001)
+        // Speisekammer nie über das Büro (kein Durchgangsraum-Vorrang vor Küche)
+        XCTAssertTrue(doors(between: byKey["buero"]!, byKey["speis"]!, in: plan).isEmpty)
+    }
+
+    func testNoDoorThroughBathroom() {
+        let diele = room("diele", 0, 0, 3, 3, type: .hallway)
+        let bad = room("bad", 3, 0, 3, 3, type: .bath)
+        let kind = room("kind", 6, 0, 3, 3, type: .child)
+        let plan = OpeningPlanner.plan(rooms: [diele, bad, kind], links: [], northDegrees: 0)
+        XCTAssertEqual(plan.unreachable, ["kind"])
+        XCTAssertEqual(doors(between: diele, bad, in: plan).count, 1)
+        XCTAssertTrue(doors(between: bad, kind, in: plan).isEmpty)
+    }
+
+    func testUnreachableRoomReported() {
+        let diele = room("diele", 0, 0, 3, 3, type: .hallway)
+        let buero = room("buero", 3, 2, 3, 3, type: .office)       // nur 1,0 m gemeinsame Wand
+        let gast = room("gast", 10, 10, 3, 3, type: .bedroom)      // ohne Nachbarn
+        let plan = OpeningPlanner.plan(rooms: [diele, buero, gast], links: [], northDegrees: 0)
+        XCTAssertEqual(plan.unreachable, ["buero", "gast"])
+        XCTAssertTrue(plan.openings.filter { $0.kind == .door }.isEmpty)
+    }
+
+    func testWindowsFollowOrientation() {
+        let diele = room("diele", 0, 0, 2, 5, type: .hallway)
+        let wohnen = room("wohnen", 2, 0, 6, 5, type: .living)
+        let lager = room("lager", 8, 0, 2, 5, type: .storage)
+        let plan = OpeningPlanner.plan(rooms: [diele, wohnen, lager], links: [], northDegrees: 0)
+        let wohnFenster = plan.openings.filter { $0.kind == .window && $0.center.x > 2 && $0.center.x < 8 && $0.axis == .horizontal }
+        XCTAssertFalse(wohnFenster.isEmpty)
+        XCTAssertTrue(wohnFenster.allSatisfy { abs($0.center.y - 5) < 0.001 })
+        XCTAssertGreaterThanOrEqual(wohnFenster.reduce(0) { $0 + $1.width }, 3.0 - 0.001)
+        XCTAssertTrue(wohnFenster.allSatisfy { $0.width <= 2.0 + 0.001 })
+
+        let oben = room("a_oben", 0, 0, 4, 3, type: .storage)
+        let schlafen = room("schlafen", 0, 3, 4, 4, type: .bedroom)
+        let unten = room("z_unten", 0, 7, 4, 3, type: .storage)
+        let plan2 = OpeningPlanner.plan(rooms: [oben, schlafen, unten], links: [], northDegrees: 0)
+        let fenster = plan2.openings.filter { $0.kind == .window }
+        XCTAssertFalse(fenster.isEmpty)
+        XCTAssertTrue(fenster.allSatisfy { $0.axis == .vertical && abs($0.center.x - 4) < 0.001 })
+    }
+
+    private func grid(center: RoomType) -> [PlanRoom] {
+        var rooms: [PlanRoom] = []
+        for row in 0..<3 {
+            for col in 0..<3 {
+                let isCenter = row == 1 && col == 1
+                rooms.append(room(isCenter ? "mitte" : "r\(row)\(col)", CGFloat(col) * 3, CGFloat(row) * 3, 3, 3,
+                                  type: isCenter ? center : (row == 0 && col == 1 ? .hallway : .other)))
+            }
+        }
+        return rooms
+    }
+
+    func testInnerRoomHasNoWindow() {
+        let wcPlan = OpeningPlanner.plan(rooms: grid(center: .wc), links: [], northDegrees: 0)
+        let inner = CGRect(x: 3, y: 3, width: 3, height: 3)
+        XCTAssertTrue(wcPlan.openings.filter { $0.kind == .window && inner.contains($0.center) }.isEmpty)
+        XCTAssertTrue(wcPlan.withoutWindow.contains("mitte"))
+
+        let lagerPlan = OpeningPlanner.plan(rooms: grid(center: .storage), links: [], northDegrees: 0)
+        XCTAssertFalse(lagerPlan.withoutWindow.contains("mitte"))
+    }
+
+    func testWindowsKeepDistanceFromDoors() {
+        let layouts: [[PlanRoom]] = [
+            referenceRooms(),
+            [room("diele", 0, 0, 2, 5, type: .hallway), room("wohnen", 2, 0, 6, 5, type: .living)],
+            // Innenwand-Stück fluchtet mit Außenwand-Stück
+            [room("diele", 0, 0, 3, 3, type: .hallway), room("kind", 0, 3, 6, 4, type: .child), room("bad", 3, 0, 3, 3, type: .bath)],
+        ]
+        for rooms in layouts {
+            let plan = OpeningPlanner.plan(rooms: rooms, links: [], northDegrees: 0)
+            let windows = plan.openings.filter { $0.kind == .window }
+            let others = plan.openings.filter { $0.kind != .window }
+            XCTAssertFalse(windows.isEmpty)
+            for w in windows {
+                for o in others + windows where o != w && o.axis == w.axis {
+                    let sameLine = w.axis == .horizontal ? abs(o.center.y - w.center.y) <= 0.15 : abs(o.center.x - w.center.x) <= 0.15
+                    guard sameLine else { continue }
+                    let dist = w.axis == .horizontal ? abs(o.center.x - w.center.x) : abs(o.center.y - w.center.y)
+                    XCTAssertGreaterThanOrEqual(dist - (o.width + w.width) / 2, 0.30 - 0.001, "\(w) vs \(o)")
+                }
+            }
+        }
+    }
+
+    func testDoorWidthsAndLabels() {
+        XCTAssertEqual(OpeningPlanner.doorWidth(for: .wc), 0.76, accuracy: 0.001)
+        XCTAssertEqual(OpeningPlanner.doorWidth(for: .storage), 0.76, accuracy: 0.001)
+        XCTAssertEqual(OpeningPlanner.doorWidth(for: .technical), 0.76, accuracy: 0.001)
+        XCTAssertEqual(OpeningPlanner.doorWidth(for: .bedroom), 0.885, accuracy: 0.001)
+        XCTAssertEqual(OpeningKind.entrance.label, "Haustür")
+        XCTAssertEqual(OpeningKind.passage.label, "Durchgang")
+    }
+
+    func testDoorSwingAndHinge() {
+        let diele = room("diele", 0, 0, 3, 3, type: .hallway)
+        let kind = room("kind", 0, 3, 4, 4, type: .child)
+        let plan = OpeningPlanner.plan(rooms: [diele, kind], links: [], northDegrees: 0)
+        let d = doors(between: diele, kind, in: plan)
+        XCTAssertEqual(d.count, 1)
+        guard let door = d.first else { return }
+        XCTAssertEqual(door.axis, .horizontal)
+        XCTAssertEqual(door.center.x, 0.15 + 0.885 / 2, accuracy: 0.001)
+        XCTAssertEqual(door.swingSign, 1)      // in das Kinderzimmer (unterhalb)
+        XCTAssertTrue(door.hingeAtStart)
+    }
+
+    func testPlanIsDeterministic() {
+        let rooms = referenceRooms()
+        let a = OpeningPlanner.plan(rooms: rooms, links: [], northDegrees: 30)
+        let b = OpeningPlanner.plan(rooms: rooms.reversed(), links: [], northDegrees: 30)
+        XCTAssertEqual(a.openings, b.openings)
+        XCTAssertEqual(a.unreachable, b.unreachable)
+        XCTAssertEqual(a.withoutWindow, b.withoutWindow)
+    }
 }
