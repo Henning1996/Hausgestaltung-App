@@ -6,6 +6,9 @@ enum AIProviderChoice: String, CaseIterable, Identifiable {
     case standard
     case anthropic
     case openai
+    /// KI über die Abos: Server ruft Claude Code bzw. Codex auf.
+    case claudeCLI = "claude-cli"
+    case codexCLI = "codex-cli"
 
     var id: String { rawValue }
 
@@ -14,6 +17,8 @@ enum AIProviderChoice: String, CaseIterable, Identifiable {
         case .standard: "Standard"
         case .anthropic: "Claude"
         case .openai: "ChatGPT"
+        case .claudeCLI: "Claude (Abo)"
+        case .codexCLI: "ChatGPT (Abo)"
         }
     }
 }

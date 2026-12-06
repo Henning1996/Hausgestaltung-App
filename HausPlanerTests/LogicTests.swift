@@ -167,6 +167,16 @@ final class AIServerClientTests: XCTestCase {
         XCTAssertEqual(body, ["task": "floorplan", "prompt": "Hallo", "provider": "openai"])
     }
 
+    func testSubscriptionProvidersUseServerIDs() throws {
+        XCTAssertEqual(AIProviderChoice.allCases.map(\.rawValue), ["standard", "anthropic", "openai", "claude-cli", "codex-cli"])
+        XCTAssertEqual(AIProviderChoice.claudeCLI.label, "Claude (Abo)")
+        XCTAssertEqual(AIProviderChoice.codexCLI.label, "ChatGPT (Abo)")
+        let client = AIServerClient(config: try XCTUnwrap(AIServerConfig(info: info)))
+        let request = try client.makeRequest(task: "floorplan", prompt: "Hallo", provider: .codexCLI)
+        let body = try JSONDecoder().decode([String: String].self, from: try XCTUnwrap(request.httpBody))
+        XCTAssertEqual(body["provider"], "codex-cli")
+    }
+
     func testStandardProviderLeavesChoiceToServer() throws {
         let client = AIServerClient(config: try XCTUnwrap(AIServerConfig(info: info)))
         let request = try client.makeRequest(task: "floorplan", prompt: "Hallo", provider: .standard)
