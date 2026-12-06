@@ -1,0 +1,232 @@
+"""Konzepte („Ideen“): das Format, in dem die KI antwortet, ein robuster Parser
+und die Auflösung in Solver-Eingaben. Die KI liefert nie Koordinaten – nur
+Hüllenmaße, Aussparungen relativ zur Hülle, Fassadenwünsche und Beziehungen."""
+
+import json
+from dataclasses import dataclass
+
+from pydantic import Field, ValidationError
+
+from hausplaner.engine.compass import Direction, EnvSide, envelope_side, facing
+from hausplaner.engine.geometry import contains, shared_wall_mm
+from hausplaner.engine.solver import FacadeRule
+from hausplaner.model.schema import (
+    MIN_SHARED_WALL_MM,
+    ApiModel,
+    Layout,
+    Priority,
+    Rect,
+    Relationship,
+    RoomProgram,
+)
+
+GRID_MM = 500
+
+
+class ConceptError(ValueError):
+    """Fehler mit anzeigbarem deutschem Text."""
+
+
+class FacadeWish(ApiModel):
+    room_id: str
+    side: Direction
+    priority: Priority = Priority.PREFERRED
+
+
+class ConceptRect(ApiModel):
+    """Aussparung relativ zur Hülle (links oben der Hülle = 0/0)."""
+
+    x_mm: int
+    y_mm: int
+    width_mm: int
+    depth_mm: int
+
+
+class Concept(ApiModel):
+    title: str = Field(min_length=1, max_length=40)
+    idea: str = Field(max_length=300)
+    envelope_width_mm: int = Field(gt=0)
+    envelope_depth_mm: int = Field(gt=0)
+    cutouts: list[ConceptRect] = Field(default=[], max_length=2)
+    facade: list[FacadeWish] = []
+    relationships: list[Relationship] = []
+
+
+@dataclass(frozen=True)
+class ResolvedConcept:
+    concept: Concept
+    program: RoomProgram
+    envelope: Rect
+    cutouts: list[Rect]
+    facade: list[FacadeRule]
+
+
+def extract_json(text: str) -> dict:
+    """Erstes JSON-Objekt aus einem KI-Text (Zaun, Text davor/danach tolerant)."""
+    decoder = json.JSONDecoder()
+    pos = text.find("{")
+    while pos != -1:
+        try:
+            value, _ = decoder.raw_decode(text, pos)
+        except ValueError:
+            value = None
+        if isinstance(value, dict):
+            return value
+        pos = text.find("{", pos + 1)
+    raise ConceptError("Die KI-Antwort war kein gültiges JSON.")
+
+
+def _snap(value: int) -> int:
+    """Nächstes Vielfaches von 500 mm, exakte Hälften nach oben."""
+    return (value + GRID_MM // 2) // GRID_MM * GRID_MM
+
+
+def _ground_ids(program: RoomProgram) -> set[str]:
+    return {r.id for r in program.rooms if r.storey == 0}
+
+
+def _check_ids(ids: list[str], known: set[str]) -> None:
+    for rid in ids:
+        if rid not in known:
+            raise ConceptError(
+                f"Der Raum „{rid}“ gibt es im Erdgeschoss des Raumprogramms nicht."
+            )
+
+
+def _validate_rooms(concept: Concept, program: RoomProgram) -> None:
+    known = _ground_ids(program)
+    _check_ids([w.room_id for w in concept.facade], known)
+    _check_ids([r.from_id for r in concept.relationships], known)
+    _check_ids([r.to_id for r in concept.relationships], known)
+
+
+def _signature(concept: Concept) -> tuple:
+    return (
+        _snap(concept.envelope_width_mm),
+        _snap(concept.envelope_depth_mm),
+        frozenset(
+            (_snap(c.x_mm), _snap(c.y_mm), _snap(c.width_mm), _snap(c.depth_mm))
+            for c in concept.cutouts
+        ),
+        frozenset((w.room_id, w.side) for w in concept.facade),
+    )
+
+
+def _reason(exc: Exception) -> str:
+    if isinstance(exc, ValidationError):
+        err = exc.errors()[0]
+        where = ".".join(str(p) for p in err["loc"])
+        return f"{where}: {err['msg']}" if where else err["msg"]
+    return str(exc)
+
+
+def parse_concepts(data: dict, program: RoomProgram) -> tuple[list[Concept], list[str]]:
+    raw = data.get("concepts") if isinstance(data, dict) else None
+    if not isinstance(raw, list):
+        raise ConceptError("Die KI-Antwort enthält keine Ideen.")
+    concepts: list[Concept] = []
+    dropped: list[str] = []
+    seen: dict[tuple, str] = {}
+    for item in raw:
+        title = item.get("title") if isinstance(item, dict) else None
+        label = title if isinstance(title, str) and title else "ohne Titel"
+        try:
+            concept = Concept.model_validate(item)
+            _validate_rooms(concept, program)
+        except (ValidationError, ConceptError) as exc:
+            dropped.append(f"Idee „{label}“ verworfen: {_reason(exc)}")
+            continue
+        sig = _signature(concept)
+        if sig in seen:
+            dropped.append(f"Idee „{concept.title}“ verworfen: gleicht Idee „{seen[sig]}“.")
+            continue
+        seen[sig] = concept.title
+        concepts.append(concept)
+    return concepts, dropped
+
+
+def resolve(
+    concept: Concept, program: RoomProgram, *, anchor: Rect, keep_position: bool
+) -> ResolvedConcept:
+    plot = program.plot
+    _validate_rooms(concept, program)
+    width = _snap(concept.envelope_width_mm)
+    depth = _snap(concept.envelope_depth_mm)
+    if width > plot.width_mm or depth > plot.depth_mm:
+        raise ConceptError(f"Die Hausform von „{concept.title}“ passt nicht aufs Grundstück.")
+    if keep_position:
+        x, y = anchor.x_mm, anchor.y_mm
+    else:
+        x = _snap(anchor.x_mm + (anchor.width_mm - width) // 2)
+        y = _snap(anchor.y_mm + (anchor.depth_mm - depth) // 2)
+        x = max(0, min(x, plot.width_mm - width))
+        y = max(0, min(y, plot.depth_mm - depth))
+    envelope = Rect(x_mm=x, y_mm=y, width_mm=width, depth_mm=depth)
+    if envelope.right > plot.width_mm or envelope.bottom > plot.depth_mm:
+        raise ConceptError(f"Die Hausform von „{concept.title}“ passt nicht aufs Grundstück.")
+
+    cutouts: list[Rect] = []
+    for c in concept.cutouts:
+        try:
+            rect = Rect(
+                x_mm=x + _snap(c.x_mm),
+                y_mm=y + _snap(c.y_mm),
+                width_mm=_snap(c.width_mm),
+                depth_mm=_snap(c.depth_mm),
+            )
+        except ValidationError as exc:
+            raise ConceptError(f"Eine Aussparung von „{concept.title}“ ist ungültig.") from exc
+        if not contains(envelope, rect):
+            raise ConceptError(
+                f"Eine Aussparung von „{concept.title}“ liegt nicht innerhalb der Hausform."
+            )
+        cutouts.append(rect)
+
+    facade = [
+        FacadeRule(w.room_id, envelope_side(w.side, plot.north_degrees), w.priority)
+        for w in concept.facade
+    ]
+
+    relationships = list(program.relationships)
+    pairs = {frozenset((r.from_id, r.to_id)) for r in relationships}
+    for rel in concept.relationships:
+        if rel.from_id == rel.to_id:
+            raise ConceptError("Eine Beziehung verweist auf denselben Raum.")
+        pair = frozenset((rel.from_id, rel.to_id))
+        if pair in pairs:
+            continue
+        pairs.add(pair)
+        relationships.append(rel.model_copy(update={"priority": Priority.PREFERRED}))
+
+    resolved_program = program.model_copy(
+        update={"envelope": envelope, "relationships": relationships}
+    )
+    return ResolvedConcept(concept, resolved_program, envelope, cutouts, facade)
+
+
+def room_sides(
+    layout: Layout, envelope: Rect, north_degrees: float
+) -> dict[str, list[Direction]]:
+    """Himmelsrichtungen der Außenkanten je Raum (Hüllenrand, ≥ 1000 mm Überdeckung)."""
+    edges = {
+        EnvSide.TOP: Rect(x_mm=envelope.x_mm, y_mm=envelope.y_mm - 1,
+                          width_mm=envelope.width_mm, depth_mm=1),
+        EnvSide.BOTTOM: Rect(x_mm=envelope.x_mm, y_mm=envelope.bottom,
+                             width_mm=envelope.width_mm, depth_mm=1),
+        EnvSide.LEFT: Rect(x_mm=envelope.x_mm - 1, y_mm=envelope.y_mm,
+                           width_mm=1, depth_mm=envelope.depth_mm),
+        EnvSide.RIGHT: Rect(x_mm=envelope.right, y_mm=envelope.y_mm,
+                            width_mm=1, depth_mm=envelope.depth_mm),
+    }
+    order = list(Direction)
+    result: dict[str, list[Direction]] = {}
+    for room in layout.rooms:
+        if room.storey != 0:
+            continue
+        found = {
+            facing(side, north_degrees)
+            for side, edge in edges.items()
+            if shared_wall_mm(room, edge) >= MIN_SHARED_WALL_MM
+        }
+        result[room.id] = sorted(found, key=order.index)
+    return result
