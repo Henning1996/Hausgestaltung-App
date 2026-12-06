@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 import asyncio
+import base64
 import shutil
 
 import anthropic
@@ -27,30 +28,42 @@ class Completion:
     output_tokens: int = 0
 
 
+# Ein Bild für die KI: (Medientyp wie "image/jpeg", Bytes).
+Image = tuple[str, bytes]
+
+
 class Provider(Protocol):
     id: str
     label: str
     model: str
+    supports_images: bool
 
-    async def complete(self, system: str, prompt: str, cache_prefix: str | None = None) -> Completion: ...
+    async def complete(
+        self, system: str, prompt: str, cache_prefix: str | None = None, image: Image | None = None
+    ) -> Completion: ...
 
 
 class AnthropicProvider:
     id = "anthropic"
     label = "Claude"
+    supports_images = True
 
     def __init__(self, api_key: str, model: str, effort: str):
         self.client = anthropic.AsyncAnthropic(api_key=api_key)
         self.model = model
         self.effort = effort
 
-    async def complete(self, system: str, prompt: str, cache_prefix: str | None = None) -> Completion:
+    async def complete(
+        self, system: str, prompt: str, cache_prefix: str | None = None, image: Image | None = None
+    ) -> Completion:
         content: str | list[dict] = prompt
-        if cache_prefix:
-            content = [
-                {"type": "text", "text": cache_prefix, "cache_control": {"type": "ephemeral"}},
-                {"type": "text", "text": prompt},
-            ]
+        if cache_prefix or image:
+            content = [{"type": "text", "text": prompt}]
+            if cache_prefix:
+                content.insert(0, {"type": "text", "text": cache_prefix, "cache_control": {"type": "ephemeral"}})
+            if image:
+                source = {"type": "base64", "media_type": image[0], "data": base64.b64encode(image[1]).decode()}
+                content.insert(0, {"type": "image", "source": source})
         try:
             async with self.client.beta.messages.stream(
                 model=self.model,
@@ -84,15 +97,22 @@ class AnthropicProvider:
 class OpenAIProvider:
     id = "openai"
     label = "ChatGPT"
+    supports_images = True
 
     def __init__(self, api_key: str, model: str):
         self.client = openai.AsyncOpenAI(api_key=api_key)
         self.model = model
 
-    async def complete(self, system: str, prompt: str, cache_prefix: str | None = None) -> Completion:
+    async def complete(
+        self, system: str, prompt: str, cache_prefix: str | None = None, image: Image | None = None
+    ) -> Completion:
         if cache_prefix:
             prompt = f"{cache_prefix}\n\n{prompt}"
-        messages = [{"role": "user", "content": prompt}]
+        content: str | list[dict] = prompt
+        if image:
+            url = f"data:{image[0]};base64,{base64.b64encode(image[1]).decode()}"
+            content = [{"type": "image_url", "image_url": {"url": url}}, {"type": "text", "text": prompt}]
+        messages = [{"role": "user", "content": content}]
         if system:
             messages.insert(0, {"role": "system", "content": system})
         try:

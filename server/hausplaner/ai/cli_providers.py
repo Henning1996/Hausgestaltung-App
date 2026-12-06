@@ -14,6 +14,7 @@ Statt eines API-Schlüssels nutzt der Server den Login, der einmalig im Containe
 """
 
 import asyncio
+import base64
 import json
 import logging
 import math
@@ -23,7 +24,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from hausplaner.ai.providers import Completion, ProviderError
+from hausplaner.ai.providers import Completion, Image, ProviderError
 
 log = logging.getLogger("hausplaner")
 
@@ -40,6 +41,8 @@ TIMEOUT_MESSAGE = "Die KI hat nicht rechtzeitig geantwortet. Bitte nochmal versu
 _LIMIT_MARKERS = ("usage limit", "rate limit", "limit reached", "hit your limit", "quota", "too many requests")
 _AUTH_MARKERS = (
     "not logged in",
+    "failed to authenticate",
+    "auth login",
     "/login",
     "codex login",
     "please log in",
@@ -142,6 +145,7 @@ class _CliProvider:
     executable_name: str
     env_keys: tuple[str, ...] = ()
     fixed_env: dict[str, str] = {}
+    supports_images = True
 
     def __init__(
         self,
@@ -257,11 +261,16 @@ class ClaudeCliProvider(_CliProvider):
     env_keys = ("CLAUDE_CONFIG_DIR",)
     fixed_env = {"DISABLE_AUTOUPDATER": "1"}  # kein Selbst-Update im Container
 
-    def _args(self, system: str) -> list[str]:
+    def _args(self, system: str, with_image: bool = False) -> list[str]:
         # Kein --bare: das ignoriert den Abo-Login (nur ANTHROPIC_API_KEY).
-        args = [
-            "-p",
-            "--output-format", "json",
+        args = ["-p"]
+        if with_image:
+            # Das Bild kommt als Nachricht über stdin, nicht als Datei: die Werkzeuge bleiben aus.
+            # stream-json als Ausgabe verlangt --verbose.
+            args += ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+        else:
+            args += ["--output-format", "json"]
+        args += [
             "--system-prompt", system,
             "--tools", "",  # keine Werkzeuge: kein Datei- oder Shell-Zugriff
             "--strict-mcp-config",  # keine MCP-Server
@@ -273,14 +282,25 @@ class ClaudeCliProvider(_CliProvider):
             args += ["--model", self.configured_model]
         return args
 
-    async def complete(self, system: str, prompt: str, cache_prefix: str | None = None) -> Completion:
+    async def complete(
+        self, system: str, prompt: str, cache_prefix: str | None = None, image: Image | None = None
+    ) -> Completion:
         text_in = f"{cache_prefix}\n\n{prompt}" if cache_prefix else prompt
+        stdin_text = text_in
+        if image:
+            source = {"type": "base64", "media_type": image[0], "data": base64.b64encode(image[1]).decode()}
+            content = [{"type": "image", "source": source}, {"type": "text", "text": text_in}]
+            stdin_text = json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n"
         with tempfile.TemporaryDirectory(prefix="hausplaner-claude-") as workdir:
-            result = await self._run(self._args(system), text_in, Path(workdir))
-        try:
-            data = json.loads(result.stdout)
-        except ValueError:
-            data = None
+            result = await self._run(self._args(system, with_image=image is not None), stdin_text, Path(workdir))
+        if image:
+            # Ereignisse als JSON-Zeilen; das Ergebnis steht in der letzten `result`-Zeile.
+            data = next((e for e in reversed(_json_lines(result.stdout)) if e.get("type") == "result"), None)
+        else:
+            try:
+                data = json.loads(result.stdout)
+            except ValueError:
+                data = None
         if not isinstance(data, dict):
             if result.returncode != 0:
                 raise self._failure(result.stderr + "\n" + result.stdout, result, text_in)
@@ -313,12 +333,17 @@ class CodexCliProvider(_CliProvider):
     executable_name = "codex"
     env_keys = ("CODEX_HOME",)
 
-    def _args(self, output_file: Path) -> list[str]:
+    def _args(self, output_file: Path, image_file: Path | None = None) -> list[str]:
         args = [
             # Shell-Werkzeug aus (offizielle Feature-Flag `shell_tool`, „Enable command execution
             # tools“): die KI soll nur Text liefern und keine Befehle ausführen.
             "-c", "features.shell_tool=false",
             "exec",
+        ]
+        if image_file:
+            # Direkt vor einem weiteren Schalter, damit die Bildliste dort endet.
+            args += ["--image", str(image_file)]
+        args += [
             "--sandbox", "read-only",
             "--ephemeral",  # keine Sitzung speichern
             "--skip-git-repo-check",
@@ -329,7 +354,9 @@ class CodexCliProvider(_CliProvider):
             args += ["--model", self.configured_model]
         return args + ["-"]  # Prompt von stdin
 
-    async def complete(self, system: str, prompt: str, cache_prefix: str | None = None) -> Completion:
+    async def complete(
+        self, system: str, prompt: str, cache_prefix: str | None = None, image: Image | None = None
+    ) -> Completion:
         # Codex hat keinen eigenen Schalter für den Systemtext: er steht vor dem Prompt.
         parts = [system, cache_prefix, prompt]
         text_in = "\n\n".join(part for part in parts if part)
@@ -337,7 +364,12 @@ class CodexCliProvider(_CliProvider):
             workdir = Path(root) / "work"
             workdir.mkdir()
             output_file = Path(root) / "last-message.txt"
-            result = await self._run(self._args(output_file), text_in, workdir)
+            image_file = None
+            if image:
+                # Einzige Datei im Wegwerf-Ordner; Codex hängt sie an die Anfrage an.
+                image_file = workdir / ("bild.png" if image[0] == "image/png" else "bild.jpg")
+                image_file.write_bytes(image[1])
+            result = await self._run(self._args(output_file, image_file), text_in, workdir)
             try:
                 answer = output_file.read_text(errors="replace")
             except OSError:

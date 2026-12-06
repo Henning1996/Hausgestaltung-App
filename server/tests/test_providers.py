@@ -84,3 +84,45 @@ def test_openai_missing_usage_gives_zero_tokens():
     provider.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     result = anyio.run(lambda: provider.complete("sys", PROMPT))
     assert (result.input_tokens, result.output_tokens) == (0, 0)
+
+
+# --- Bilder --------------------------------------------------------------------
+
+IMAGE = ("image/jpeg", b"\xff\xd8bild")
+IMAGE_B64 = "/9hiaWxk"
+
+
+def test_anthropic_sends_image_block():
+    calls: list = []
+    anyio.run(lambda: anthropic_provider(calls).complete("sys", PROMPT, image=IMAGE))
+    assert calls[0]["messages"][0]["content"] == [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": IMAGE_B64}},
+        {"type": "text", "text": PROMPT},
+    ]
+
+
+def test_openai_sends_image_url():
+    calls: list = []
+
+    async def create(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(
+            model="gpt-x",
+            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content="ok"))],
+            usage=None,
+        )
+
+    provider = OpenAIProvider("key", "gpt-x")
+    provider.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    anyio.run(lambda: provider.complete("sys", PROMPT, image=IMAGE))
+    assert calls[0]["messages"][-1] == {
+        "role": "user",
+        "content": [
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + IMAGE_B64}},
+            {"type": "text", "text": PROMPT},
+        ],
+    }
+
+
+def test_api_providers_support_images():
+    assert AnthropicProvider.supports_images and OpenAIProvider.supports_images

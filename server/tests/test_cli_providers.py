@@ -403,3 +403,109 @@ def test_failure_is_logged_without_prompt(fake_bin, caplog):
     text = caplog.text
     assert "claude-cli" in text and "7" in text and "Sandbox kaputt" in text
     assert "geheimer Prompt-Inhalt" not in text
+
+
+# --- Bilder ------------------------------------------------------------------
+
+IMAGE = ("image/jpeg", b"\xff\xd8bild")
+IMAGE_B64 = "/9hiaWxk"
+
+CLAUDE_STREAM_OK = """
+data = save()
+print(json.dumps({"type": "system", "subtype": "init"}))
+print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Zwischentext"}]}}))
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "Bildantwort",
+                  "usage": {"input_tokens": 20, "output_tokens": 4}}))
+"""
+
+
+def test_claude_cli_image_uses_stream_json(fake_bin):
+    make_fake(fake_bin, "claude", CLAUDE_STREAM_OK)
+    result = anyio.run(lambda: claude().complete("Systemtext", TRICKY, image=IMAGE))
+    assert result.text == "Bildantwort"
+    assert (result.input_tokens, result.output_tokens) == (20, 4)
+    rec = read_record(fake_bin, "claude")
+    argv = rec["argv"][1:]
+    assert argv[argv.index("--input-format") + 1] == "stream-json"
+    assert argv[argv.index("--output-format") + 1] == "stream-json"
+    assert "--verbose" in argv
+    assert argv[argv.index("--tools") + 1] == ""  # weiterhin kein Datei- oder Shell-Zugriff
+    assert "--safe-mode" in argv
+    lines = rec["stdin"].splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0]) == {
+        "type": "user",
+        "message": {
+            "role": "user",
+            "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": IMAGE_B64}},
+                {"type": "text", "text": TRICKY},
+            ],
+        },
+    }
+    assert IMAGE_B64 not in " ".join(argv)
+
+
+def test_claude_cli_image_login_expired(fake_bin):
+    make_fake(
+        fake_bin,
+        "claude",
+        'save()\nprint(json.dumps({"type": "result", "is_error": True, "result": "Failed to authenticate: this login '
+        'reached its time limit and cannot be renewed. Run `claude auth login` to sign in again"}))\n',
+    )
+    error = None
+    try:
+        anyio.run(lambda: claude().complete("s", "p", image=IMAGE))
+    except ProviderError as caught:
+        error = caught
+    assert error is not None and "Claude-Login" in error.message and error.status == 503
+
+
+def test_claude_cli_image_without_result_line_gives_502(fake_bin):
+    make_fake(fake_bin, "claude", 'save()\nprint(json.dumps({"type": "system"}))\n')
+    with pytest.raises(ProviderError) as info:
+        anyio.run(lambda: claude().complete("s", "p", image=IMAGE))
+    assert info.value.status == 502
+
+
+def test_claude_cli_without_image_unchanged(fake_bin):
+    make_fake(fake_bin, "claude", CLAUDE_OK)
+    anyio.run(lambda: claude().complete("s", "p"))
+    argv = read_record(fake_bin, "claude")["argv"]
+    assert argv[argv.index("--output-format") + 1] == "json"
+    assert "--input-format" not in argv and "--verbose" not in argv
+
+
+CODEX_IMAGE_OK = """
+argv = sys.argv
+image = argv[argv.index("--image") + 1]
+with open(image, "rb") as f:
+    content = f.read()
+with open(record + ".image", "wb") as f:
+    f.write(content)
+""" + CODEX_OK
+
+
+def test_codex_cli_image_file(fake_bin):
+    make_fake(fake_bin, "codex", CODEX_IMAGE_OK)
+    result = anyio.run(lambda: codex().complete("s", "p", image=IMAGE))
+    assert result.text == "Antwort von Codex"
+    rec = read_record(fake_bin, "codex")
+    argv = rec["argv"]
+    image = Path(argv[argv.index("--image") + 1])
+    assert image.suffix == ".jpg"
+    assert Path(rec["cwd"]).resolve() in image.resolve().parents or image.parent.resolve() == Path(rec["cwd"]).resolve()
+    assert (fake_bin / "codex.record.image").read_bytes() == IMAGE[1]
+    assert not image.exists()  # mit dem Wegwerf-Ordner gelöscht
+    assert argv[-1] == "-"
+    assert argv[argv.index("--image") + 2].startswith("-")  # Bildliste endet vor dem Prompt-Zeichen
+
+
+def test_codex_cli_without_image_unchanged(fake_bin):
+    make_fake(fake_bin, "codex", CODEX_OK)
+    anyio.run(lambda: codex().complete("s", "p"))
+    assert "--image" not in read_record(fake_bin, "codex")["argv"]
+
+
+def test_cli_providers_support_images():
+    assert ClaudeCliProvider.supports_images and CodexCliProvider.supports_images
