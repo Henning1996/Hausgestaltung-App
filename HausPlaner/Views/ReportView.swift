@@ -15,8 +15,15 @@ struct ReportSummary: Equatable {
         }
     }
 
-    var text: String {
-        "✓ \(passed) bestanden · ✕ \(failed) nicht bestanden · ! \(warnings) Warnungen · ○ \(notChecked) nicht geprüft"
+    /// Ein Satz in Alltagssprache; ein nicht bestandener Punkt wird nie verdeckt.
+    var headline: String {
+        if failed > 0 { return Self.failedText(failed) }
+        if warnings > 0 { return "Passt, mit \(warnings) \(warnings == 1 ? "Hinweis" : "Hinweisen")" }
+        return "Alles in Ordnung"
+    }
+
+    static func failedText(_ count: Int) -> String {
+        count == 1 ? "1 Punkt passt nicht" : "\(count) Punkte passen nicht"
     }
 
     /// Räume (Programm-IDs), die in mindestens einem nicht bestandenen Ergebnis genannt werden.
@@ -27,7 +34,7 @@ struct ReportSummary: Equatable {
     /// Kurzer Hinweis über dem Plan; ein `FAIL` wird nie von einem Gesamtstatus verdeckt.
     static func bannerText(_ report: PlanReport) -> String {
         let failed = report.results.filter { $0.status == .fail }.count
-        return failed > 0 ? "Prüfung: ✕ \(failed) nicht bestanden" : "Prüfung bestanden (im implementierten Umfang)"
+        return failed > 0 ? failedText(failed) : "Geprüft: passt. (Nicht alles wird schon geprüft.)"
     }
 
     /// Ersetzt `'<raum-id>'` im Servertext durch „Name“, sofern die ID ein bekannter Raum ist.
@@ -48,10 +55,10 @@ struct ReportSummary: Equatable {
 
     static func title(_ status: PlanCheckStatus) -> String {
         switch status {
-        case .fail: "Nicht bestanden"
-        case .warning: "Warnungen"
-        case .notChecked: "Nicht geprüft"
-        case .pass: "Bestanden"
+        case .fail: "Passt nicht"
+        case .warning: "Hinweise"
+        case .notChecked: "Noch nicht geprüft"
+        case .pass: "In Ordnung"
         }
     }
 
@@ -86,7 +93,7 @@ struct ReportView: View {
     var body: some View {
         List {
             Section {
-                Text(ReportSummary(report).text).font(.subheadline.weight(.medium))
+                Text(ReportSummary(report).headline).font(.headline)
             }
             ForEach(ReportSummary.grouped(report), id: \.status) { group in
                 if group.status == .pass {
@@ -102,12 +109,12 @@ struct ReportView: View {
                 }
             }
             if !extraNotes.isEmpty {
-                Section("Hinweise") {
+                Section("Außerdem") {
                     ForEach(extraNotes, id: \.self) { Text($0).font(.subheadline) }
                 }
             }
         }
-        .navigationTitle("Prüfbericht")
+        .navigationTitle("Prüfung")
         .navigationBarTitleDisplayMode(.inline)
     }
 

@@ -59,7 +59,7 @@ enum PlanMapping {
     static func programProblems(for project: Project, variant: Variant? = nil) -> [String] {
         var problems: [String] = []
         if project.envelopeWidth <= 0 || project.envelopeDepth <= 0 {
-            problems.append("Die Gebäudehülle braucht eine Breite und Tiefe größer als 0.")
+            problems.append("Das Haus braucht eine Breite und Tiefe größer als 0.")
         }
         for room in project.sortedProgramRooms {
             let name = room.name.trimmingCharacters(in: .whitespaces)
@@ -67,12 +67,12 @@ enum PlanMapping {
                 problems.append("Ein Raum (\(room.roomID)) hat keinen Namen.")
                 continue
             }
-            if room.targetArea <= 0 { problems.append("„\(name)“: Die Zielfläche muss größer als 0 sein.") }
+            if room.targetArea <= 0 { problems.append("„\(name)“: Die Größe muss größer als 0 sein.") }
             if room.minWidth <= 0 { problems.append("„\(name)“: Die Mindestbreite muss größer als 0 sein.") }
         }
         if let variant {
             for room in variant.rooms ?? [] where room.programID != nil && (room.width <= 0 || room.depth <= 0) {
-                problems.append("„\(room.name)“ in der Variante: Breite und Tiefe müssen größer als 0 sein.")
+                problems.append("„\(room.name)“ im Grundriss: Breite und Tiefe müssen größer als 0 sein.")
             }
         }
         return problems
@@ -117,6 +117,20 @@ enum PlanMapping {
             context.insert(relation)
             project.programRelations?.append(relation)
         }
+    }
+
+    /// Name für einen neuen Grundriss; bei Gleichheit wird „ (2)“, „ (3)“ … angehängt.
+    static func uniqueName(_ raw: String, existing: Set<String>) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = trimmed.isEmpty ? "Grundriss" : trimmed
+        guard existing.contains(base) else { return base }
+        var n = 2
+        while existing.contains("\(base) (\(n))") { n += 1 }
+        return "\(base) (\(n))"
+    }
+
+    static func uniqueName(_ raw: String, in project: Project) -> String {
+        uniqueName(raw, existing: Set((project.variants ?? []).map(\.name)))
     }
 
     static func makeVariant(from layout: PlanLayout, project: Project, name: String, notes: String = "", context: ModelContext) -> Variant {

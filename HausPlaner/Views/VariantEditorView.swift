@@ -27,6 +27,8 @@ struct VariantEditorView: View {
     @State private var editingOpening: Opening?
     @State private var plannerHints: (unreachable: [String], withoutWindow: [String]) = ([], [])
     @State private var confirmRegenerate = false
+    @State private var askRename = false
+    @State private var renameText = ""
     @AppStorage("showFurniture") private var showFurniture = true
 
     var body: some View {
@@ -73,6 +75,7 @@ struct VariantEditorView: View {
                     .onEnded { _ in zoomBase = pointsPerMeter }
             )
 
+            actionBar
             CostBar(project: project, variant: variant)
         }
         .navigationTitle(variant.name)
@@ -86,37 +89,25 @@ struct VariantEditorView: View {
                 .pickerStyle(.segmented)
                 .frame(width: 120)
             }
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    runCheck()
-                } label: {
-                    if isChecking {
-                        ProgressView()
-                    } else {
-                        Label("Prüfen", systemImage: "checkmark.seal")
-                    }
-                }
-                .disabled(isChecking || AIServerConfig.current == nil || (project.programRooms ?? []).isEmpty)
-                Button("KI-Entwurf", systemImage: "sparkles") { showAI = true }
-                addMenu
+            ToolbarItem(placement: .primaryAction) {
                 Button(variant.isFavorite ? "Favorit entfernen" : "Als Favorit markieren",
                        systemImage: variant.isFavorite ? "star.fill" : "star") {
                     variant.isFavorite.toggle()
                 }
-                Menu {
-                    Button("Türen & Fenster neu setzen", systemImage: "door.left.hand.open") {
-                        confirmRegenerate = true
-                    }
-                    .disabled((variant.rooms ?? []).isEmpty)
-                } label: {
-                    Label("Mehr", systemImage: "ellipsis.circle")
-                }
             }
+        }
+        .alert("Grundriss umbenennen", isPresented: $askRename) {
+            TextField("Name", text: $renameText)
+            Button("Sichern") {
+                let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { variant.name = name }
+            }
+            Button("Abbrechen", role: .cancel) {}
         }
         .confirmationDialog("Türen & Fenster neu setzen", isPresented: $confirmRegenerate, titleVisibility: .visible) {
             Button("Neu setzen", role: .destructive) { regenerateOpenings() }
         } message: {
-            Text("Ersetzt alle Türen und Fenster dieser Variante.")
+            Text("Ersetzt alle Türen und Fenster dieses Grundrisses.")
         }
         .sheet(item: $editingOpening) { opening in
             OpeningInspector(opening: opening, walls: WallBuilder.walls(rooms: variant.planRooms(floor: opening.floor)))
@@ -177,26 +168,75 @@ struct VariantEditorView: View {
         return hasher.finalize()
     }
 
-    /// Leiste über dem Plan: Bearbeitungsmodus und Möbel-Schalter.
+    /// Leiste über dem Plan: Was wird bearbeitet, mit einer Hilfezeile.
     private var editBar: some View {
-        HStack {
+        VStack(spacing: 4) {
             Picker("Bearbeiten", selection: $mode) {
                 Text("Räume").tag(PlanEditMode.rooms)
-                Text("Öffnungen").tag(PlanEditMode.openings)
+                Text("Türen & Fenster").tag(PlanEditMode.openings)
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 260)
-            Spacer()
-            Button {
-                showFurniture.toggle()
-            } label: {
-                Label("Möbel", systemImage: showFurniture ? "sofa.fill" : "sofa")
-            }
-            .accessibilityValue(showFurniture ? "an" : "aus")
+            Text(mode == .rooms
+                 ? "Antippen zum Ändern, ziehen zum Verschieben."
+                 : "Wand antippen für eine neue Tür oder ein neues Fenster.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .padding(.horizontal)
         .padding(.vertical, 6)
         .background(.bar)
+    }
+
+    /// Beschriftete Leiste unter dem Plan: Prüfen, Hinzufügen, Möbel, Mehr.
+    private var actionBar: some View {
+        HStack(alignment: .top, spacing: 0) {
+            Button {
+                runCheck()
+            } label: {
+                if isChecking {
+                    VStack(spacing: 3) {
+                        ProgressView().frame(height: 22)
+                        Text("Prüfen").font(.caption2)
+                    }
+                    .frame(maxWidth: .infinity)
+                } else {
+                    barLabel("Prüfen", "checkmark.seal")
+                }
+            }
+            .disabled(isChecking)
+            addMenu
+            Button {
+                showFurniture.toggle()
+            } label: {
+                barLabel("Möbel", showFurniture ? "sofa.fill" : "sofa")
+            }
+            .accessibilityValue(showFurniture ? "an" : "aus")
+            Menu {
+                Button("Mit KI ändern", systemImage: "sparkles") { showAI = true }
+                Button("Türen & Fenster neu setzen", systemImage: "door.left.hand.open") {
+                    confirmRegenerate = true
+                }
+                .disabled((variant.rooms ?? []).isEmpty)
+                Button("Umbenennen", systemImage: "pencil") {
+                    renameText = variant.name
+                    askRename = true
+                }
+            } label: {
+                barLabel("Mehr", "ellipsis.circle")
+            }
+        }
+        .padding(.vertical, 6)
+        .background(.bar)
+    }
+
+    private func barLabel(_ title: String, _ symbol: String) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: symbol).font(.system(size: 20)).frame(height: 22)
+            Text(title).font(.caption2)
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 
     private func updateHints() {
@@ -245,7 +285,7 @@ struct VariantEditorView: View {
         let mapped = PlanMapping.layout(for: variant)
         guard !mapped.layout.rooms.isEmpty else {
             checkTitle = "Prüfung nicht möglich"
-            checkError = "Diese Variante ist nicht mit dem Raumprogramm verknüpft. Übernimm einen Engine-Kandidaten, um ihn prüfen zu können."
+            checkError = "Dieser Grundriss ist selbst gezeichnet und kann noch nicht geprüft werden. Geprüft werden Grundrisse, die aus einem Vorschlag entstanden sind."
             return
         }
         let names = Dictionary(plan.rooms.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
@@ -259,7 +299,7 @@ struct VariantEditorView: View {
                 checkReport = report
                 checkNames = names
                 checkNotes = mapped.unlinkedRoomNames.isEmpty ? [] :
-                    ["Nicht im Raumprogramm (nicht geprüft): \(mapped.unlinkedRoomNames.joined(separator: ", "))"]
+                    ["Nicht in eurer Raumliste (nicht geprüft): \(mapped.unlinkedRoomNames.joined(separator: ", "))"]
                 if roomFingerprint == fingerprint {
                     flaggedIDs = ReportSummary.failedElementIDs(report)
                     bannerReport = report
@@ -286,7 +326,7 @@ struct VariantEditorView: View {
                 }
             }
         } label: {
-            Label("Hinzufügen", systemImage: "plus")
+            barLabel("Hinzufügen", "plus.circle")
         }
     }
 
@@ -315,8 +355,8 @@ private struct CostBar: View {
         let state = CostCalculator.state(total: costs.total, budget: project.budgetTotal, bufferPercent: project.bufferPercent)
         HStack {
             VStack(alignment: .leading) {
-                Text("Raumfläche \(PromptBuilder.format(costs.livingArea)) m²")
-                Text("Versiegelt \(PromptBuilder.format(costs.sealedArea)) m²")
+                Text("Wohnfläche \(PromptBuilder.format(costs.livingArea)) m²")
+                Text("Befestigte Fläche \(PromptBuilder.format(costs.sealedArea)) m²")
                     .foregroundStyle(.secondary)
             }
             Spacer()

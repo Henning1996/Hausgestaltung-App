@@ -29,14 +29,14 @@ struct BudgetView: View {
                 Text("Was zählt ins Budget?")
             }
 
-            Section("Varianten im Vergleich") {
-                let rows = project.sortedVariants.map { VariantCost(name: $0.name, total: project.costs(for: $0).total) }
+            Section("Grundrisse im Vergleich") {
+                let rows = project.currentFloorPlans.map { VariantCost(name: $0.name, total: project.costs(for: $0).total) }
                 if rows.isEmpty {
-                    Text("Noch keine Varianten.").foregroundStyle(.secondary)
+                    Text("Noch keine Grundrisse.").foregroundStyle(.secondary)
                 } else {
                     Chart {
                         ForEach(rows) { row in
-                            BarMark(x: .value("Kosten", row.total), y: .value("Variante", row.name))
+                            BarMark(x: .value("Kosten", row.total), y: .value("Grundriss", row.name))
                         }
                         RuleMark(x: .value("Budget", project.budgetTotal))
                             .foregroundStyle(.red)

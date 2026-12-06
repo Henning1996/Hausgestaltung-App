@@ -39,7 +39,7 @@ final class IdeasModel {
             guard mine == generation, !Task.isCancelled else { return }
             usage = response.usage
             if response.results.isEmpty {
-                state = .empty("Keine brauchbaren Ideen erhalten.")
+                state = .empty("Es kamen keine brauchbaren Vorschläge zurück.")
                 return
             }
             IdeaStore.save(response, to: project, context: context)

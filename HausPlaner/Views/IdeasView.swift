@@ -16,6 +16,7 @@ struct IdeasView: View {
     @State private var task: Task<Void, Never>?
     @State private var started = false
     @AppStorage("showFurniture") private var showFurniture = true
+    @AppStorage("showAIUsage") private var showAIUsage = false
 
     private var latest: [IdeaRecord] { IdeaStore.latestBatch(of: project) }
     private var earlier: [[IdeaRecord]] { IdeaStore.earlierBatches(of: project) }
@@ -26,7 +27,7 @@ struct IdeasView: View {
             case .loading:
                 VStack(spacing: 14) {
                     ProgressView()
-                    Text("KI entwirft Ideen …").foregroundStyle(.secondary)
+                    Text("Vorschläge werden entworfen …").foregroundStyle(.secondary)
                     Text("Das kann bis zu einer Minute dauern.").font(.caption).foregroundStyle(.tertiary)
                     Button("Abbrechen") {
                         task?.cancel()
@@ -38,26 +39,26 @@ struct IdeasView: View {
                 notice(symbol: "wifi.exclamationmark", title: "Das hat nicht geklappt", message: message,
                        buttonTitle: "Nochmal versuchen", action: generate)
             case .empty(let message):
-                notice(symbol: "lightbulb.slash", title: "Keine Ideen", message: message,
+                notice(symbol: "lightbulb.slash", title: "Keine Vorschläge", message: message,
                        buttonTitle: "Nochmal versuchen", action: generate)
             case .idle, .loaded:
                 if latest.isEmpty {
-                    notice(symbol: "lightbulb", title: "Noch keine Ideen",
-                           message: "Lass dir von der KI Ideen für das Raumprogramm entwerfen.",
-                           buttonTitle: "Ideen entwickeln", action: generate)
+                    notice(symbol: "lightbulb", title: "Noch keine Vorschläge",
+                           message: "Lasst euch Grundrisse vorschlagen.",
+                           buttonTitle: "Vorschläge erstellen", action: generate)
                 } else {
                     pager
                 }
             }
         }
-        .navigationTitle("Ideen")
+        .navigationTitle("Vorschläge")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Toggle(isOn: $showFurniture) { Label("Möbel", systemImage: "sofa") }
                     .toggleStyle(.button)
                     .accessibilityHint("Möbel in der Vorschau ein- oder ausblenden")
-                Button("Neue Ideen", systemImage: "arrow.clockwise", action: generate)
+                Button("Neue Vorschläge", systemImage: "arrow.clockwise", action: generate)
                     .disabled(model.state == .loading)
             }
         }
@@ -117,14 +118,14 @@ struct IdeasView: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
             VStack(spacing: 6) {
-                if let usage = model.usage {
+                if showAIUsage, let usage = model.usage {
                     Text(usage.displayText).font(.footnote).foregroundStyle(.secondary)
                 }
                 if !earlier.isEmpty {
                     NavigationLink {
                         EarlierIdeasView(project: project, onAdopted: onAdopted)
                     } label: {
-                        Label("Frühere Ideen (\(earlier.reduce(0) { $0 + $1.count }))", systemImage: "clock.arrow.circlepath")
+                        Label("Frühere Vorschläge (\(earlier.reduce(0) { $0 + $1.count }))", systemImage: "clock.arrow.circlepath")
                             .font(.subheadline)
                     }
                 }
@@ -151,7 +152,7 @@ struct EarlierIdeasView: View {
                 }
             }
         }
-        .navigationTitle("Frühere Ideen")
+        .navigationTitle("Frühere Vorschläge")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -166,7 +167,7 @@ struct IdeaDetailView: View {
         ScrollView {
             IdeaCard(idea: idea, project: project, onAdopt: { adoptRequest = $0 }, onAdopted: onAdopted)
         }
-        .navigationTitle("Idee")
+        .navigationTitle("Vorschlag")
         .navigationBarTitleDisplayMode(.inline)
         .adoptIdea($adoptRequest, project: project, onAdopted: onAdopted)
     }

@@ -28,36 +28,33 @@ struct IdeaCard: View {
                 LayoutPreview(layout: current.candidate.layout, envelope: current.envelope, program: program(plan, envelope: current.envelope),
                               flaggedIDs: flagged, northDegrees: project.northDegrees, showHull: false)
                 let metrics = current.candidate.report.metrics
-                VStack(spacing: 4) {
-                    LabeledContent("Raumfläche", value: "\(PromptBuilder.format(metrics.totalRoomAreaM2)) m²")
-                    LabeledContent("Hüllenfläche", value: "\(PromptBuilder.format(metrics.envelopeAreaM2)) m²")
-                    LabeledContent("Flächenabweichung", value: "\(PromptBuilder.format(metrics.areaDeviationM2)) m²")
-                }
-                .font(.subheadline)
+                LabeledContent("Wohnfläche im Erdgeschoss", value: "\(PromptBuilder.format(metrics.totalRoomAreaM2)) m²")
+                    .font(.subheadline)
                 NavigationLink {
                     ReportView(report: current.candidate.report, roomNames: names)
                 } label: {
                     HStack {
-                        Text(ReportSummary(current.candidate.report).text).font(.footnote).multilineTextAlignment(.leading)
+                        ReportBadge(report: current.candidate.report)
                         Spacer()
+                        Text("Details").font(.footnote).foregroundStyle(.secondary)
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                     }
                 }
                 NavigationLink {
                     RefineView(idea: idea, project: project, onAdopted: onAdopted)
                 } label: {
-                    Label("Weiterentwickeln", systemImage: "wand.and.stars").frame(maxWidth: .infinity)
+                    Label("Anpassen", systemImage: "slider.horizontal.3").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
                 Button { onAdopt(idea) } label: {
-                    Label("Als Variante übernehmen", systemImage: "checkmark.circle").frame(maxWidth: .infinity)
+                    Label("Diesen Grundriss nehmen", systemImage: "checkmark.circle").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
             } else {
                 VStack(spacing: 8) {
                     Image(systemName: "xmark.circle").font(.largeTitle).foregroundStyle(.secondary)
-                    Text("Dafür gibt es keinen gültigen Grundriss").font(.headline)
-                    Text(idea.message.isEmpty ? "Die Engine konnte die Idee nicht umsetzen." : ReportSummary.displayMessage(idea.message, roomNames: names))
+                    Text("Dieser Vorschlag ließ sich nicht bauen.").font(.headline)
+                    Text(idea.message.isEmpty ? "Mit euren Räumen und der Hausgröße geht dieser Vorschlag nicht auf." : ReportSummary.displayMessage(idea.message, roomNames: names))
                         .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
@@ -87,8 +84,8 @@ private struct AdoptIdeaModifier: ViewModifier {
                 request = nil
                 adopt(idea)
             }
-            .alert("Variante übernommen", isPresented: $shown) {
-                Button("Zum Projekt") { returnRequested = true }
+            .alert("Gespeichert", isPresented: $shown) {
+                Button("Zu Mein Haus") { returnRequested = true }
             } message: {
                 Text(message ?? "")
             }
@@ -102,14 +99,26 @@ private struct AdoptIdeaModifier: ViewModifier {
 
     private func adopt(_ idea: IdeaRecord) {
         guard let current = IdeaStore.currentCandidate(of: idea) else { return }
-        let time = Date.now.formatted(date: .omitted, time: .shortened)
-        let name = "Idee: \(idea.title) · \(time)"
+        let name = PlanMapping.uniqueName(idea.title, in: project)
         _ = PlanMapping.makeVariant(
             from: current.candidate.layout, project: project, name: name,
             notes: "Idee: \(idea.title) – \(idea.idea)", context: context)
         try? context.save()
-        message = "„\(name)“ steht jetzt in der Variantenliste."
+        message = "„\(name)“ steht jetzt unter „Meine Grundrisse“."
         shown = true
+    }
+}
+
+/// Prüfergebnis in einem Satz mit Symbol.
+struct ReportBadge: View {
+    let report: PlanReport
+
+    var body: some View {
+        let summary = ReportSummary(report)
+        Label(summary.headline, systemImage: summary.failed > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(summary.failed > 0 ? .orange : .green)
+            .multilineTextAlignment(.leading)
     }
 }
 

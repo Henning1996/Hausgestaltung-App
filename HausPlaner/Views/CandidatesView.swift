@@ -31,7 +31,7 @@ struct CandidatesView: View {
             case .loading:
                 VStack(spacing: 12) {
                     ProgressView()
-                    Text("Engine rechnet …").foregroundStyle(.secondary)
+                    Text("Grundriss wird berechnet …").foregroundStyle(.secondary)
                     Text("Das kann bis zu 20 Sekunden dauern.").font(.caption).foregroundStyle(.tertiary)
                 }
             case .failed(let message):
@@ -41,17 +41,17 @@ struct CandidatesView: View {
                 case .ok where !result.candidates.isEmpty:
                     candidatesPager(result)
                 case .ok, .infeasible:
-                    notice(symbol: "xmark.circle", title: "Nicht lösbar",
-                           message: result.message.map { ReportSummary.displayMessage($0, roomNames: roomNames) } ?? "Mit diesem Raumprogramm gibt es keinen gültigen Grundriss.",
-                           buttonTitle: "Raumprogramm anpassen") { dismiss() }
+                    notice(symbol: "xmark.circle", title: "Dafür gibt es keinen Grundriss",
+                           message: result.message.map { ReportSummary.displayMessage($0, roomNames: roomNames) } ?? "Mit diesen Räumen und dieser Hausgröße geht es nicht auf.",
+                           buttonTitle: "Zurück") { dismiss() }
                 case .timeout:
                     notice(symbol: "clock.badge.exclamationmark", title: "Keine Lösung in der Zeit gefunden",
-                           message: result.message.map { ReportSummary.displayMessage($0, roomNames: roomNames) } ?? "Die Engine hat in 20 Sekunden keinen Grundriss gefunden.",
+                           message: result.message.map { ReportSummary.displayMessage($0, roomNames: roomNames) } ?? "In 20 Sekunden wurde kein Grundriss gefunden.",
                            buttonTitle: "Nochmal versuchen", action: start)
                 }
             }
         }
-        .navigationTitle("Grundriss-Kandidaten")
+        .navigationTitle("Schnelle Vorschläge")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -70,8 +70,8 @@ struct CandidatesView: View {
                 program = nil
             }
         }
-        .alert("Variante übernommen", isPresented: $adopted) {
-            Button("Zum Projekt") { returnRequested = true }
+        .alert("Gespeichert", isPresented: $adopted) {
+            Button("Zu Mein Haus") { returnRequested = true }
         } message: {
             Text(adoptedMessage ?? "")
         }
@@ -150,27 +150,24 @@ struct CandidatesView: View {
         let metrics = candidate.report.metrics
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Kandidat \(index + 1) von \(total)").font(.title3.bold())
+                Text("Vorschlag \(index + 1) von \(total)").font(.title3.bold())
                 LayoutPreview(layout: candidate.layout, envelope: plan.envelope, program: plan, flaggedIDs: flagged,
                               northDegrees: project.northDegrees)
-                VStack(spacing: 6) {
-                    LabeledContent("Raumfläche", value: "\(PromptBuilder.format(metrics.totalRoomAreaM2)) m²")
-                    LabeledContent("Hüllenfläche", value: "\(PromptBuilder.format(metrics.envelopeAreaM2)) m²")
-                    LabeledContent("Flächenabweichung", value: "\(PromptBuilder.format(metrics.areaDeviationM2)) m²")
-                }
+                LabeledContent("Wohnfläche im Erdgeschoss", value: "\(PromptBuilder.format(metrics.totalRoomAreaM2)) m²")
                 NavigationLink {
                     ReportView(report: candidate.report, roomNames: names, extraNotes: notes)
                 } label: {
                     HStack {
-                        Text(ReportSummary(candidate.report).text).font(.footnote).multilineTextAlignment(.leading)
+                        ReportBadge(report: candidate.report)
                         Spacer()
+                        Text("Details").font(.footnote).foregroundStyle(.secondary)
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                     }
                 }
                 Button {
                     adopt(candidate, number: index + 1)
                 } label: {
-                    Label("Als Variante übernehmen", systemImage: "checkmark.circle").frame(maxWidth: .infinity)
+                    Label("Diesen Grundriss nehmen", systemImage: "checkmark.circle").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .padding(.bottom, 36)
@@ -180,11 +177,10 @@ struct CandidatesView: View {
     }
 
     private func adopt(_ candidate: PlanCandidate, number: Int) {
-        let time = Date.now.formatted(date: .omitted, time: .shortened)
-        let name = "Engine-Kandidat \(number) · \(time)"
+        let name = PlanMapping.uniqueName("Schneller Vorschlag \(number)", in: project)
         _ = PlanMapping.makeVariant(from: candidate.layout, project: project, name: name, context: context)
         try? context.save()
-        adoptedMessage = "„\(name)“ steht jetzt in der Variantenliste."
+        adoptedMessage = "„\(name)“ steht jetzt unter „Meine Grundrisse“."
         adopted = true
     }
 }

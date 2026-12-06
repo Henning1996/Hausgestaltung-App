@@ -155,7 +155,7 @@ final class PlanTests: XCTestCase {
         func r(_ s: PlanCheckStatus) -> PlanCheckResult { PlanCheckResult(ruleId: "x", status: s, elementIds: [], message: "m") }
         let report = PlanReport(valid: false, results: [r(.pass), r(.notChecked), r(.fail), r(.pass), r(.warning), r(.notChecked)],
                                 metrics: PlanMetrics(totalRoomAreaM2: 1, envelopeAreaM2: 1, areaDeviationM2: 0))
-        XCTAssertEqual(ReportSummary(report).text, "✓ 2 bestanden · ✕ 1 nicht bestanden · ! 1 Warnungen · ○ 2 nicht geprüft")
+        XCTAssertEqual(ReportSummary(report).headline, "1 Punkt passt nicht")
         XCTAssertEqual(ReportSummary.grouped(report).map(\.status), [.fail, .warning, .notChecked, .pass])
     }
 
@@ -166,9 +166,9 @@ final class PlanTests: XCTestCase {
             PlanCheckResult(ruleId: "b", status: .fail, elementIds: ["kueche", "wohnen"], message: "m"),
             PlanCheckResult(ruleId: "c", status: .pass, elementIds: ["bad"], message: "m")], metrics: metrics)
         XCTAssertEqual(ReportSummary.failedElementIDs(bad), ["kueche", "wohnen"])
-        XCTAssertEqual(ReportSummary.bannerText(bad), "Prüfung: ✕ 2 nicht bestanden")
+        XCTAssertEqual(ReportSummary.bannerText(bad), "2 Punkte passen nicht")
         let good = PlanReport(valid: true, results: [PlanCheckResult(ruleId: "c", status: .notChecked, elementIds: [], message: "m")], metrics: metrics)
-        XCTAssertEqual(ReportSummary.bannerText(good), "Prüfung bestanden (im implementierten Umfang)")
+        XCTAssertEqual(ReportSummary.bannerText(good), "Geprüft: passt. (Nicht alles wird schon geprüft.)")
     }
 
     func testDisplayMessageReplacesKnownIDs() {
@@ -220,10 +220,10 @@ final class PlanTests: XCTestCase {
         project.envelopeDepth = 0
         let problems = PlanMapping.programProblems(for: project)
         XCTAssertEqual(problems.count, 4)
-        XCTAssertTrue(problems.contains { $0.contains("„Wohnen“") && $0.contains("Zielfläche") })
+        XCTAssertTrue(problems.contains { $0.contains("„Wohnen“") && $0.contains("Größe") })
         XCTAssertTrue(problems.contains { $0.contains("„Bad“") && $0.contains("Mindestbreite") })
         XCTAssertTrue(problems.contains { $0.contains("keinen Namen") })
-        XCTAssertTrue(problems.contains { $0.contains("Gebäudehülle") })
+        XCTAssertTrue(problems.contains { $0.contains("Das Haus") })
 
         let fine = Project(name: "Q")
         context.insert(fine)

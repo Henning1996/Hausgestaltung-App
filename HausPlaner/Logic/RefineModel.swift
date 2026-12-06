@@ -68,7 +68,7 @@ final class RefineModel {
 
     func recompute(project: Project, context: ModelContext, client: Client) async {
         guard let concept = currentConcept, let envelope = currentEnvelope, let layout = currentLayout else {
-            state = .failed("Für diese Idee gibt es keinen Grundriss zum Weiterentwickeln.")
+            state = .failed("Für diesen Vorschlag gibt es keinen Grundriss zum Anpassen.")
             return
         }
         generation += 1

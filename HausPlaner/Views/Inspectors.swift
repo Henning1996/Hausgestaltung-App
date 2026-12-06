@@ -9,7 +9,7 @@ struct RoomInspector: View {
         NavigationStack {
             Form {
                 TextField("Name", text: $room.name)
-                Picker("Typ", selection: Binding(get: { room.type }, set: { room.type = $0 })) {
+                Picker("Art", selection: Binding(get: { room.type }, set: { room.type = $0 })) {
                     ForEach(RoomType.allCases) { Text($0.label).tag($0) }
                 }
                 Picker("Geschoss", selection: $room.floor) {
@@ -21,9 +21,11 @@ struct RoomInspector: View {
                     LabeledNumberField(title: "Tiefe (m)", value: $room.depth)
                     LabeledContent("Fläche", value: "\(PromptBuilder.format(room.area)) m²")
                 }
-                Section("Position") {
-                    LabeledNumberField(title: "x (m)", value: $room.x)
-                    LabeledNumberField(title: "y (m)", value: $room.y)
+                Section {
+                    DisclosureGroup("Lage genau eingeben") {
+                        LabeledNumberField(title: "Abstand von links (m)", value: $room.x)
+                        LabeledNumberField(title: "Abstand von oben (m)", value: $room.y)
+                    }
                 }
                 Section {
                     Button("Raum löschen", role: .destructive) {
@@ -56,9 +58,11 @@ struct OutdoorInspector: View {
                     LabeledNumberField(title: "Tiefe (m)", value: $area.depth)
                     LabeledContent("Fläche", value: "\(PromptBuilder.format(area.area)) m²")
                 }
-                Section("Position") {
-                    LabeledNumberField(title: "x (m)", value: $area.x)
-                    LabeledNumberField(title: "y (m)", value: $area.y)
+                Section {
+                    DisclosureGroup("Lage genau eingeben") {
+                        LabeledNumberField(title: "Abstand von links (m)", value: $area.x)
+                        LabeledNumberField(title: "Abstand von oben (m)", value: $area.y)
+                    }
                 }
                 Section {
                     LabeledNumberField(

@@ -38,9 +38,9 @@ struct AIExchangeView: View {
                         .lineLimit(2...6)
                     Toggle("Aktuellen Plan mitschicken", isOn: $includeCurrentPlan)
                 } header: {
-                    Text("1. Aufgabe")
+                    Text("Was soll die KI tun?")
                 } footer: {
-                    Text("Projektbrief, Grundstück und Budget gehen automatisch mit.")
+                    Text("Eure Wünsche, das Grundstück und das Budget gehen automatisch mit.")
                 }
 
                 Section {
@@ -48,7 +48,7 @@ struct AIExchangeView: View {
                         ForEach(AIProviderChoice.allCases) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    Toggle("Als neue Variante speichern", isOn: $asNewVariant)
+                    Toggle("Als neuen Grundriss speichern", isOn: $asNewVariant)
                     Button(action: generate) {
                         HStack {
                             Label(isGenerating ? "KI plant …" : "Grundriss erstellen", systemImage: "sparkles")
@@ -60,7 +60,7 @@ struct AIExchangeView: View {
                     }
                     .disabled(isGenerating || server == nil)
                 } header: {
-                    Text("2. Direkt mit KI erstellen")
+                    Text("Erstellen")
                 } footer: {
                     if let serverError {
                         Text(serverError).foregroundStyle(.red)
@@ -71,7 +71,10 @@ struct AIExchangeView: View {
                     }
                 }
 
-                Section("Alternativ: Anfrage kopieren") {
+                Section {
+                  DisclosureGroup("Mit eigener KI (Kopieren/Einfügen)") {
+                    Text("Für Fortgeschrittene: Anfrage kopieren, in ChatGPT oder Claude einfügen und die Antwort hier wieder einfügen.")
+                        .font(.footnote).foregroundStyle(.secondary)
                     Button(copied ? "Kopiert" : "Anfrage kopieren", systemImage: copied ? "checkmark" : "doc.on.doc") {
                         UIPasteboard.general.string = prompt
                         copied = true
@@ -84,9 +87,7 @@ struct AIExchangeView: View {
                             .font(.caption.monospaced())
                             .textSelection(.enabled)
                     }
-                }
 
-                Section {
                     TextEditor(text: $answer)
                         .frame(minHeight: 160)
                         .font(.caption.monospaced())
@@ -95,17 +96,16 @@ struct AIExchangeView: View {
                     }
                     Button("Grundriss übernehmen", systemImage: "square.and.arrow.down", action: importAnswer)
                         .disabled(answer.isBlank)
-                } header: {
-                    Text("Antwort einfügen")
-                } footer: {
                     if let importError {
                         Text(importError).foregroundStyle(.red)
                     } else {
-                        Text("Die komplette Antwort einfügen; die App sucht den JSON-Block selbst heraus.")
+                        Text("Die komplette Antwort einfügen; die App sucht den passenden Teil selbst heraus.")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
+                  }
                 }
             }
-            .navigationTitle("KI-Entwurf")
+            .navigationTitle("Mit KI ändern")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -146,7 +146,7 @@ struct AIExchangeView: View {
     private func adopt(_ plan: FloorPlanExchange) {
         let target: Variant
         if asNewVariant {
-            target = Variant(name: "\(variant.name) · KI \(Date().formatted(date: .omitted, time: .shortened))")
+            target = Variant(name: PlanMapping.uniqueName("\(variant.name) (KI)", in: project))
             context.insert(target)
             target.project = project
         } else {

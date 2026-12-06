@@ -14,6 +14,7 @@ struct RefineView: View {
     @State private var adoptedShown = false
     @State private var returnRequested = false
     @AppStorage("showFurniture") private var showFurniture = true
+    @AppStorage("showAIUsage") private var showAIUsage = false
 
     init(idea: IdeaRecord, project: Project, onAdopted: @escaping () -> Void = {}) {
         self.idea = idea
@@ -28,7 +29,7 @@ struct RefineView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let layout = model.currentLayout, let envelope = model.currentEnvelope {
-                    Text("Tippe auf Räume, die so bleiben sollen.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Tippt auf Räume, die so bleiben sollen. Dann schreibt, was sich ändern soll.").font(.footnote).foregroundStyle(.secondary)
                     PinnablePlan(layout: layout, envelope: envelope, program: program(envelope),
                                  northDegrees: project.northDegrees, pinned: model.pinned, showFurniture: showFurniture) {
                         model.togglePin($0)
@@ -41,16 +42,16 @@ struct RefineView: View {
                     proposalSection
                     stepsSection
                     Button { adopt() } label: {
-                        Label("Als Variante übernehmen", systemImage: "checkmark.circle").frame(maxWidth: .infinity)
+                        Label("Diesen Grundriss nehmen", systemImage: "checkmark.circle").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                 } else {
-                    Text("Für diese Idee gibt es keinen Grundriss zum Weiterentwickeln.").foregroundStyle(.secondary)
+                    Text("Für diesen Vorschlag gibt es keinen Grundriss zum Anpassen.").foregroundStyle(.secondary)
                 }
             }
             .padding()
         }
-        .navigationTitle("Weiterentwickeln")
+        .navigationTitle("Anpassen")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -62,8 +63,8 @@ struct RefineView: View {
                 model.cancel()
             }
         }
-        .alert("Variante übernommen", isPresented: $adoptedShown) {
-            Button("Zum Projekt") { returnRequested = true }
+        .alert("Gespeichert", isPresented: $adoptedShown) {
+            Button("Zu Mein Haus") { returnRequested = true }
         } message: {
             Text(adoptedMessage ?? "")
         }
@@ -83,7 +84,7 @@ struct RefineView: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 10) {
-            TextField("Wunsch (optional), z. B. Küche nach Osten", text: $model.wish, axis: .vertical)
+            TextField("Was soll anders werden? z. B. Küche nach Osten", text: $model.wish, axis: .vertical)
                 .lineLimit(1...3)
                 .textFieldStyle(.roundedBorder)
             switch model.state {
@@ -123,12 +124,12 @@ struct RefineView: View {
             Text("Vorschlag 1 von 1").font(.subheadline.bold())
         }
         if !model.explanation.isEmpty {
-            Text("Das habe ich geändert: \(model.explanation)").font(.subheadline)
+            Text("Das wurde geändert: \(model.explanation)").font(.subheadline)
         }
         ForEach(Array(model.notes.enumerated()), id: \.offset) { _, note in
             Label(note, systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary)
         }
-        if let usage = model.usage {
+        if showAIUsage, let usage = model.usage {
             Text(usage.displayText).font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -136,13 +137,13 @@ struct RefineView: View {
     @ViewBuilder private var stepsSection: some View {
         if !steps.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Schritte").font(.headline)
+                Text("Bisherige Änderungen").font(.headline)
                 ForEach(Array(steps.enumerated()), id: \.element.persistentModelID) { index, step in
                     Button { model.restore(step: step, context: context) } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("\(index + 1). " + step.createdAt.formatted(date: .abbreviated, time: .shortened)).font(.subheadline)
-                                Text(step.wish.isEmpty ? "ohne Wunsch" : "„\(step.wish)“").font(.footnote).foregroundStyle(.secondary)
+                                Text(step.wish.isEmpty ? "ohne Text" : "„\(step.wish)“").font(.footnote).foregroundStyle(.secondary)
                                 Text("\(step.pinnedIDs.count) festgehalten").font(.caption).foregroundStyle(.tertiary)
                             }
                             Spacer()
@@ -150,7 +151,7 @@ struct RefineView: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .accessibilityHint("Zu diesem Schritt zurückgehen")
+                    .accessibilityHint("Zu diesem Stand zurückgehen")
                     Divider()
                 }
             }
@@ -171,13 +172,12 @@ struct RefineView: View {
 
     private func adopt() {
         guard let layout = model.currentLayout else { return }
-        let time = Date.now.formatted(date: .omitted, time: .shortened)
-        let name = "Idee: \(idea.title) · \(time)"
+        let name = PlanMapping.uniqueName(idea.title, in: project)
         _ = PlanMapping.makeVariant(
             from: layout, project: project, name: name,
             notes: "Idee: \(idea.title) – \(idea.idea)", context: context)
         try? context.save()
-        adoptedMessage = "„\(name)“ steht jetzt in der Variantenliste."
+        adoptedMessage = "„\(name)“ steht jetzt unter „Meine Grundrisse“."
         adoptedShown = true
     }
 }

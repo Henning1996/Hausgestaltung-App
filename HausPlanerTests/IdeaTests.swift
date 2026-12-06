@@ -298,7 +298,7 @@ final class IdeasModelTests: XCTestCase {
         await empty.generate(project: other, context: context) { _, _, _ in
             PlanConceptsResponse(results: [], dropped: ["x"], usage: self.usage())
         }
-        XCTAssertEqual(empty.state, .empty("Keine brauchbaren Ideen erhalten."))
+        XCTAssertEqual(empty.state, .empty("Es kamen keine brauchbaren Vorschläge zurück."))
         XCTAssertTrue(IdeaStore.latestBatch(of: other).isEmpty)
     }
 
