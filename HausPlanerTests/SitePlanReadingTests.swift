@@ -54,7 +54,7 @@ final class SitePlanReadingTests: XCTestCase {
             .init(title: "Breite", value: "19 m", remark: "geschätzt"),
             .init(title: "Tiefe", value: "25 m", remark: "geschätzt"),
             .init(title: "Straße", value: "unten", remark: "erkannt"),
-            .init(title: "Norden", value: "nicht auf dem Plan", remark: "bitte unten einstellen"),
+            .init(title: "Norden", value: "nicht erkannt", remark: "bitte unten einstellen"),
         ])
     }
 

@@ -60,7 +60,7 @@ struct SitePlanReading: Decodable, Equatable {
         if let north {
             rows.append(Row(title: "Norden", value: Self.northText(north), remark: "abgelesen"))
         } else {
-            rows.append(Row(title: "Norden", value: "nicht auf dem Plan", remark: "bitte unten einstellen"))
+            rows.append(Row(title: "Norden", value: "nicht erkannt", remark: "bitte unten einstellen"))
         }
         return rows
     }
