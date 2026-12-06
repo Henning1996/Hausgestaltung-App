@@ -18,6 +18,10 @@ struct AIExchangeView: View {
     @State private var copied = false
     @State private var importError: String?
     @State private var asNewVariant = true
+    @State private var provider: AIProviderChoice = .standard
+    @State private var isGenerating = false
+    @State private var serverError: String?
+    private let server = AIServerConfig.current.map { AIServerClient(config: $0) }
 
     private var prompt: String {
         let hasPlan = !(variant.rooms ?? []).isEmpty
@@ -39,7 +43,35 @@ struct AIExchangeView: View {
                     Text("Projektbrief, Grundstück und Budget gehen automatisch mit.")
                 }
 
-                Section("2. Anfrage kopieren") {
+                Section {
+                    Picker("KI", selection: $provider) {
+                        ForEach(AIProviderChoice.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    Toggle("Als neue Variante speichern", isOn: $asNewVariant)
+                    Button(action: generate) {
+                        HStack {
+                            Label(isGenerating ? "KI plant …" : "Grundriss erstellen", systemImage: "sparkles")
+                            if isGenerating {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(isGenerating || server == nil)
+                } header: {
+                    Text("2. Direkt mit KI erstellen")
+                } footer: {
+                    if let serverError {
+                        Text(serverError).foregroundStyle(.red)
+                    } else if server == nil {
+                        Text(AIServerError.notConfigured.localizedDescription)
+                    } else {
+                        Text("Dauert meist ein bis drei Minuten. Die App bitte so lange geöffnet lassen.")
+                    }
+                }
+
+                Section("Alternativ: Anfrage kopieren") {
                     Button(copied ? "Kopiert" : "Anfrage kopieren", systemImage: copied ? "checkmark" : "doc.on.doc") {
                         UIPasteboard.general.string = prompt
                         copied = true
@@ -61,11 +93,10 @@ struct AIExchangeView: View {
                     Button("Aus Zwischenablage einfügen", systemImage: "doc.on.clipboard") {
                         answer = UIPasteboard.general.string ?? ""
                     }
-                    Toggle("Als neue Variante speichern", isOn: $asNewVariant)
                     Button("Grundriss übernehmen", systemImage: "square.and.arrow.down", action: importAnswer)
                         .disabled(answer.isBlank)
                 } header: {
-                    Text("3. Antwort einfügen")
+                    Text("Antwort einfügen")
                 } footer: {
                     if let importError {
                         Text(importError).foregroundStyle(.red)
@@ -77,28 +108,51 @@ struct AIExchangeView: View {
             .navigationTitle("KI-Entwurf")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Schließen") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Schließen") { dismiss() }
+                        .disabled(isGenerating)
+                }
             }
             .onChange(of: instruction) { copied = false }
             .onChange(of: includeCurrentPlan) { copied = false }
         }
     }
 
+    private func generate() {
+        guard let server else { return }
+        serverError = nil
+        isGenerating = true
+        let prompt = prompt
+        Task {
+            defer { isGenerating = false }
+            do {
+                let result = try await server.complete(task: "floorplan", prompt: prompt, provider: provider)
+                let plan = try FloorPlanImporter.parse(result.text)
+                adopt(plan)
+            } catch {
+                serverError = error.localizedDescription
+            }
+        }
+    }
+
     private func importAnswer() {
         do {
-            let plan = try FloorPlanImporter.parse(answer)
-            let target: Variant
-            if asNewVariant {
-                target = Variant(name: "\(variant.name) · KI \(Date().formatted(date: .omitted, time: .shortened))")
-                context.insert(target)
-                target.project = project
-            } else {
-                target = variant
-            }
-            target.apply(plan, in: context)
-            dismiss()
+            adopt(try FloorPlanImporter.parse(answer))
         } catch {
             importError = error.localizedDescription
         }
+    }
+
+    private func adopt(_ plan: FloorPlanExchange) {
+        let target: Variant
+        if asNewVariant {
+            target = Variant(name: "\(variant.name) · KI \(Date().formatted(date: .omitted, time: .shortened))")
+            context.insert(target)
+            target.project = project
+        } else {
+            target = variant
+        }
+        target.apply(plan, in: context)
+        dismiss()
     }
 }

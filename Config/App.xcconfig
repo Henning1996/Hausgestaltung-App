@@ -1,0 +1,5 @@
+// Gemeinsame Einstellungen. Server-Adresse und App-Schlüssel stehen in
+// Secrets.xcconfig (nicht eingecheckt, Vorlage: Secrets.example.xcconfig).
+HAUSPLANER_SERVER_URL =
+HAUSPLANER_APP_TOKEN =
+#include? "Secrets.xcconfig"

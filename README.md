@@ -71,3 +71,17 @@ Dasselbe Format kann später ein eigener Server (Claude Code oder `codex exec --
 - Türen, Fenster und Wände statt reiner Raumrechtecke
 - Räume per Ziehen an den Ecken vergrößern
 - KI-Recherche für Kostenwerte
+
+## KI-Server (`server/`)
+
+Kleiner Node-Dienst, über den die App die KI direkt anfragt (Claude und/oder ChatGPT). Läuft im Docker auf dem Strato-Server unter `/opt/hausplaner`, Port 4020 (vorerst ohne Domain und HTTPS).
+
+- `GET /health` – Lebenszeichen
+- `GET /v1/config` – welche KI eingerichtet ist und welche je Aufgabe Standard ist
+- `POST /v1/ai/complete` – `{ "task": "floorplan", "prompt": "…", "provider": "anthropic" | "openai" (optional) }`
+
+Alle `/v1`-Aufrufe brauchen `Authorization: Bearer <APP_TOKEN>`. Einstellungen in `/opt/hausplaner/.env` (Vorlage: `server/.env.example`), danach `docker compose up -d` im Ordner. Tests: `cd server && npm test`.
+
+Die App liest Server-Adresse und App-Schlüssel beim Bauen aus `Config/Secrets.xcconfig` (nicht eingecheckt, Vorlage: `Config/Secrets.example.xcconfig`). Ohne diese Datei baut die App trotzdem; der Knopf „Grundriss erstellen“ ist dann gesperrt.
+
+Deploy: `rsync -a --delete --exclude node_modules --exclude .env server/ strato:/opt/hausplaner/ && ssh strato 'cd /opt/hausplaner && docker compose up -d --build'`

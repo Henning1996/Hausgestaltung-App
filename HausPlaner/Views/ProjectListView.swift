@@ -31,12 +31,25 @@ struct ProjectListView: View {
                     )
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                Text(versionLabel)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 4)
+            }
             .navigationTitle("Hausprojekte")
             .navigationDestination(for: Project.self) { ProjectView(project: $0) }
             .toolbar {
                 Button("Neues Projekt", systemImage: "plus", action: addProject)
             }
         }
+    }
+
+    private var versionLabel: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "HausPlaner \(version) (\(build)) · Testversion"
     }
 
     private func addProject() {

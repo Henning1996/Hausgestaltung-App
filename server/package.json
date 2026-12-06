@@ -1,0 +1,16 @@
+{
+  "name": "hausplaner-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/server.mjs",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "openai": "^7.71.0"
+  }
+}

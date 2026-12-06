@@ -145,3 +145,32 @@ final class PromptBuilderTests: XCTestCase {
         XCTAssertTrue(prompt.contains("rechts"))
     }
 }
+
+final class AIServerClientTests: XCTestCase {
+    private let info: [String: Any] = ["HausPlanerServerURL": "http://212.132.75.96:4020", "HausPlanerAppToken": "abc"]
+
+    func testConfigRequiresURLAndToken() {
+        XCTAssertNotNil(AIServerConfig(info: info))
+        XCTAssertNil(AIServerConfig(info: nil))
+        XCTAssertNil(AIServerConfig(info: ["HausPlanerServerURL": "http://212.132.75.96:4020", "HausPlanerAppToken": ""]))
+        XCTAssertNil(AIServerConfig(info: ["HausPlanerServerURL": "", "HausPlanerAppToken": "abc"]))
+        // Nicht ersetzte Build-Variable
+        XCTAssertNil(AIServerConfig(info: ["HausPlanerServerURL": "$(HAUSPLANER_SERVER_URL)", "HausPlanerAppToken": "abc"]))
+    }
+
+    func testRequestCarriesTokenTaskAndChosenProvider() throws {
+        let client = AIServerClient(config: try XCTUnwrap(AIServerConfig(info: info)))
+        let request = try client.makeRequest(task: "floorplan", prompt: "Hallo", provider: .openai)
+        XCTAssertEqual(request.url?.absoluteString, "http://212.132.75.96:4020/v1/ai/complete")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer abc")
+        let body = try JSONDecoder().decode([String: String].self, from: try XCTUnwrap(request.httpBody))
+        XCTAssertEqual(body, ["task": "floorplan", "prompt": "Hallo", "provider": "openai"])
+    }
+
+    func testStandardProviderLeavesChoiceToServer() throws {
+        let client = AIServerClient(config: try XCTUnwrap(AIServerConfig(info: info)))
+        let request = try client.makeRequest(task: "floorplan", prompt: "Hallo", provider: .standard)
+        let body = try JSONDecoder().decode([String: String].self, from: try XCTUnwrap(request.httpBody))
+        XCTAssertNil(body["provider"])
+    }
+}
