@@ -16,6 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from hausplaner import hardening
 from hausplaner.ai.prompts import MAX_BRIEF_CHARS, concepts_prompt, program_block, refine_prompt
 from hausplaner.ai.providers import Provider, ProviderError, create_providers
 from hausplaner.ai.tasks import TASKS
@@ -81,6 +82,10 @@ PROVIDER_NOT_SET_UP = (
 KEPT_ENVELOPE = "Die Hausform habe ich gelassen, weil festgehaltene Räume sonst außerhalb lägen."
 
 log = logging.getLogger("hausplaner")
+
+# Vor jedem Kindprozess: /proc/<server>/environ (APP_TOKEN, API-Schlüssel) für die
+# KI-Programme unlesbar machen (nur Linux, siehe hardening.py).
+hardening.make_process_non_dumpable()
 
 
 class ApiError(Exception):

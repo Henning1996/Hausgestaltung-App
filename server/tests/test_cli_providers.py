@@ -103,6 +103,7 @@ def test_claude_normal_answer_reads_json_text_and_usage(fake_bin):
     assert argv[argv.index("--tools") + 1] == ""
     assert "--no-session-persistence" in argv
     assert "--bare" not in argv
+    assert "--safe-mode" in argv  # keine Hooks, CLAUDE.md, Plugins aus /home/app
     assert "--model" not in argv
 
 
@@ -127,6 +128,7 @@ def test_child_runs_in_empty_temp_dir_with_minimal_env(fake_bin):
         assert secret not in env
     assert not any("geheim" in value for value in env.values())
     assert "PATH" in env and "HOME" in env
+    assert env["DISABLE_AUTOUPDATER"] == "1"
 
 
 def test_codex_normal_answer_reads_last_message_file_and_usage(fake_bin):
@@ -139,7 +141,8 @@ def test_codex_normal_answer_reads_last_message_file_and_usage(fake_bin):
     rec = read_record(fake_bin, "codex")
     assert rec["stdin"] == "Systemtext\n\nProjektdaten\n\n" + TRICKY
     argv = rec["argv"][1:]
-    assert argv[0] == "exec"
+    # Codex' Shell-Werkzeug aus (offiziell: [features] shell_tool), globale Option vor `exec`.
+    assert argv[:3] == ["-c", "features.shell_tool=false", "exec"]
     assert argv[argv.index("--sandbox") + 1] == "read-only"
     assert "--ephemeral" in argv and "--skip-git-repo-check" in argv and "--json" in argv
     assert argv[argv.index("--model") + 1] == "gpt-5-codex"
@@ -334,5 +337,69 @@ def test_registration_only_for_installed_program(fake_bin, monkeypatch):
 def test_settings_defaults():
     settings = Settings.from_env({})
     assert settings.enable_cli_providers is False
-    assert (settings.cli_timeout_s, settings.cli_max_parallel) == (90, 2)
+    assert (settings.cli_timeout_s, settings.cli_max_parallel) == (600, 2)
+    assert ClaudeCliProvider().timeout_s == 600
     assert (settings.claude_cli_model, settings.codex_cli_model) == ("", "")
+
+
+# --- Nachbesserungen aus der Gesamtprüfung ---------------------------------------
+
+
+def test_codex_nonfatal_error_event_with_answer_is_success(fake_bin):
+    make_fake(
+        fake_bin,
+        "codex",
+        "data = save()\nout = sys.argv[sys.argv.index('--output-last-message') + 1]\n"
+        "print(json.dumps({'type': 'error', 'message': 'Reconnecting... 1/5 (rate limit, 401)'}))\n"
+        "open(out, 'w').write('Antwort trotz Zwischenfehler')\n"
+        "print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 3, 'output_tokens': 4}}))\n",
+    )
+    result = anyio.run(lambda: codex().complete("s", "p"))
+    assert result.text == "Antwort trotz Zwischenfehler"
+    assert (result.input_tokens, result.output_tokens) == (3, 4)
+
+
+def test_codex_error_event_classifies_failure_without_answer(fake_bin):
+    make_fake(fake_bin, "codex", "save()\nprint(json.dumps({'type': 'turn.failed', 'error': {'message': 'usage limit'}}))\n")
+    error = run_error(codex())
+    assert (error.status, error.message) == (503, "Das Abo-Limit ist erreicht. Bitte später nochmal versuchen.")
+
+
+def test_leftover_child_is_killed_after_normal_exit(fake_bin):
+    pid_file = fake_bin / "straggler"
+    make_fake(
+        fake_bin,
+        "claude",
+        "import subprocess\nsys.stdin.read()\n"
+        # Enkelprozess erbt stdout und hält die Pipe offen.
+        "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        f"open({str(pid_file)!r}, 'w').write(str(p.pid))\n"
+        'print(json.dumps({"is_error": False, "result": "fertig"}), flush=True)\n'
+        "os._exit(0)\n",
+    )
+    started = time.monotonic()
+    result = anyio.run(lambda: claude(timeout_s=20).complete("s", "p"))
+    assert result.text == "fertig"
+    assert time.monotonic() - started < 5
+    pid = int(pid_file.read_text())
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail("Enkelprozess läuft noch")
+
+
+def test_failure_is_logged_without_prompt(fake_bin, caplog):
+    make_fake(
+        fake_bin,
+        "claude",
+        "data = save()\nsys.stderr.write('Fehler: Sandbox kaputt\\n' + data['stdin'] + '\\n')\nsys.exit(7)\n",
+    )
+    with caplog.at_level("WARNING", logger="hausplaner"):
+        run_error(claude())
+    text = caplog.text
+    assert "claude-cli" in text and "7" in text and "Sandbox kaputt" in text
+    assert "geheimer Prompt-Inhalt" not in text

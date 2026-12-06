@@ -12,7 +12,7 @@ class Settings:
     openai_model: str = "gpt-5"
     port: int = 8080
     enable_cli_providers: bool = False
-    cli_timeout_s: float = 90
+    cli_timeout_s: float = 600
     cli_max_parallel: int = 2
     claude_cli_model: str = ""
     codex_cli_model: str = ""
@@ -29,7 +29,7 @@ class Settings:
             openai_model=env.get("OPENAI_MODEL") or "gpt-5",
             port=int(env.get("PORT") or 8080),
             enable_cli_providers=(env.get("ENABLE_CLI_PROVIDERS") or "").strip().lower() in ("1", "true"),
-            cli_timeout_s=float(env.get("CLI_TIMEOUT_S") or 90),
+            cli_timeout_s=float(env.get("CLI_TIMEOUT_S") or 600),
             cli_max_parallel=int(env.get("CLI_MAX_PARALLEL") or 2),
             claude_cli_model=env.get("CLAUDE_CLI_MODEL") or "",
             codex_cli_model=env.get("CODEX_CLI_MODEL") or "",

@@ -3,10 +3,11 @@
 Statt eines API-Schlüssels nutzt der Server den Login, der einmalig im Container gemacht wird
 (siehe server/README.md). Sicherheit:
 - Start ohne Shell (`create_subprocess_exec`) mit festem argv; der Prompt geht nur über stdin.
-- Arbeitsordner ist ein frischer, leerer Temp-Ordner; Claude läuft ohne Werkzeuge,
-  Codex in der read-only-Sandbox.
+- Arbeitsordner ist ein frischer, leerer Temp-Ordner; Claude läuft ohne Werkzeuge im
+  Safe-Mode, Codex ohne Shell-Werkzeug in der read-only-Sandbox.
 - Der Kindprozess bekommt nur eine minimale Umgebung (PATH, HOME, Sprache); APP_TOKEN und
-  API-Schlüssel werden nie weitergereicht.
+  API-Schlüssel werden nie weitergereicht (zusätzlich ist der Server-Prozess unter Linux
+  nicht „dumpable“, siehe hausplaner/hardening.py).
 - Harte Zeitgrenze, Abbruch tötet die ganze Prozessgruppe, Ausgabe auf 1 MB begrenzt,
   höchstens `max_parallel` Prozesse gleichzeitig.
 - Fehlermeldungen und Logs enthalten nie Prompt oder Programmausgabe.
@@ -14,6 +15,7 @@ Statt eines API-Schlüssels nutzt der Server den Login, der einmalig im Containe
 
 import asyncio
 import json
+import logging
 import math
 import os
 import signal
@@ -22,6 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hausplaner.ai.providers import Completion, ProviderError
+
+log = logging.getLogger("hausplaner")
 
 MAX_STDOUT_BYTES = 1_000_000
 MAX_STDERR_BYTES = 64_000
@@ -64,8 +68,9 @@ def estimate_tokens(text: str) -> int:
     return math.ceil(len(text) / 4)
 
 
-def _child_env(extra_keys: tuple[str, ...]) -> dict[str, str]:
+def _child_env(extra_keys: tuple[str, ...], fixed: dict[str, str]) -> dict[str, str]:
     env = {key: os.environ[key] for key in (*_BASE_ENV_KEYS, *extra_keys) if os.environ.get(key)}
+    env.update(fixed)
     env.setdefault("HOME", str(Path.home()))
     env["NO_COLOR"] = "1"
     env["TERM"] = "dumb"
@@ -101,15 +106,16 @@ async def _write_stdin(stream: asyncio.StreamWriter, data: bytes) -> None:
 
 
 def _kill(process: asyncio.subprocess.Process) -> None:
-    if process.returncode is not None:
-        return
+    """Tötet die ganze Prozessgruppe (start_new_session), auch nach dem Ende des Hauptprozesses:
+    so bleiben keine Nachzügler zurück, die die Pipes offen halten."""
     try:
-        os.killpg(process.pid, signal.SIGKILL)  # eigene Prozessgruppe (start_new_session)
+        os.killpg(process.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
-        try:
-            process.kill()
-        except ProcessLookupError:
-            pass
+        if process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
 
 
 async def _reap(process: asyncio.subprocess.Process) -> None:
@@ -135,11 +141,12 @@ class _CliProvider:
     login_command: str
     executable_name: str
     env_keys: tuple[str, ...] = ()
+    fixed_env: dict[str, str] = {}
 
     def __init__(
         self,
         model: str = "",
-        timeout_s: float = 90,
+        timeout_s: float = 600,
         max_parallel: int = 2,
         semaphore: asyncio.Semaphore | None = None,
         executable: str | None = None,
@@ -160,20 +167,32 @@ class _CliProvider:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     cwd=workdir,
-                    env=_child_env(self.env_keys),
+                    env=_child_env(self.env_keys, self.fixed_env),
                     start_new_session=True,
                 )
             except (FileNotFoundError, PermissionError) as error:
                 raise ProviderError(f"{self.program_name} ist auf dem Server nicht installiert.", 503) from error
 
             async def communicate() -> tuple[bytes, bytes]:
-                _, (out, too_large), (err, _) = await asyncio.gather(
+                io = asyncio.gather(
                     _write_stdin(process.stdin, stdin_text.encode()),
                     # Zu viel Ausgabe: sofort beenden, Rest nur noch wegwerfen.
                     _read_capped(process.stdout, MAX_STDOUT_BYTES, on_overflow=lambda: _kill(process)),
                     _read_capped(process.stderr, MAX_STDERR_BYTES),
                 )
+                try:
+                    # Ist der Hauptprozess fertig, die Pipes aber noch offen (Nachzügler in der
+                    # Gruppe), die Gruppe beenden; Gepuffertes bleibt lesbar.
+                    while not io.done():
+                        if process.returncode is not None:
+                            _kill(process)
+                            break
+                        await asyncio.wait({io}, timeout=0.05)
+                    _, (out, too_large), (err, _) = await io
+                finally:
+                    io.cancel()
                 await process.wait()
+                _kill(process)  # Nachzügler nach normalem Ende
                 if too_large:
                     raise ProviderError(f"Die Antwort von {self.label} war zu groß.", 502)
                 return out, err
@@ -200,8 +219,18 @@ class _CliProvider:
                 stderr.decode(errors="replace"),
             )
 
-    def _failure(self, text: str) -> ProviderError:
+    def _log_failure(self, result: CliResult, sent: str, kind: str) -> None:
+        """Diagnosezeile fürs Server-Log: Exit-Code und Anfang von stderr, ohne Zeilen,
+        die im gesendeten Text vorkommen (kein Prompt im Log)."""
+        lines = [line for line in result.stderr.splitlines() if line.strip() and line.strip() not in sent]
+        log.warning(
+            "%s fehlgeschlagen (%s): Exit %s, stderr %r",
+            self.id, kind, result.returncode, " | ".join(lines)[:200],
+        )
+
+    def _failure(self, text: str, result: CliResult, sent: str) -> ProviderError:
         """Fehler aus Programmausgabe einordnen, ohne die Ausgabe selbst weiterzugeben."""
+        self._log_failure(result, sent, "Fehler")
         lowered = text.lower()
         if any(marker in lowered for marker in _LIMIT_MARKERS):
             return ProviderError(LIMIT_MESSAGE, 503)
@@ -213,7 +242,8 @@ class _CliProvider:
             )
         return ProviderError(f"{self.label} hat einen Fehler gemeldet. Bitte nochmal versuchen.", 502)
 
-    def _unreadable(self) -> ProviderError:
+    def _unreadable(self, result: CliResult, sent: str) -> ProviderError:
+        self._log_failure(result, sent, "leere oder unlesbare Antwort")
         return ProviderError(f"Die Antwort von {self.label} war leer oder unlesbar.", 502)
 
 
@@ -225,6 +255,7 @@ class ClaudeCliProvider(_CliProvider):
     login_command = "claude"
     executable_name = "claude"
     env_keys = ("CLAUDE_CONFIG_DIR",)
+    fixed_env = {"DISABLE_AUTOUPDATER": "1"}  # kein Selbst-Update im Container
 
     def _args(self, system: str) -> list[str]:
         # Kein --bare: das ignoriert den Abo-Login (nur ANTHROPIC_API_KEY).
@@ -236,6 +267,7 @@ class ClaudeCliProvider(_CliProvider):
             "--strict-mcp-config",  # keine MCP-Server
             "--disable-slash-commands",
             "--no-session-persistence",
+            "--safe-mode",  # keine Hooks, CLAUDE.md, Plugins o. Ä. aus /home/app; Login bleibt
         ]
         if self.configured_model:
             args += ["--model", self.configured_model]
@@ -251,13 +283,13 @@ class ClaudeCliProvider(_CliProvider):
             data = None
         if not isinstance(data, dict):
             if result.returncode != 0:
-                raise self._failure(result.stderr + "\n" + result.stdout)
-            raise self._unreadable()
+                raise self._failure(result.stderr + "\n" + result.stdout, result, text_in)
+            raise self._unreadable(result, text_in)
         answer = data.get("result")
         if data.get("is_error") or result.returncode != 0:
-            raise self._failure(f"{result.stderr}\n{answer if isinstance(answer, str) else ''}")
+            raise self._failure(f"{result.stderr}\n{answer if isinstance(answer, str) else ''}", result, text_in)
         if not isinstance(answer, str) or not answer.strip():
-            raise self._unreadable()
+            raise self._unreadable(result, text_in)
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         input_tokens = sum(
             int(usage.get(key) or 0)
@@ -283,6 +315,9 @@ class CodexCliProvider(_CliProvider):
 
     def _args(self, output_file: Path) -> list[str]:
         args = [
+            # Shell-Werkzeug aus (offizielle Feature-Flag `shell_tool`, „Enable command execution
+            # tools“): die KI soll nur Text liefern und keine Befehle ausführen.
+            "-c", "features.shell_tool=false",
             "exec",
             "--sandbox", "read-only",
             "--ephemeral",  # keine Sitzung speichern
@@ -313,10 +348,12 @@ class CodexCliProvider(_CliProvider):
             for event in events
             if event.get("type") in ("error", "turn.failed")
         )
-        if result.returncode != 0 or error_text:
-            raise self._failure(f"{result.stderr}\n{error_text}")
+        # Erfolg = Exit 0 und eine Antwort. `error`-Ereignisse können auch harmlose
+        # Zwischenmeldungen sein (z. B. Wiederverbinden); sie ordnen nur echte Fehler ein.
+        if result.returncode != 0 or (error_text and not answer.strip()):
+            raise self._failure(f"{result.stderr}\n{error_text}", result, text_in)
         if not answer.strip():
-            raise self._unreadable()
+            raise self._unreadable(result, text_in)
         input_tokens = output_tokens = 0
         for event in events:
             usage = event.get("usage") if event.get("type") == "turn.completed" else None
