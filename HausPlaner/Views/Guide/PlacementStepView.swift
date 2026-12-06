@@ -11,7 +11,7 @@ struct PlacementStepView: View {
     var body: some View {
         Form {
             StepHeader(question: "Wo soll das Haus stehen?",
-                       explanation: "Schiebt das Haus mit dem Finger. Der schraffierte Rand muss frei bleiben. Die Einfahrt verschiebt ihr an der Straße; am runden Griff zieht ihr sie länger, zum Beispiel bis zu einem Haus weiter hinten.")
+                       explanation: "Schiebt das Haus mit dem Finger. Das Haus muss aus dem schraffierten Rand herausbleiben, die Einfahrt darf dort liegen. Die Einfahrt verschiebt ihr an der Straße; am runden Griff zieht ihr sie länger, zum Beispiel bis zu einem Haus weiter hinten.")
             Section {
                 SiteSketch(project: project, showSetback: project.rulesConfirmed, interaction: .moveHouseAndDriveway, height: 360)
                     .listRowBackground(Color.clear)
