@@ -1,6 +1,8 @@
 import XCTest
 import CoreGraphics
 import SwiftData
+import SwiftUI
+import UIKit
 @testable import HausPlaner
 
 final class ArchitectureTests: XCTestCase {
@@ -464,5 +466,83 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertEqual(drawing.bounds, CGRect(x: 0, y: 0, width: 8, height: 4))
         let plain = PlanDrawing.make(layout: layout, program: program, northDegrees: 0, showFurniture: false)
         XCTAssertTrue(plain.furniture.isEmpty)
+    }
+
+    // MARK: - Darstellung
+
+    /// Referenzähnliches Erdgeschoss (Hülle 12 × 10 m), angelehnt an die Server-Fixture referenz-eg.
+    private func referenceDrawing(showFurniture: Bool) -> PlanDrawing {
+        func placed(_ id: String, _ x: Double, _ y: Double, _ w: Double, _ d: Double) -> PlanPlacedRoom {
+            PlanPlacedRoom(id: id, xMm: Int(x * 1000), yMm: Int(y * 1000), widthMm: Int(w * 1000), depthMm: Int(d * 1000), storey: 0)
+        }
+        func req(_ id: String, _ name: String, _ type: String, _ area: Double) -> PlanRoomRequirement {
+            PlanRoomRequirement(id: id, name: name, type: type, storey: 0, targetAreaM2: area, areaTolerancePct: 15, minWidthMm: 1200, priority: "required")
+        }
+        let layout = PlanLayout(rooms: [
+            placed("wohnen", 0, 0, 6, 6),
+            placed("kueche", 6, 0, 4.5, 4),
+            placed("speisekammer", 10.5, 0, 1.5, 4),
+            placed("wc", 6, 4, 1.5, 2),
+            placed("hauswirtschaft", 7.5, 4, 4.5, 2),
+            placed("buero-1", 0, 6, 4, 4),
+            placed("diele", 4, 6, 3.5, 4),
+            placed("buero-2", 7.5, 6, 4.5, 4)])
+        let program = PlanProgram(
+            plot: PlanPlot(widthMm: 17000, depthMm: 28000, northDegrees: 0),
+            envelope: PlanRect(xMm: 0, yMm: 0, widthMm: 12000, depthMm: 10000),
+            rooms: [
+                req("wohnen", "Wohnen/Essen", "living", 35), req("kueche", "Küche", "kitchen", 18),
+                req("speisekammer", "Speisekammer", "storage", 6), req("wc", "WC", "wc", 3),
+                req("hauswirtschaft", "Hauswirtschaft", "utility", 9), req("buero-1", "Büro 1", "office", 16),
+                req("diele", "Diele", "hallway", 14), req("buero-2", "Büro 2", "office", 18)],
+            relationships: [
+                PlanRelationship(from: "wohnen", to: "kueche", type: "open_connection", priority: "required"),
+                PlanRelationship(from: "kueche", to: "speisekammer", type: "adjacent", priority: "required"),
+                PlanRelationship(from: "kueche", to: "hauswirtschaft", type: "adjacent", priority: "preferred")])
+        return PlanDrawing.make(layout: layout, program: program, northDegrees: 0, showFurniture: showFurniture)
+    }
+
+    @MainActor
+    private func render(_ drawing: PlanDrawing, file: String, flagged: Set<String> = []) throws -> UIImage {
+        let size = CGSize(width: 800, height: 600)
+        let view = Canvas { ctx, canvasSize in
+            let transform = ArchitecturalRenderer.fitTransform(for: drawing.bounds, in: canvasSize)
+            ArchitecturalRenderer.draw(drawing, in: &ctx, transform: transform, flaggedKeys: flagged)
+        }
+        .frame(width: size.width, height: size.height)
+        .background(Color.white)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        let image = try XCTUnwrap(renderer.uiImage)
+        XCTAssertEqual(image.size, size)
+        let data = try XCTUnwrap(image.pngData())
+        let path = (NSTemporaryDirectory() as NSString).appendingPathComponent(file)
+        try data.write(to: URL(fileURLWithPath: path))
+        print("RENDER:", path)
+        let hostDir = "/private/tmp/claude-501/s/318610125547/scratchpad/render"
+        if (try? FileManager.default.createDirectory(atPath: hostDir, withIntermediateDirectories: true)) != nil {
+            let hostPath = (hostDir as NSString).appendingPathComponent(file)
+            if (try? data.write(to: URL(fileURLWithPath: hostPath))) != nil { print("RENDER:", hostPath) }
+        }
+        return image
+    }
+
+    @MainActor
+    func testRendererDrawsReferencePlan() throws {
+        let drawing = referenceDrawing(showFurniture: true)
+        XCTAssertEqual(drawing.rooms.count, 8)
+        XCTAssertTrue(drawing.openings.contains { $0.kind == .passage })
+        _ = try render(drawing, file: "hausplaner-render.png", flagged: ["wc"])
+        _ = try render(referenceDrawing(showFurniture: false), file: "hausplaner-render-nofurniture.png")
+    }
+
+    func testFitTransformKeepsWallsInside() {
+        let t = ArchitecturalRenderer.fitTransform(for: CGRect(x: 2, y: 1, width: 12, height: 10), in: CGSize(width: 800, height: 600))
+        let outer = CGRect(x: 2, y: 1, width: 12, height: 10).insetBy(dx: -0.15, dy: -0.15).applying(t)
+        XCTAssertGreaterThanOrEqual(outer.minX, 0)
+        XCTAssertGreaterThanOrEqual(outer.minY, 0)
+        XCTAssertLessThanOrEqual(outer.maxX, 800.001)
+        XCTAssertLessThanOrEqual(outer.maxY, 600.001)
+        XCTAssertEqual(t.a, t.d, accuracy: 0.0001)
     }
 }

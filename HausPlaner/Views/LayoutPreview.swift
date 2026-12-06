@@ -1,43 +1,40 @@
 import SwiftUI
 
-/// Maßstäbliche Vorschau eines berechneten Grundrisses (mm, y nach unten wie im Editor).
-/// Zeichnet nur Erdgeschoss und Obergeschoss gemeinsam; beanstandete Räume rot umrandet.
+/// Maßstäbliche Vorschau eines berechneten Grundrisses im Architektur-Stil (Erdgeschoss).
+/// Wände, Türen, Fenster und – je nach Schalter – Möbel; beanstandete Räume rot markiert.
 struct LayoutPreview: View {
     let layout: PlanLayout
     let envelope: PlanRect
     let program: PlanProgram
     var flaggedIDs: Set<String> = []
+    var northDegrees: Double = 0
+
+    @AppStorage("showFurniture") private var showFurniture = true
+
+    private var hull: CGRect {
+        CGRect(x: PlanMapping.meters(envelope.xMm), y: PlanMapping.meters(envelope.yMm),
+               width: PlanMapping.meters(envelope.widthMm), height: PlanMapping.meters(envelope.depthMm))
+    }
 
     private var aspect: CGFloat {
         guard envelope.widthMm > 0, envelope.depthMm > 0 else { return 1 }
-        return CGFloat(envelope.widthMm) / CGFloat(envelope.depthMm)
+        let outer = hull.insetBy(dx: -ArchitecturalRenderer.margin, dy: -ArchitecturalRenderer.margin)
+        return outer.width / outer.height
     }
 
     var body: some View {
+        let drawing = PlanDrawing.make(layout: layout, program: program, northDegrees: northDegrees, showFurniture: showFurniture)
         Canvas { ctx, size in
             guard envelope.widthMm > 0, envelope.depthMm > 0 else { return }
-            let scale = min(size.width / CGFloat(envelope.widthMm), size.height / CGFloat(envelope.depthMm))
-            func rect(_ x: Int, _ y: Int, _ w: Int, _ d: Int) -> CGRect {
-                CGRect(x: CGFloat(x - envelope.xMm) * scale, y: CGFloat(y - envelope.yMm) * scale,
-                       width: CGFloat(w) * scale, height: CGFloat(d) * scale)
-            }
-            let hull = rect(envelope.xMm, envelope.yMm, envelope.widthMm, envelope.depthMm)
-            ctx.stroke(Path(hull), with: .color(.secondary), style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
-
-            let names = Dictionary(program.rooms.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-            for placed in layout.rooms {
-                let r = rect(placed.xMm, placed.yMm, placed.widthMm, placed.depthMm)
-                let flagged = flaggedIDs.contains(placed.id)
-                ctx.fill(Path(r), with: .color(flagged ? Color.red.opacity(0.15) : Color.accentColor.opacity(0.18)))
-                ctx.stroke(Path(r), with: .color(flagged ? .red : .accentColor), lineWidth: flagged ? 2.5 : 1)
-                let area = Double(placed.widthMm) * Double(placed.depthMm) / 1_000_000
-                let label = "\(names[placed.id] ?? placed.id)\n\(PromptBuilder.format(area)) m²"
-                let text = Text(label).font(.system(size: 10)).foregroundColor(.primary)
-                ctx.draw(ctx.resolve(text), in: r.insetBy(dx: 2, dy: 2))
-            }
+            // Hülle füllt die Breite, Ursprung an der Hüllenecke (plus Rand für die Außenwände).
+            let transform = ArchitecturalRenderer.fitTransform(for: hull, in: size)
+            ctx.stroke(Path(hull.applying(transform)), with: .color(.gray.opacity(0.5)),
+                       style: StrokeStyle(lineWidth: 1, dash: [5, 3]))
+            ArchitecturalRenderer.draw(drawing, in: &ctx, transform: transform, flaggedKeys: flaggedIDs)
         }
         .aspectRatio(aspect, contentMode: .fit)
         .frame(maxWidth: .infinity)
-        .accessibilityLabel("Grundriss-Vorschau mit \(layout.rooms.count) Räumen")
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityLabel("Grundriss-Vorschau mit \(drawing.rooms.count) Räumen")
     }
 }

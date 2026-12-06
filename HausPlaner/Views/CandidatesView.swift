@@ -21,6 +21,7 @@ struct CandidatesView: View {
     @State private var adoptedMessage: String?
     @State private var adopted = false
     @State private var solveTask: Task<Void, Never>?
+    @AppStorage("showFurniture") private var showFurniture = true
 
     var body: some View {
         Group {
@@ -50,6 +51,15 @@ struct CandidatesView: View {
         }
         .navigationTitle("Grundriss-Kandidaten")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Toggle(isOn: $showFurniture) {
+                    Label("Möbel", systemImage: "sofa")
+                }
+                .toggleStyle(.button)
+                .accessibilityHint("Möbel in der Vorschau ein- oder ausblenden")
+            }
+        }
         .task { if program == nil { start() } }
         .onDisappear {
             // Nur eine laufende Berechnung abbrechen; beim Wiedererscheinen startet .task sie neu.
@@ -132,7 +142,8 @@ struct CandidatesView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Kandidat \(index + 1) von \(total)").font(.title3.bold())
-                LayoutPreview(layout: candidate.layout, envelope: plan.envelope, program: plan, flaggedIDs: flagged)
+                LayoutPreview(layout: candidate.layout, envelope: plan.envelope, program: plan, flaggedIDs: flagged,
+                              northDegrees: project.northDegrees)
                 VStack(spacing: 6) {
                     LabeledContent("Raumfläche", value: "\(PromptBuilder.format(metrics.totalRoomAreaM2)) m²")
                     LabeledContent("Hüllenfläche", value: "\(PromptBuilder.format(metrics.envelopeAreaM2)) m²")
