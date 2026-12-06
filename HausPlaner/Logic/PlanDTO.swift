@@ -77,6 +77,8 @@ struct PlanMetrics: Codable, Equatable {
     var totalRoomAreaM2: Double
     var envelopeAreaM2: Double
     var areaDeviationM2: Double
+    /// Außenecken des Erdgeschoss-Umrisses (ältere Server liefern das nicht).
+    var exteriorCorners: Int?
 }
 
 struct PlanReport: Codable, Equatable {

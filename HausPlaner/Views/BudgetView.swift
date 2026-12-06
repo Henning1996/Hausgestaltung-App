@@ -11,7 +11,23 @@ struct BudgetView: View {
             Section("Rahmen") {
                 LabeledNumberField(title: "Gesamtbudget (€)", value: $project.budgetTotal)
                 LabeledNumberField(title: "Puffer (%)", value: $project.bufferPercent)
-                LabeledNumberField(title: "Baukosten Haus (€/m²)", value: $project.houseCostPerSquareMeter)
+            }
+
+            Section {
+                Picker("Region", selection: $project.costRegion) {
+                    ForEach(CostRegion.all, id: \.name) { Text($0.name).tag($0.name) }
+                }
+                .disabled(project.houseCostIsManual)
+                Toggle("Eigenen Wert verwenden", isOn: $project.houseCostIsManual)
+                if project.houseCostIsManual {
+                    LabeledNumberField(title: "Baukosten Haus (€/m²)", value: $project.houseCostPerSquareMeter)
+                } else {
+                    LabeledContent("Baukosten Haus", value: "\(PromptBuilder.format(project.effectiveHouseCost)) € je m²")
+                }
+            } header: {
+                Text("Baukosten")
+            } footer: {
+                Text("Richtwert: \(CostRegion.source). Er stammt aus dem geförderten Mietwohnungsbau und ist für ein Einfamilienhaus nur ein Anhaltswert – mit einem Angebot eures Bauunternehmens ersetzt ihr ihn durch den eigenen Wert. Solange nichts Genaues geplant ist, rechnet die App pauschal 15 % Baunebenkosten und 8 % Außenanlagen dazu; jede Ecke über vier macht das Haus 1 % teurer. Ohne Grundstück.")
             }
 
             Section {

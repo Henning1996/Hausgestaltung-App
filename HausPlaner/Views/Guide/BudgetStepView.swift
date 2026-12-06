@@ -13,6 +13,14 @@ struct BudgetStepView: View {
             } footer: {
                 Text("Bei jedem Grundriss seht ihr später, ob er ins Budget passt.")
             }
+            Section {
+                Picker("Wo baut ihr?", selection: $project.costRegion) {
+                    ForEach(CostRegion.all, id: \.name) { Text($0.name).tag($0.name) }
+                }
+                CostLine(project: project, costs: project.estimate(roomAreas: [max(0, project.targetLivingArea)]), title: "Erste Schätzung")
+            } footer: {
+                Text("Aus eurer Wohnfläche und dem Baukosten-Richtwert der Region (Emsdetten liegt im Kreis Steinfurt). Ohne Grundstück.")
+            }
         }
     }
 }

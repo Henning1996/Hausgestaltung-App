@@ -31,8 +31,10 @@ struct IdeaCard: View {
                 LayoutPreview(layout: current.candidate.layout, envelope: current.envelope, program: program(plan, envelope: current.envelope),
                               flaggedIDs: flagged, northDegrees: project.northDegrees, showHull: false, storey: shown)
                 let metrics = current.candidate.report.metrics
-                LabeledContent("Wohnfläche im Erdgeschoss", value: "\(PromptBuilder.format(metrics.totalRoomAreaM2)) m²")
+                LabeledContent(current.candidate.layout.hasUpperStorey ? "Fläche beider Geschosse" : "Wohnfläche im Erdgeschoss",
+                               value: "\(PromptBuilder.format(metrics.totalRoomAreaM2)) m²")
                     .font(.subheadline)
+                CostLine(project: project, costs: project.estimate(layout: current.candidate.layout, program: plan, exteriorCorners: metrics.exteriorCorners))
                 NavigationLink {
                     ReportView(report: current.candidate.report, roomNames: names)
                 } label: {

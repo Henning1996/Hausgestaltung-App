@@ -156,6 +156,7 @@ struct CandidatesView: View {
                 LayoutPreview(layout: candidate.layout, envelope: plan.envelope, program: plan, flaggedIDs: flagged,
                               northDegrees: project.northDegrees, storey: candidate.layout.hasUpperStorey ? storey : 0)
                 LabeledContent("Wohnfläche im Erdgeschoss", value: "\(PromptBuilder.format(metrics.totalRoomAreaM2)) m²")
+                CostLine(project: project, costs: project.estimate(layout: candidate.layout, program: plan, exteriorCorners: metrics.exteriorCorners))
                 NavigationLink {
                     ReportView(report: candidate.report, roomNames: names, extraNotes: notes)
                 } label: {

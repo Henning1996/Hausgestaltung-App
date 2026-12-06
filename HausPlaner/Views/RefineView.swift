@@ -44,6 +44,8 @@ struct RefineView: View {
                         Label("\(model.pinned.count) Raum\(model.pinned.count == 1 ? "" : "e") festgehalten", systemImage: "lock.fill")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
+                    CostLine(project: project, costs: project.estimate(layout: layout, program: program(envelope),
+                                                                       exteriorCorners: model.currentCandidate?.report.metrics.exteriorCorners))
                     controls
                     proposalSection
                     stepsSection

@@ -34,6 +34,10 @@ final class Project {
     var bufferPercent: Double = 10
     /// Baukosten-Kennwert in € pro m² Raumfläche (Platzhalter, bitte ersetzen).
     var houseCostPerSquareMeter: Double = 2_500
+    /// Kreis, dessen Richtwert für die Baukosten gilt (siehe `CostRegion`).
+    var costRegion: String = CostRegion.defaultName
+    /// Eigener €/m²-Wert statt des Richtwerts der Region.
+    var houseCostIsManual: Bool = false
     /// rawValues von `BudgetCategory`, die ins Budget zählen.
     var enabledCategoryRaws: [String] = [BudgetCategory.house.rawValue, BudgetCategory.outdoor.rawValue, BudgetCategory.sideCosts.rawValue]
 
@@ -401,15 +405,41 @@ extension Project {
         )
     }
 
+    /// Baukosten je m²: eigener Wert, sonst der Richtwert des Kreises.
+    var effectiveHouseCost: Double {
+        houseCostIsManual ? houseCostPerSquareMeter : (CostRegion.bauwerkPerSquareMeter(for: costRegion) ?? houseCostPerSquareMeter)
+    }
+
+    /// Grobe Kosten für Räume, die noch kein eigener Grundriss sind (Vorschläge, erste Schätzung).
+    func estimate(roomAreas: [Double], exteriorCorners: Int? = nil) -> CostCalculator.Result {
+        CostCalculator.calculate(
+            rooms: roomAreas.map { .init(width: $0, depth: 1) }, outdoor: [],
+            manualItems: (costItems ?? []).map { .init(category: $0.category, amount: $0.amount) },
+            houseCostPerSquareMeter: effectiveHouseCost, enabledCategories: enabledCategories,
+            exteriorCorners: exteriorCorners, allowances: .standard)
+    }
+
+    /// Kosten eines Server-Vorschlags: alle Räume außer der Treppe, Ecken aus der Prüfung.
+    func estimate(layout: PlanLayout, program: PlanProgram, exteriorCorners: Int?) -> CostCalculator.Result {
+        let stairs = Set(program.rooms.filter { $0.type == RoomType.stairs.rawValue }.map(\.id))
+        let areas = layout.rooms.filter { !stairs.contains($0.id) }.map { Double($0.widthMm) * Double($0.depthMm) / 1e6 }
+        return estimate(roomAreas: areas, exteriorCorners: exteriorCorners)
+    }
+
+    func budgetState(_ costs: CostCalculator.Result) -> CostCalculator.BudgetState {
+        CostCalculator.state(total: costs.total, budget: budgetTotal, bufferPercent: bufferPercent)
+    }
+
     func costs(for variant: Variant) -> CostCalculator.Result {
         CostCalculator.calculate(
-            rooms: (variant.rooms ?? []).map { .init(width: $0.width, depth: $0.depth) },
+            rooms: (variant.rooms ?? []).filter { $0.type != .stairs }.map { .init(width: $0.width, depth: $0.depth) },
             outdoor: (variant.outdoorAreas ?? []).map {
                 .init(kind: $0.kind, width: $0.width, depth: $0.depth, costPerSquareMeter: $0.costPerSquareMeter)
             },
             manualItems: (costItems ?? []).map { .init(category: $0.category, amount: $0.amount) },
-            houseCostPerSquareMeter: houseCostPerSquareMeter,
-            enabledCategories: enabledCategories
+            houseCostPerSquareMeter: effectiveHouseCost,
+            enabledCategories: enabledCategories,
+            allowances: .standard
         )
     }
 }

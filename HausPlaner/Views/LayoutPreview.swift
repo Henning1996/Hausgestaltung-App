@@ -45,6 +45,37 @@ struct LayoutPreview: View {
     }
 }
 
+/// Kostenzeile: geschätzte Spanne mit Ampelfarbe und dem Budget daneben.
+struct CostLine: View {
+    let project: Project
+    let costs: CostCalculator.Result
+    var title = "Kosten"
+
+    var body: some View {
+        let state = project.budgetState(costs)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline) {
+                Label(title, systemImage: "eurosign.circle")
+                Spacer()
+                Text(costs.rangeText).monospacedDigit().bold().foregroundStyle(state.color)
+            }
+            Text(detail(state)).font(.caption).foregroundStyle(.secondary)
+        }
+        .font(.subheadline)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func detail(_ state: CostCalculator.BudgetState) -> String {
+        let verdict = switch state {
+        case .ok: "passt ins Budget"
+        case .tight: "knapp am Budget"
+        case .over: "über dem Budget"
+        }
+        let basis = costs.usesAllowances ? "Haus, Außenanlagen und Nebenkosten (teils pauschal)" : "Haus, Außenanlagen und Nebenkosten"
+        return "\(basis) · \(verdict) von \(PromptBuilder.formatEuro(project.budgetTotal))"
+    }
+}
+
 /// Umschalter Erdgeschoss / Obergeschoss; nur sichtbar, wenn der Grundriss ein Obergeschoss hat.
 struct StoreyPicker: View {
     let layout: PlanLayout

@@ -28,6 +28,15 @@ struct HomeView: View {
     private var hasRooms: Bool { !(project.programRooms ?? []).isEmpty }
     private var hasIdeas: Bool { !(project.ideas ?? []).isEmpty }
 
+    /// Kosten des Favoriten bzw. ersten Grundrisses; ohne Grundriss aus der gewünschten Wohnfläche.
+    private var homeCosts: (title: String, costs: CostCalculator.Result) {
+        let plans = project.currentFloorPlans
+        if let plan = plans.first(where: \.isFavorite) ?? plans.first {
+            return ("Kosten „\(plan.name)“", project.costs(for: plan))
+        }
+        return ("Kosten", project.estimate(roomAreas: [max(0, project.targetLivingArea)]))
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             List {
@@ -35,6 +44,11 @@ struct HomeView: View {
                     SiteSketch(project: project, height: 220)
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets())
+                }
+                Section {
+                    CostLine(project: project, costs: homeCosts.costs, title: homeCosts.title)
+                } footer: {
+                    Text("Grobe Schätzung mit dem Richtwert für \(project.houseCostIsManual ? "euren eigenen Wert" : project.costRegion) (\(PromptBuilder.format(project.effectiveHouseCost)) € je m²), ohne Grundstück. Genauer wird es unter „Kosten im Detail“.")
                 }
                 proposalsSection
                 stepsSection
@@ -248,7 +262,8 @@ private struct FloorPlanRow: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Text(PromptBuilder.formatEuro(costs.total))
+            Text(costs.rangeText)
+                .font(.footnote)
                 .monospacedDigit()
                 .foregroundStyle(state.color)
         }

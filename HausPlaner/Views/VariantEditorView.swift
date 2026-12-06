@@ -361,7 +361,7 @@ private struct CostBar: View {
             }
             Spacer()
             VStack(alignment: .trailing) {
-                Text(PromptBuilder.formatEuro(costs.total))
+                Text(costs.rangeText)
                     .font(.headline)
                     .monospacedDigit()
                     .foregroundStyle(state.color)
