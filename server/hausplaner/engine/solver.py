@@ -3,6 +3,7 @@ und liefert mehrere unterschiedliche, vom Validator geprüfte Kandidaten."""
 
 import logging
 import math
+import time
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -24,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 MISSING_ROOM_COST = 1000
 MISSED_RELATION_COST = 100
+MIN_RUN_S = 0.05
 
 
 class SolveStatus(StrEnum):
@@ -270,15 +272,19 @@ def solve(
     model, rooms = _build_model(ground, options, grid_mm, env_w, env_d)
     min_diff = max(1, math.ceil(len(rooms) / 3))
     wanted = max(1, candidates)
-    first_limit = time_limit_s / 2 if wanted > 1 else time_limit_s
-    later_limit = (time_limit_s - first_limit) / max(1, wanted - 1)
+    deadline = time.monotonic() + time_limit_s
 
     found: list[Candidate] = []
     for run in range(wanted):
+        remaining = deadline - time.monotonic()
+        if run > 0 and remaining < MIN_RUN_S:
+            break
+        # Lauf 0 bekommt das ganze Budget; spätere Läufe teilen sich den Rest.
+        run_limit = remaining if run == 0 else remaining / (wanted - run)
         solver = cp_model.CpSolver()
         solver.parameters.num_workers = 1
         solver.parameters.random_seed = seed
-        solver.parameters.max_time_in_seconds = first_limit if run == 0 else later_limit
+        solver.parameters.max_time_in_seconds = max(run_limit, 0.001)
         status = solver.solve(model)
 
         if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
@@ -335,13 +341,13 @@ def solve(
         _exclude(model, rooms, values, min_diff, tag=str(run))
 
     if not found:
-        return SolveResult(
-            status=SolveStatus.INFEASIBLE,
-            candidates=[],
-            message="Es wurde kein gültiger Kandidat gefunden." + skipped_note,
-        )
+        # Der Solver fand Lösungen, der Validator lehnte alle ab: das ist ein Bug,
+        # kein unlösbares Programm.
+        raise RuntimeError("Solver-Kandidaten wurden vom Validator alle abgelehnt.")
     if len(found) < wanted:
         message = f"Nur {len(found)} von {wanted} gewünschten Kandidaten gefunden."
     else:
-        message = f"{len(found)} Kandidaten gefunden."
+        message = (
+            "1 Kandidat gefunden." if len(found) == 1 else f"{len(found)} Kandidaten gefunden."
+        )
     return SolveResult(status=SolveStatus.OK, candidates=found, message=message + skipped_note)

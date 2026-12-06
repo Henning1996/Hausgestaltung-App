@@ -165,3 +165,26 @@ def test_unknown_and_duplicate_rooms():
         r.status == CheckStatus.FAIL and r.element_ids == ["buero"]
         for r in results(report, "room.present")
     )
+
+
+def test_locked_without_previous_fails():
+    from hausplaner.engine.validate import validate
+    from hausplaner.model.schema import Layout, RoomProgram
+
+    program = RoomProgram.model_validate(
+        {
+            "schemaVersion": "1.0",
+            "plot": {"widthMm": 20000, "depthMm": 20000},
+            "envelope": {"xMm": 0, "yMm": 0, "widthMm": 10000, "depthMm": 8000},
+            "rooms": [{"id": "a", "name": "A", "type": "other", "targetAreaM2": 20}],
+        }
+    )
+    layout = Layout.model_validate(
+        {"rooms": [{"id": "a", "xMm": 0, "yMm": 0, "widthMm": 5000, "depthMm": 4000}]}
+    )
+    report = validate(program, layout, None, ["a"])
+    locks = [r for r in report.results if r.rule_id == "lock.unchanged"]
+    assert [(r.status, r.message) for r in locks] == [
+        ("FAIL", "Sperre nicht prüfbar: kein vorheriger Stand übergeben.")
+    ]
+    assert not report.valid

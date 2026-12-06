@@ -140,3 +140,29 @@ def test_upper_storey_rooms_are_skipped_and_named():
     for c in result.candidates:
         assert c.report.valid
         assert "buero" not in {r.id for r in c.layout.rooms}
+
+
+def test_timeout_with_many_candidates_reports_limit():
+    result = solve(big_program(), candidates=5, time_limit_s=0.01)
+    assert result.status == SolveStatus.TIMEOUT
+    assert "0,01 s" in result.message
+
+
+def test_single_candidate_message_is_singular():
+    result = solve(program(), candidates=1)
+    assert result.message.startswith("1 Kandidat gefunden.")
+
+
+def test_all_candidates_rejected_by_validator_is_internal_error(monkeypatch):
+    import pytest
+
+    from hausplaner.engine import solver as solver_mod
+    from hausplaner.engine.validate import validate as real_validate
+
+    def always_invalid(prog, layout, *a, **k):
+        report = real_validate(prog, layout, *a, **k)
+        return report.model_copy(update={"valid": False})
+
+    monkeypatch.setattr(solver_mod, "validate", always_invalid)
+    with pytest.raises(RuntimeError):
+        solve(program(), candidates=1)

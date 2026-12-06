@@ -2,6 +2,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import sys
 import time
 from typing import Annotated
@@ -80,9 +81,7 @@ def require_token(
 ) -> None:
     """FastAPI-Dependency: prüft den App-Schlüssel (Bearer) zeitkonstant."""
     expected = request.app.state.settings.app_token
-    given = (authorization or "")
-    if given.lower().startswith("bearer"):
-        given = given[6:].lstrip()
+    given = re.sub(r"^Bearer\s+", "", authorization or "", flags=re.I)
     if not expected or not hmac.compare_digest(given.encode(), expected.encode()):
         raise ApiError("Nicht berechtigt.", 401)
 
@@ -160,7 +159,11 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
         if not isinstance(prompt, str) or not prompt.strip():
             raise ApiError("Die Anfrage ist leer.")
         provider_id = body.get("provider") or default_provider(task_name)
-        provider = providers.get(provider_id) if provider_id else None
+        provider = (
+            providers.get(provider_id)
+            if isinstance(provider_id, str) and provider_id
+            else None
+        )
         if provider is None:
             raise ApiError(
                 f"Für „{provider_id}“ ist auf dem Server kein API-Schlüssel hinterlegt."
@@ -176,7 +179,9 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
     @app.post("/v1/plan/validate", dependencies=[Depends(require_token)])
     async def plan_validate(request: Request):
         req = await _parse_body(request, ValidateRequest)
-        report = validate(req.program, req.layout, req.previous_layout, req.locked_ids)
+        report = await run_in_threadpool(
+            validate, req.program, req.layout, req.previous_layout, req.locked_ids
+        )
         return report.model_dump(mode="json", by_alias=True)
 
     @app.post("/v1/plan/solve", dependencies=[Depends(require_token)])

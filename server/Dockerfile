@@ -9,4 +9,4 @@ RUN useradd --system --no-create-home app
 USER app
 ENV PORT=8080
 EXPOSE 8080
-CMD ["sh", "-c", "exec uvicorn hausplaner.main:app --host 0.0.0.0 --port ${PORT:-8080} --timeout-keep-alive 900"]
+CMD ["sh", "-c", "exec uvicorn hausplaner.main:app --host 0.0.0.0 --port ${PORT:-8080}"]

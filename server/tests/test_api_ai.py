@@ -120,3 +120,23 @@ def test_too_large_body_is_413():
     )
     assert r.status_code == 413
     assert r.json() == {"error": "Die Anfrage ist zu groß."}
+
+
+def test_non_string_provider_is_503_not_500():
+    c = client(providers={"anthropic": FakeProvider("anthropic")})
+    for value in (5, ["openai"], {"a": 1}):
+        r = post(c, {"task": "floorplan", "prompt": "x", "provider": value})
+        assert r.status_code == 503, value
+        assert r.json() == {"error": f"Für „{value}“ ist auf dem Server kein API-Schlüssel hinterlegt."}
+
+
+def test_bearer_parsing_matches_node():
+    c = client(env={"APP_TOKEN": "tok"})
+    assert c.get("/v1/config", headers={"Authorization": "Bearertok"}).status_code == 401
+    assert c.get("/v1/config", headers={"Authorization": "bEaReR   tok"}).status_code == 200
+    assert c.get("/v1/config", headers={"Authorization": "tok"}).status_code == 200
+
+
+def test_settings_repr_hides_secrets():
+    text = repr(Settings.from_env({"APP_TOKEN": "geheim123", "ANTHROPIC_API_KEY": "sk-abc"}))
+    assert "geheim123" not in text and "sk-abc" not in text

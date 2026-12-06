@@ -3,18 +3,28 @@
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 MIN_SHARED_WALL_MM = 1000
 MAX_ASPECT_RATIO = 2.5
+MAX_COORD_MM = 200_000
+MAX_PROGRAM_ROOMS = 50
+MAX_RELATIONSHIPS = 200
+MAX_LAYOUT_ROOMS = 100
+
+
+def _cap(value, limit: int, message: str):
+    if isinstance(value, list) and len(value) > limit:
+        raise ValueError(message)
+    return value
 
 
 class ApiModel(BaseModel):
     """Gemeinsame Basis: camelCase im JSON, snake_case im Code, keine Zusatzfelder."""
 
     model_config = ConfigDict(
-        alias_generator=to_camel, populate_by_name=True, extra="forbid"
+        alias_generator=to_camel, populate_by_name=True, extra="forbid", allow_inf_nan=False
     )
 
 
@@ -62,11 +72,27 @@ class Rect(ApiModel):
     def area_m2(self) -> float:
         return self.width_mm * self.depth_mm / 1e6
 
+    @model_validator(mode="after")
+    def _check_limits(self) -> "Rect":
+        if abs(self.x_mm) > MAX_COORD_MM or abs(self.y_mm) > MAX_COORD_MM:
+            raise ValueError(
+                f"Positionen dürfen höchstens ±{MAX_COORD_MM} mm betragen."
+            )
+        if self.width_mm > MAX_COORD_MM or self.depth_mm > MAX_COORD_MM:
+            raise ValueError(f"Maße dürfen höchstens {MAX_COORD_MM} mm betragen.")
+        return self
+
 
 class Plot(ApiModel):
     width_mm: int = Field(gt=0)
     depth_mm: int = Field(gt=0)
     north_degrees: float = 0
+
+    @model_validator(mode="after")
+    def _check_limits(self) -> "Plot":
+        if self.width_mm > MAX_COORD_MM or self.depth_mm > MAX_COORD_MM:
+            raise ValueError(f"Maße dürfen höchstens {MAX_COORD_MM} mm betragen.")
+        return self
 
 
 class RoomRequirement(ApiModel):
@@ -75,8 +101,8 @@ class RoomRequirement(ApiModel):
     type: RoomType
     storey: int = Field(default=0, ge=0, le=1)
     target_area_m2: float = Field(gt=0)
-    area_tolerance_pct: float = 10
-    min_width_mm: int = 2000
+    area_tolerance_pct: float = Field(default=10, ge=0)
+    min_width_mm: int = Field(default=2000, ge=0)
     priority: Priority = Priority.REQUIRED
 
 
@@ -93,6 +119,18 @@ class RoomProgram(ApiModel):
     envelope: Rect
     rooms: list[RoomRequirement] = Field(min_length=1)
     relationships: list[Relationship] = []
+
+    @field_validator("rooms", mode="before")
+    @classmethod
+    def _cap_rooms(cls, v):
+        return _cap(v, MAX_PROGRAM_ROOMS,
+                    f"Das Raumprogramm darf höchstens {MAX_PROGRAM_ROOMS} Räume enthalten.")
+
+    @field_validator("relationships", mode="before")
+    @classmethod
+    def _cap_relationships(cls, v):
+        return _cap(v, MAX_RELATIONSHIPS,
+                    f"Das Raumprogramm darf höchstens {MAX_RELATIONSHIPS} Beziehungen enthalten.")
 
     @model_validator(mode="after")
     def _check_consistency(self) -> "RoomProgram":
@@ -129,3 +167,9 @@ class PlacedRoom(Rect):
 
 class Layout(ApiModel):
     rooms: list[PlacedRoom]
+
+    @field_validator("rooms", mode="before")
+    @classmethod
+    def _cap_rooms(cls, v):
+        return _cap(v, MAX_LAYOUT_ROOMS,
+                    f"Ein Layout darf höchstens {MAX_LAYOUT_ROOMS} Räume enthalten.")

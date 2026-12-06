@@ -1,3 +1,5 @@
+import json
+
 from fastapi.testclient import TestClient
 
 from hausplaner.fixtures import load_fixture
@@ -109,3 +111,50 @@ def test_candidate_limit_enforced():
         r = c.post("/v1/plan/solve", json={"program": klein(), **extra}, headers=AUTH)
         assert r.status_code == 422, extra
         assert r.json()["error"]
+
+
+def _rooms(n):
+    return [
+        {"id": f"r{i}", "name": f"R{i}", "type": "other", "targetAreaM2": 10}
+        for i in range(n)
+    ]
+
+
+def test_too_many_rooms_is_422_german():
+    program = klein()
+    program["rooms"] = _rooms(51)
+    r = client().post("/v1/plan/solve", json={"program": program}, headers=AUTH)
+    assert r.status_code == 422
+    assert "50 Räume" in r.json()["error"]
+
+
+def test_too_many_relationships_and_layout_rooms_and_sizes_are_422():
+    c = client()
+    program = klein()
+    program["relationships"] = [
+        {"from": "wohnen", "to": "kueche", "type": "adjacent", "priority": "preferred"}
+    ] * 201
+    assert c.post("/v1/plan/solve", json={"program": program}, headers=AUTH).status_code == 422
+    layout = {"rooms": [{"id": f"r{i}", "xMm": 0, "yMm": 0, "widthMm": 1000, "depthMm": 1000} for i in range(101)]}
+    r = c.post("/v1/plan/validate", json={"program": klein(), "layout": layout}, headers=AUTH)
+    assert r.status_code == 422
+    program = klein()
+    program["plot"]["widthMm"] = 200001
+    assert c.post("/v1/plan/solve", json={"program": program}, headers=AUTH).status_code == 422
+    program = klein()
+    program["envelope"]["xMm"] = -200001
+    assert c.post("/v1/plan/solve", json={"program": program}, headers=AUTH).status_code == 422
+
+
+def test_infinity_and_negative_tolerance_are_422_not_500():
+    c = client()
+    program = klein()
+    program["rooms"][0]["targetAreaM2"] = float("inf")
+    r = c.post("/v1/plan/solve", content=json.dumps({"program": program}), headers=AUTH)
+    assert r.status_code == 422
+    program = klein()
+    program["rooms"][0]["areaTolerancePct"] = -1
+    assert c.post("/v1/plan/solve", json={"program": program}, headers=AUTH).status_code == 422
+    program = klein()
+    program["rooms"][0]["minWidthMm"] = -1
+    assert c.post("/v1/plan/solve", json={"program": program}, headers=AUTH).status_code == 422

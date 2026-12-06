@@ -173,7 +173,11 @@ def validate(
                 f"'{ids[0]}' und '{ids[1]}' haben {wall} mm gemeinsame Wand, "
                 f"gefordert mindestens {MIN_SHARED_WALL_MM} mm.")
 
-    if previous is not None:
+    if previous is None:
+        for rid in locked_ids:
+            add("lock.unchanged", CheckStatus.FAIL, [rid],
+                "Sperre nicht prüfbar: kein vorheriger Stand übergeben.")
+    else:
         before = {r.id: r for r in previous.rooms}
         for rid in locked_ids:
             old, new = before.get(rid), placed.get(rid)
