@@ -3,12 +3,13 @@ und die Auflösung in Solver-Eingaben. Die KI liefert nie Koordinaten – nur
 Hüllenmaße, Aussparungen relativ zur Hülle, Fassadenwünsche und Beziehungen."""
 
 import json
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from pydantic import Field, ValidationError
 
-from hausplaner.engine.budget import ENVELOPE_REJECT_ABOVE, form_limits
+from hausplaner.engine.budget import ENVELOPE_REJECT_ABOVE, form_limits, ground_area_m2
 from hausplaner.engine.compass import Direction, EnvSide, envelope_side, facing
 from hausplaner.engine.geometry import contains, shared_wall_mm
 from hausplaner.engine.solver import FacadeRule
@@ -183,6 +184,77 @@ def _shape(envelope: Rect, cutouts: Sequence[Rect]) -> HouseShape | None:
 def shape_of(resolved: "ResolvedConcept") -> HouseShape | None:
     """Grundform eines aufgelösten Konzepts (None = keine der drei Grundformen)."""
     return _shape(resolved.envelope, resolved.cutouts)
+
+
+# Zielgröße der Hülle, wenn sie ans Raumprogramm angepasst wird (Räume + Wände/Raster).
+ADAPT_RESERVE = 1.08
+
+
+def _net_mm2(width: int, depth: int, cutouts: list[ConceptRect]) -> int:
+    return width * depth - sum(c.width_mm * c.depth_mm for c in cutouts)
+
+
+def _scaled(concept: Concept, factor: float) -> tuple[int, int, list[ConceptRect]]:
+    old_w, old_d = _snap(concept.envelope_width_mm), _snap(concept.envelope_depth_mm)
+    width = max(GRID_MM, _snap(round(old_w * factor)))
+    depth = max(GRID_MM, _snap(round(old_d * factor)))
+    cutouts = []
+    for c in concept.cutouts:
+        x, y, w, d = (_snap(v) for v in (c.x_mm, c.y_mm, c.width_mm, c.depth_mm))
+        new_w = min(width - GRID_MM, max(GRID_MM, _snap(round(w * factor))))
+        new_d = min(depth - GRID_MM, max(GRID_MM, _snap(round(d * factor))))
+        # Aussparungen bleiben an den Kanten, an denen sie lagen (Ecke bleibt Ecke).
+        new_x = 0 if x <= 0 else width - new_w if x + w >= old_w else _snap(round(x * factor))
+        new_y = 0 if y <= 0 else depth - new_d if y + d >= old_d else _snap(round(y * factor))
+        new_x = max(0, min(new_x, width - new_w))
+        new_y = max(0, min(new_y, depth - new_d))
+        cutouts.append(ConceptRect(x_mm=new_x, y_mm=new_y, width_mm=new_w, depth_mm=new_d))
+    return width, depth, cutouts
+
+
+def adapt_to_program(concept: Concept, program: RoomProgram) -> tuple[Concept, bool]:
+    """Passt ein Konzept an ein geändertes Raumprogramm an: Bezüge auf Räume, die es nicht mehr
+    gibt, fallen weg; passt die Hülle nicht mehr zur Erdgeschossfläche (zu klein oder viel zu
+    groß), wird sie mit gleicher Form skaliert. Rückgabe: (Konzept, Hülle geändert?)."""
+    known = _ground_ids(program)
+    facade = [w for w in concept.facade if w.room_id in known]
+    relationships = [
+        r for r in concept.relationships if r.from_id in known and r.to_id in known
+    ]
+    if len(facade) != len(concept.facade) or len(relationships) != len(concept.relationships):
+        concept = concept.model_copy(update={"facade": facade, "relationships": relationships})
+
+    ground_mm2 = ground_area_m2(program) * 1e6
+    width, depth = _snap(concept.envelope_width_mm), _snap(concept.envelope_depth_mm)
+    net = _net_mm2(width, depth, concept.cutouts)
+    if ground_mm2 <= 0 or net <= 0 or ground_mm2 <= net <= ground_mm2 * ENVELOPE_REJECT_ABOVE:
+        return concept, False
+    width, depth, cutouts = _scaled(concept, math.sqrt(ground_mm2 * ADAPT_RESERVE / net))
+    for _ in range(40):
+        net = _net_mm2(width, depth, cutouts)
+        if net < ground_mm2:
+            if width <= depth:
+                width += GRID_MM
+            else:
+                depth += GRID_MM
+        elif net > ground_mm2 * ENVELOPE_REJECT_ABOVE and min(width, depth) > 2 * GRID_MM:
+            if width >= depth:
+                width -= GRID_MM
+            else:
+                depth -= GRID_MM
+        else:
+            break
+        # Aussparungen an der rechten/unteren Kante mitziehen.
+        cutouts = [
+            c.model_copy(update={
+                "x_mm": c.x_mm if c.x_mm == 0 else max(0, width - c.width_mm),
+                "y_mm": c.y_mm if c.y_mm == 0 else max(0, depth - c.depth_mm),
+            })
+            for c in cutouts
+        ]
+    return concept.model_copy(update={
+        "envelope_width_mm": width, "envelope_depth_mm": depth, "cutouts": cutouts,
+    }), True
 
 
 def resolve(

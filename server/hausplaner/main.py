@@ -26,6 +26,7 @@ from hausplaner.engine.concept import (
     Concept,
     ConceptError,
     ResolvedConcept,
+    adapt_to_program,
     check_concept,
     extract_json,
     parse_concepts,
@@ -92,6 +93,7 @@ PROVIDER_NOT_SET_UP = (
     "Dieser KI-Zugang ist auf dem Server nicht eingerichtet. Details stehen in der "
     "Server-Anleitung (API-Schlüssel oder Abo-Login)."
 )
+RESIZED_HOUSE = "Die Hausgröße habe ich an eure geänderten Räume angepasst."
 KEPT_ENVELOPE = "Die Hausform habe ich gelassen, weil festgehaltene Räume sonst außerhalb lägen."
 
 log = logging.getLogger("hausplaner")
@@ -562,7 +564,11 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
         notes: list[str] = []
         usage: Usage | None = None
         explanation = ""
-        concept = req.concept
+        # Die App kann das Raumprogramm geändert haben (Raum dazu, weg, größer, kleiner).
+        base, resized = adapt_to_program(req.concept, req.program)
+        if resized:
+            notes.append(RESIZED_HOUSE)
+        concept = base
         wish = req.wish.strip()
         limits = time_limits(None)
         if wish:
@@ -573,7 +579,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 completion = await asyncio.wait_for(
                     provider.complete(
                         TASKS["refine"]["system"],
-                        refine_prompt(req.concept, sides, list(pinned), wish),
+                        refine_prompt(base, sides, list(pinned), wish),
                         cache_prefix=program_block(
                             req.program, req.brief.strip()[:MAX_BRIEF_CHARS]
                         ),
@@ -590,7 +596,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             )
             try:
                 data = extract_json(completion.text)
-                concept = _refined_concept(data, req.concept, req.program)
+                concept = _refined_concept(data, base, req.program)
                 text = data.get("explanation")
                 explanation = text.strip()[:MAX_EXPLANATION_CHARS] if isinstance(text, str) else ""
             except ConceptError as exc:
@@ -605,18 +611,18 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 notes.append(f"Den Wunsch konnte ich nicht umsetzen: {exc}")
                 return None
 
-        resolved = resolve_or_none(concept) if concept is not req.concept else None
+        resolved = resolve_or_none(concept) if concept is not base else None
         if resolved is not None and not _pins_fit(resolved, pinned):
             concept = concept.model_copy(update={
-                "envelope_width_mm": req.concept.envelope_width_mm,
-                "envelope_depth_mm": req.concept.envelope_depth_mm,
-                "cutouts": req.concept.cutouts,
+                "envelope_width_mm": base.envelope_width_mm,
+                "envelope_depth_mm": base.envelope_depth_mm,
+                "cutouts": base.cutouts,
             })
             notes.append(KEPT_ENVELOPE)
             resolved = resolve_or_none(concept)
         if resolved is None:
-            if concept is not req.concept:
-                concept, explanation = req.concept, ""
+            if concept is not base:
+                concept, explanation = base, ""
             try:
                 resolved = resolve(
                     concept, req.program, anchor=req.envelope, keep_position=keep_position
