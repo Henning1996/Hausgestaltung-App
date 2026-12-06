@@ -2,7 +2,7 @@ import Foundation
 
 /// Raumtypen im Grundriss. Der rawValue ist auch das Kürzel im KI-Austauschformat.
 enum RoomType: String, CaseIterable, Codable, Identifiable {
-    case living, kitchen, dining, bedroom, child, bath, wc, office, utility, storage, hallway, technical, other
+    case living, kitchen, dining, bedroom, child, bath, wc, office, utility, storage, hallway, technical, stairs, other
 
     var id: String { rawValue }
 
@@ -20,6 +20,7 @@ enum RoomType: String, CaseIterable, Codable, Identifiable {
         case .storage: "Abstellraum"
         case .hallway: "Flur/Diele"
         case .technical: "Technik"
+        case .stairs: "Treppe"
         case .other: "Sonstiges"
         }
     }

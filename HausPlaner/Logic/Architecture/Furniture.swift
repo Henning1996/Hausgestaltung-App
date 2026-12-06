@@ -60,7 +60,7 @@ enum FurnitureLayout {
             for width in [CGFloat(1.2), 1.0, 0.8] where p.placeAtWall(.shelf, width, 0.4, .start) != nil { break }
         case .hallway:
             p.placeAtWall(.wardrobe, 1.2, 0.4, .start)
-        case .technical, .other:
+        case .technical, .stairs, .other:
             break
         }
         return p.placed

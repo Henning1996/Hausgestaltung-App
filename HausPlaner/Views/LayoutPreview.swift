@@ -10,6 +10,8 @@ struct LayoutPreview: View {
     var northDegrees: Double = 0
     /// Die gestrichelte Hüllenlinie zeigen (Ideen-Karten blenden sie aus).
     var showHull = true
+    /// Gezeigtes Geschoss (0 = Erdgeschoss, 1 = Obergeschoss).
+    var storey = 0
 
     @AppStorage("showFurniture") private var showFurniture = true
 
@@ -25,7 +27,7 @@ struct LayoutPreview: View {
     }
 
     var body: some View {
-        let drawing = PlanDrawing.make(layout: layout, program: program, northDegrees: northDegrees, showFurniture: showFurniture)
+        let drawing = PlanDrawing.make(layout: layout, program: program, northDegrees: northDegrees, showFurniture: showFurniture, storey: storey)
         Canvas { ctx, size in
             guard envelope.widthMm > 0, envelope.depthMm > 0 else { return }
             // Hülle füllt die Breite, Ursprung an der Hüllenecke (plus Rand für die Außenwände).
@@ -40,5 +42,21 @@ struct LayoutPreview: View {
         .frame(maxWidth: .infinity)
         .background(Color.white, in: RoundedRectangle(cornerRadius: 8))
         .accessibilityLabel("Grundriss-Vorschau mit \(drawing.rooms.count) Räumen")
+    }
+}
+
+/// Umschalter Erdgeschoss / Obergeschoss; nur sichtbar, wenn der Grundriss ein Obergeschoss hat.
+struct StoreyPicker: View {
+    let layout: PlanLayout
+    @Binding var storey: Int
+
+    var body: some View {
+        if layout.hasUpperStorey {
+            Picker("Geschoss", selection: $storey) {
+                Text("Erdgeschoss").tag(0)
+                Text("Obergeschoss").tag(1)
+            }
+            .pickerStyle(.segmented)
+        }
     }
 }

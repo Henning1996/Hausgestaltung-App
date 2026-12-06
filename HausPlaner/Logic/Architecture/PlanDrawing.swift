@@ -16,10 +16,10 @@ struct PlanDrawing {
         return PlanDrawing(rooms: rooms, walls: WallBuilder.walls(rooms: rooms), openings: openings, furniture: furniture, bounds: bounds)
     }
 
-    /// Zeichnung eines Server-Kandidaten (Erdgeschoss); Öffnungen frisch vom Planer.
-    static func make(layout: PlanLayout, program: PlanProgram, northDegrees: Double, showFurniture: Bool) -> PlanDrawing {
+    /// Zeichnung eines Geschosses eines Server-Kandidaten; Öffnungen frisch vom Planer.
+    static func make(layout: PlanLayout, program: PlanProgram, northDegrees: Double, showFurniture: Bool, storey: Int = 0) -> PlanDrawing {
         let info = Dictionary(program.rooms.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let rooms = layout.rooms.filter { $0.storey == 0 }.map { placed in
+        let rooms = layout.rooms.filter { $0.storey == storey }.map { placed in
             PlanRoom(
                 key: placed.id, name: info[placed.id]?.name ?? placed.id,
                 type: RoomType(lenient: info[placed.id]?.type ?? ""),

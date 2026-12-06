@@ -9,6 +9,7 @@ struct IdeaCard: View {
     var onAdopt: (IdeaRecord) -> Void
     /// Rücksprung zum Projekt, nachdem im Weiterentwickeln-Bildschirm eine Variante übernommen wurde.
     var onAdopted: () -> Void = {}
+    @State private var storey = 0
 
     private func program(_ plan: PlanProgram, envelope: PlanRect) -> PlanProgram {
         var copy = plan
@@ -25,8 +26,10 @@ struct IdeaCard: View {
             Text(idea.idea).font(.subheadline).foregroundStyle(.secondary)
             if let current {
                 let flagged = Set(current.candidate.report.results.filter { $0.status == .fail }.flatMap(\.elementIds))
+                let shown = current.candidate.layout.hasUpperStorey ? storey : 0
+                StoreyPicker(layout: current.candidate.layout, storey: $storey)
                 LayoutPreview(layout: current.candidate.layout, envelope: current.envelope, program: program(plan, envelope: current.envelope),
-                              flaggedIDs: flagged, northDegrees: project.northDegrees, showHull: false)
+                              flaggedIDs: flagged, northDegrees: project.northDegrees, showHull: false, storey: shown)
                 let metrics = current.candidate.report.metrics
                 LabeledContent("Wohnfläche im Erdgeschoss", value: "\(PromptBuilder.format(metrics.totalRoomAreaM2)) m²")
                     .font(.subheadline)

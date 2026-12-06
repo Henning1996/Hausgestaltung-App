@@ -29,17 +29,52 @@ enum PlanMapping {
     }
 
     static func program(for project: Project) -> PlanProgram {
-        PlanProgram(
+        var rooms = project.sortedProgramRooms.map {
+            PlanRoomRequirement(
+                id: $0.roomID, name: $0.name, type: $0.typeRaw, storey: $0.storey,
+                targetAreaM2: $0.targetArea, areaTolerancePct: $0.tolerancePercent,
+                minWidthMm: mm($0.minWidth), priority: $0.isRequired ? "required" : "preferred")
+        }
+        var relations = relationships(of: project)
+        addStairs(to: &rooms, relations: &relations)
+        return PlanProgram(
             plot: PlanPlot(widthMm: mm(project.plotWidth), depthMm: mm(project.plotDepth), northDegrees: project.northDegrees),
             envelope: PlanRect(xMm: mm(project.envelopeX), yMm: mm(project.envelopeY), widthMm: mm(project.envelopeWidth), depthMm: mm(project.envelopeDepth)),
-            rooms: project.sortedProgramRooms.map {
-                PlanRoomRequirement(
-                    id: $0.roomID, name: $0.name, type: $0.typeRaw, storey: $0.storey,
-                    targetAreaM2: $0.targetArea, areaTolerancePct: $0.tolerancePercent,
-                    minWidthMm: mm($0.minWidth), priority: $0.isRequired ? "required" : "preferred")
-            },
-            relationships: relationships(of: project),
+            rooms: rooms,
+            relationships: relations,
             budgetEur: project.budgetTotal > 0 ? project.budgetTotal : nil)
+    }
+
+    /// Grundfläche der Treppe (2 × 2,5 m) und Wunschgröße des Flurs im Obergeschoss.
+    static let stairsArea = 5.0
+    static let upperHallwayArea = 7.0
+
+    /// Gibt es Räume im Obergeschoss, braucht das Haus eine Treppe (in beiden Geschossen an derselben
+    /// Stelle) und oben einen Flur, von dem die Zimmer abgehen. Eigene Treppen der Bauherren bleiben.
+    private static func addStairs(to rooms: inout [PlanRoomRequirement], relations: inout [PlanRelationship]) {
+        let upper = rooms.filter { $0.storey >= 1 }
+        guard !upper.isEmpty, !rooms.contains(where: { $0.type == RoomType.stairs.rawValue }) else { return }
+        var ids = Set(rooms.map(\.id))
+        func add(_ name: String, idName: String, type: RoomType, storey: Int, area: Double, tolerance: Double, minWidth: Int) -> String {
+            let id = makeRoomID(name: idName, existing: ids)
+            ids.insert(id)
+            rooms.append(PlanRoomRequirement(id: id, name: name, type: type.rawValue, storey: storey, targetAreaM2: area,
+                                             areaTolerancePct: tolerance, minWidthMm: minWidth, priority: "required"))
+            return id
+        }
+        let hallway = RoomType.hallway.rawValue
+        let down = add("Treppe", idName: "Treppe", type: .stairs, storey: 0, area: stairsArea, tolerance: 0, minWidth: 2000)
+        let up = add("Treppe", idName: "Treppe OG", type: .stairs, storey: 1, area: stairsArea, tolerance: 0, minWidth: 2000)
+        if let entry = rooms.first(where: { $0.storey == 0 && $0.type == hallway }) {
+            relations.append(PlanRelationship(from: down, to: entry.id, type: "open_connection", priority: "required"))
+        }
+        let upperHall = upper.first(where: { $0.type == hallway })?.id
+            ?? add("Flur oben", idName: "Flur OG", type: .hallway, storey: 1, area: upperHallwayArea, tolerance: 30, minWidth: 1000)
+        relations.append(PlanRelationship(from: upperHall, to: up, type: "open_connection", priority: "required"))
+        let linked = Set(relations.filter { $0.from == upperHall || $0.to == upperHall }.flatMap { [$0.from, $0.to] })
+        for room in upper where room.id != upperHall && !linked.contains(room.id) {
+            relations.append(PlanRelationship(from: upperHall, to: room.id, type: "adjacent", priority: "preferred"))
+        }
     }
 
     /// Beziehungen ohne Selbstbezug und ohne Doppelte (gleiches ungeordnetes Paar + Art; die erste gewinnt).
@@ -143,11 +178,12 @@ enum PlanMapping {
         variant.notes = notes
         context.insert(variant)
         variant.project = project
-        let byID = Dictionary((project.programRooms ?? []).map { ($0.roomID, $0) }, uniquingKeysWith: { first, _ in first })
+        // Aus dem Server-Programm, damit auch Treppe und Flur oben ihren Namen bekommen.
+        let byID = Dictionary(program(for: project).rooms.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for placed in layout.rooms {
             let source = byID[placed.id]
             let room = Room(
-                name: source?.name ?? placed.id, type: source?.type ?? .other,
+                name: source?.name ?? placed.id, type: source.map { RoomType(lenient: $0.type) } ?? .other,
                 x: meters(placed.xMm), y: meters(placed.yMm),
                 width: meters(placed.widthMm), depth: meters(placed.depthMm), floor: placed.storey)
             room.programID = placed.id

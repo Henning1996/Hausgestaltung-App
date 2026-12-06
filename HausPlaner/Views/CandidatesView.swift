@@ -18,6 +18,7 @@ struct CandidatesView: View {
     @State private var phase: Phase = .loading
     @State private var program: PlanProgram?
     @State private var page = 0
+    @State private var storey = 0
     @State private var adoptedMessage: String?
     @State private var adopted = false
     /// „Zum Projekt“ gewählt: Rücksprung erst, wenn der Hinweis geschlossen ist.
@@ -151,8 +152,9 @@ struct CandidatesView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Vorschlag \(index + 1) von \(total)").font(.title3.bold())
+                StoreyPicker(layout: candidate.layout, storey: $storey)
                 LayoutPreview(layout: candidate.layout, envelope: plan.envelope, program: plan, flaggedIDs: flagged,
-                              northDegrees: project.northDegrees)
+                              northDegrees: project.northDegrees, storey: candidate.layout.hasUpperStorey ? storey : 0)
                 LabeledContent("Wohnfläche im Erdgeschoss", value: "\(PromptBuilder.format(metrics.totalRoomAreaM2)) m²")
                 NavigationLink {
                     ReportView(report: candidate.report, roomNames: names, extraNotes: notes)

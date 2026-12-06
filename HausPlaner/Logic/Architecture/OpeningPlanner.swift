@@ -257,7 +257,7 @@ private func priority(_ type: RoomType) -> Int {
 /// Zielbreite, ob nur ein Fenster, ob fehlendes Fenster gemeldet wird.
 private func windowNeed(_ room: PlanRoom) -> (target: CGFloat, single: Bool, required: Bool) {
     switch room.type {
-    case .storage, .technical: (0, false, false)
+    case .storage, .technical, .stairs: (0, false, false)
     case .bath, .wc, .utility: (0.6, true, true)
     case .hallway: (0.8, true, false)
     default: (max(0.8, room.rect.width * room.rect.height * 0.10), false, true)

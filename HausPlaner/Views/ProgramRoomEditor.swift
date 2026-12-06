@@ -17,6 +17,7 @@ extension RoomType {
         case .storage: "shippingbox"
         case .hallway: "figure.walk"
         case .technical: "wrench.and.screwdriver"
+        case .stairs: "stairs"
         case .other: "square.dashed"
         }
     }

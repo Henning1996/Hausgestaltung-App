@@ -273,4 +273,74 @@ final class PlanTests: XCTestCase {
         XCTAssertEqual(byName["Wohnen"], "wohnen")
         XCTAssertEqual(byName["Neu"] ?? nil, nil)
     }
+
+    func testProgramAddsStairsAndUpperHallwayForUpperRooms() throws {
+        let context = try makeContext()
+        let project = Project(name: "Test")
+        context.insert(project)
+        _ = addRoom(project, "Diele", type: .hallway, area: 8, context: context)
+        _ = addRoom(project, "Wohnen", area: 30, context: context)
+        let bed = addRoom(project, "Schlafen", type: .bedroom, area: 16, context: context)
+        bed.storey = 1
+        let plan = PlanMapping.program(for: project)
+        let byID = Dictionary(uniqueKeysWithValues: plan.rooms.map { ($0.id, $0) })
+        XCTAssertEqual(byID["treppe"]?.type, "stairs")
+        XCTAssertEqual(byID["treppe"]?.storey, 0)
+        XCTAssertEqual(byID["treppe"]?.targetAreaM2, 5)
+        XCTAssertEqual(byID["treppe"]?.areaTolerancePct, 0)
+        XCTAssertEqual(byID["treppe-og"]?.storey, 1)
+        XCTAssertEqual(byID["flur-og"]?.type, "hallway")
+        XCTAssertEqual(byID["flur-og"]?.storey, 1)
+        XCTAssertTrue(plan.relationships.contains { Set([$0.from, $0.to]) == ["treppe", "diele"] && $0.priority == "required" })
+        XCTAssertTrue(plan.relationships.contains { Set([$0.from, $0.to]) == ["treppe-og", "flur-og"] && $0.priority == "required" })
+        XCTAssertTrue(plan.relationships.contains { Set([$0.from, $0.to]) == ["flur-og", "schlafen"] && $0.priority == "preferred" })
+    }
+
+    func testProgramWithoutUpperRoomsHasNoStairs() throws {
+        let context = try makeContext()
+        let project = Project(name: "Test")
+        context.insert(project)
+        _ = addRoom(project, "Wohnen", area: 30, context: context)
+        XCTAssertFalse(PlanMapping.program(for: project).rooms.contains { $0.type == "stairs" })
+    }
+
+    func testProgramKeepsOwnStairsAndUpperHallway() throws {
+        let context = try makeContext()
+        let project = Project(name: "Test")
+        context.insert(project)
+        _ = addRoom(project, "Treppenhaus", type: .stairs, area: 6, context: context)
+        let hall = addRoom(project, "Galerie", type: .hallway, area: 9, context: context)
+        hall.storey = 1
+        let plan = PlanMapping.program(for: project)
+        XCTAssertEqual(plan.rooms.map(\.id), ["treppenhaus", "galerie"])
+    }
+
+    func testMakeVariantNamesStairsAndKeepsStoreys() throws {
+        let context = try makeContext()
+        let project = Project(name: "Test")
+        context.insert(project)
+        _ = addRoom(project, "Diele", type: .hallway, area: 8, context: context)
+        let bed = addRoom(project, "Schlafen", type: .bedroom, area: 16, context: context)
+        bed.storey = 1
+        let layout = PlanLayout(rooms: [
+            PlanPlacedRoom(id: "treppe", xMm: 0, yMm: 0, widthMm: 2000, depthMm: 2500, storey: 0),
+            PlanPlacedRoom(id: "treppe-og", xMm: 0, yMm: 0, widthMm: 2000, depthMm: 2500, storey: 1),
+            PlanPlacedRoom(id: "flur-og", xMm: 2000, yMm: 0, widthMm: 2000, depthMm: 3000, storey: 1),
+        ])
+        let variant = PlanMapping.makeVariant(from: layout, project: project, name: "A", context: context)
+        let rooms = Dictionary(uniqueKeysWithValues: (variant.rooms ?? []).map { ($0.programID ?? "", $0) })
+        XCTAssertEqual(rooms["treppe"]?.name, "Treppe")
+        XCTAssertEqual(rooms["treppe"]?.type, .stairs)
+        XCTAssertEqual(rooms["treppe-og"]?.floor, 1)
+        XCTAssertEqual(rooms["flur-og"]?.name, "Flur oben")
+    }
+
+    func testLayoutStoreys() {
+        let layout = PlanLayout(rooms: [
+            PlanPlacedRoom(id: "a", xMm: 0, yMm: 0, widthMm: 1, depthMm: 1, storey: 0),
+            PlanPlacedRoom(id: "b", xMm: 0, yMm: 0, widthMm: 1, depthMm: 1, storey: 1),
+        ])
+        XCTAssertTrue(layout.hasUpperStorey)
+        XCTAssertFalse(PlanLayout(rooms: [layout.rooms[0]]).hasUpperStorey)
+    }
 }

@@ -54,6 +54,9 @@ struct PlanPlacedRoom: Codable, Equatable {
 
 struct PlanLayout: Codable, Equatable {
     var rooms: [PlanPlacedRoom]
+
+    /// Enthält der Grundriss Räume im Obergeschoss?
+    var hasUpperStorey: Bool { rooms.contains { $0.storey >= 1 } }
 }
 
 enum PlanCheckStatus: String, Codable, Equatable {

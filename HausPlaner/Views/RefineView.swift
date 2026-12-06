@@ -13,6 +13,7 @@ struct RefineView: View {
     @State private var adoptedMessage: String?
     @State private var adoptedShown = false
     @State private var returnRequested = false
+    @State private var storey = 0
     @AppStorage("showFurniture") private var showFurniture = true
     @AppStorage("showAIUsage") private var showAIUsage = false
 
@@ -29,10 +30,15 @@ struct RefineView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let layout = model.currentLayout, let envelope = model.currentEnvelope {
-                    Text("Tippt auf Räume, die so bleiben sollen. Dann schreibt, was sich ändern soll.").font(.footnote).foregroundStyle(.secondary)
+                    let shown = layout.hasUpperStorey ? storey : 0
+                    Text(shown == 0
+                         ? "Tippt auf Räume, die so bleiben sollen. Dann schreibt, was sich ändern soll."
+                         : "Das Obergeschoss wird nach jeder Änderung neu über das Erdgeschoss geplant. Räume festhalten geht im Erdgeschoss.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    StoreyPicker(layout: layout, storey: $storey)
                     PinnablePlan(layout: layout, envelope: envelope, program: program(envelope),
-                                 northDegrees: project.northDegrees, pinned: model.pinned, showFurniture: showFurniture) {
-                        model.togglePin($0)
+                                 northDegrees: project.northDegrees, pinned: model.pinned, showFurniture: showFurniture, storey: shown) {
+                        if shown == 0 { model.togglePin($0) }
                     }
                     if !model.pinned.isEmpty {
                         Label("\(model.pinned.count) Raum\(model.pinned.count == 1 ? "" : "e") festgehalten", systemImage: "lock.fill")
@@ -190,6 +196,7 @@ private struct PinnablePlan: View {
     let northDegrees: Double
     let pinned: Set<String>
     let showFurniture: Bool
+    var storey = 0
     var onTap: (String) -> Void
 
     private var hull: CGRect {
@@ -204,12 +211,12 @@ private struct PinnablePlan: View {
     }
 
     var body: some View {
-        let drawing = PlanDrawing.make(layout: layout, program: program, northDegrees: northDegrees, showFurniture: showFurniture)
+        let drawing = PlanDrawing.make(layout: layout, program: program, northDegrees: northDegrees, showFurniture: showFurniture, storey: storey)
         GeometryReader { proxy in
             Canvas { ctx, size in
                 let transform = ArchitecturalRenderer.fitTransform(for: hull, in: size)
                 ArchitecturalRenderer.draw(drawing, in: &ctx, transform: transform)
-                for room in layout.rooms where room.storey == 0 && pinned.contains(room.id) {
+                for room in layout.rooms where storey == 0 && room.storey == 0 && pinned.contains(room.id) {
                     let rect = CGRect(x: PlanMapping.meters(room.xMm), y: PlanMapping.meters(room.yMm),
                                       width: PlanMapping.meters(room.widthMm), height: PlanMapping.meters(room.depthMm))
                         .applying(transform)

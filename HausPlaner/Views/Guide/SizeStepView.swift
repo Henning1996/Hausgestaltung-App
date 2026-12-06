@@ -23,7 +23,7 @@ struct SizeStepView: View {
                 .pickerStyle(.segmented)
             } footer: {
                 if project.storeyCount >= 2 {
-                    Text("Das Obergeschoss wird noch nicht automatisch geplant. Die Vorschläge zeigen das Erdgeschoss.")
+                    Text("Die Vorschläge planen beide Geschosse. Die Treppe und ein Flur oben kommen automatisch dazu.")
                 }
             }
             Section {
