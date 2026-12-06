@@ -15,6 +15,11 @@ struct ProjectView: View {
                     Label("Projektbrief", systemImage: "text.book.closed")
                 }
                 NavigationLink {
+                    ProgramView(project: project)
+                } label: {
+                    Label("Raumprogramm", systemImage: "square.grid.3x3")
+                }
+                NavigationLink {
                     PlotView(project: project)
                 } label: {
                     Label("Grundstück und Lageplan", systemImage: "map")
