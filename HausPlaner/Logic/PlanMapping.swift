@@ -42,7 +42,8 @@ enum PlanMapping {
             envelope: PlanRect(xMm: mm(project.envelopeX), yMm: mm(project.envelopeY), widthMm: mm(project.envelopeWidth), depthMm: mm(project.envelopeDepth)),
             rooms: rooms,
             relationships: relations,
-            budgetEur: project.budgetTotal > 0 ? project.budgetTotal : nil)
+            budgetEur: project.budgetTotal > 0 ? project.budgetTotal : nil,
+            shapes: project.preferredShapes.isEmpty ? nil : project.preferredShapes.map(\.rawValue))
     }
 
     /// Grundfläche der Treppe (2 × 2,5 m) und Wunschgröße des Flurs im Obergeschoss.

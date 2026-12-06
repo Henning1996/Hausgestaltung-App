@@ -5,7 +5,7 @@ import json
 
 from hausplaner.engine.budget import form_limits
 from hausplaner.engine.compass import Direction
-from hausplaner.engine.concept import Concept
+from hausplaner.engine.concept import SHAPE_LABELS, Concept
 from hausplaner.model.schema import RoomProgram
 
 MAX_BRIEF_CHARS = 1500
@@ -25,8 +25,8 @@ _RULES = (
     "Ihre Fläche (abzüglich der Aussparungen) liegt in formvorgaben.huellflaecheM2: Nur so "
     "schließen die Räume lückenlos aneinander. Aussparungen (0 bis formvorgaben.maxAussparungen) "
     "liegen relativ zur Hülle (links oben = 0/0) vollständig innerhalb der Hülle und je in einer "
-    "Ecke der Hülle, sodass eine L-Form entsteht; nie in der Mitte einer Kante (keine U-Form, "
-    "kein Innenhof). "
+    "Ecke der Hülle, sodass eine L-Form entsteht. Nur wenn formvorgaben.formen „U-Form“ nennt, "
+    "darf eine Aussparung mittig an genau einer Hüllenseite liegen (U-Form). Nie ein Innenhof. "
     "Himmelsrichtungen in facade.side: N, E, S oder W (echte Himmelsrichtung, nicht Bildrichtung). "
     "Räume nur mit den IDs aus dem Raumprogramm. Beziehungstypen: adjacent oder "
     "open_connection; Priorität immer preferred. Liefere niemals Koordinaten einzelner Räume. "
@@ -47,6 +47,8 @@ def program_block(program: RoomProgram, brief: str) -> str:
         "maxAussparungen": limits.max_cutouts,
         "huellflaecheM2": [_num(limits.min_envelope_m2), _num(limits.max_envelope_m2)],
     }
+    if program.shapes:
+        forms["formen"] = [SHAPE_LABELS[s] for s in program.shapes]
     if limits.tier is not None:
         forms = {"budgetStufe": limits.tier.value, "budgetEurJeM2": round(limits.euro_per_m2 or 0), **forms}
     data = {
@@ -98,6 +100,10 @@ def concepts_prompt(count: int, wishes: str) -> str:
         "Räume an welche Himmelsrichtung, Wohnen/Schlafen/Arbeiten getrennt oder zusammen, Lage "
         "der Diele) und im Seitenverhältnis der Hülle (breiter oder tiefer), nicht in "
         "ausgefallenen Hausformen. "
+        "Nennt formvorgaben.formen Hausformen, haben die Bauherren sie gewählt: Verwende nur diese "
+        "Formen (auch wenn das Budget knapp ist) und verteile die Ideen möglichst gleichmäßig auf "
+        "sie. Rechteck = keine Aussparung, L-Form = eine Aussparung in einer Ecke, U-Form = eine "
+        "Aussparung mittig an einer Seite (Hof oder Terrasse zwischen zwei Flügeln). "
         "Gibt es einen Raum vom Typ stairs (Treppe), führt er ins Obergeschoss: Er liegt direkt an "
         "der Diele, im Inneren oder an der Nordseite, nie an der besten Fassade. Das Obergeschoss "
         "bekommt später denselben Umriss wie das Erdgeschoss. "

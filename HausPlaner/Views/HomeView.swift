@@ -101,6 +101,10 @@ struct HomeView: View {
 
     private var proposalsSection: some View {
         Section {
+            ShapeChooser(project: project)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             Button(action: startProposals) {
                 VStack(spacing: 4) {
                     HStack(spacing: 8) {
@@ -239,6 +243,71 @@ struct HomeView: View {
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
         return "HausPlaner \(version) (\(build)) · Testversion"
+    }
+}
+
+/// Mehrfachauswahl der Hausform; nichts gewählt = die KI entscheidet passend zum Budget.
+private struct ShapeChooser: View {
+    @Bindable var project: Project
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Welche Hausformen wollt ihr sehen?").font(.subheadline.weight(.semibold)).padding(.horizontal, 4)
+            HStack(spacing: 8) {
+                ForEach(HouseShape.allCases) { shape in
+                    let isOn = project.preferredShapes.contains(shape)
+                    Button { toggle(shape) } label: {
+                        VStack(spacing: 6) {
+                            ShapeIcon(shape: shape)
+                                .stroke(isOn ? Color.accentColor : Color.secondary, lineWidth: 2)
+                                .frame(width: 34, height: 28)
+                            Text(shape.label).font(.caption)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(isOn ? Color.accentColor.opacity(0.15) : Color(.secondarySystemGroupedBackground),
+                                    in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(isOn ? Color.accentColor : .clear, lineWidth: 1.5))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(shape.label)
+                    .accessibilityAddTraits(isOn ? .isSelected : [])
+                }
+            }
+            Text(hint).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
+        }
+    }
+
+    private var hint: String {
+        let chosen = project.preferredShapes
+        if chosen.isEmpty { return "Nichts gewählt: Die Form richtet sich nach eurem Budget." }
+        if chosen == [.rectangle] { return "Rechtecke sind am günstigsten zu bauen." }
+        return "Die Vorschläge verteilen sich auf eure Auswahl. Jede Ecke mehr kostet – das seht ihr an der Kostenzeile."
+    }
+
+    private func toggle(_ shape: HouseShape) {
+        var set = project.preferredShapes
+        if let index = set.firstIndex(of: shape) { set.remove(at: index) } else { set.append(shape) }
+        project.preferredShapes = set
+    }
+}
+
+/// Umriss der Hausform als kleines Symbol.
+private struct ShapeIcon: Shape {
+    let shape: HouseShape
+
+    func path(in r: CGRect) -> Path {
+        let x = { (f: CGFloat) in r.minX + r.width * f }, y = { (f: CGFloat) in r.minY + r.height * f }
+        let points: [(CGFloat, CGFloat)] = switch shape {
+        case .rectangle: [(0, 0), (1, 0), (1, 1), (0, 1)]
+        case .l: [(0, 0), (0.5, 0), (0.5, 0.5), (1, 0.5), (1, 1), (0, 1)]
+        case .u: [(0, 0), (0.33, 0), (0.33, 0.5), (0.67, 0.5), (0.67, 0), (1, 0), (1, 1), (0, 1)]
+        }
+        var path = Path()
+        path.move(to: CGPoint(x: x(points[0].0), y: y(points[0].1)))
+        for p in points.dropFirst() { path.addLine(to: CGPoint(x: x(p.0), y: y(p.1))) }
+        path.closeSubpath()
+        return path
     }
 }
 

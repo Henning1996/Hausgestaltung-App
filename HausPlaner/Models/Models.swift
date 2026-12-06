@@ -72,6 +72,8 @@ final class Project {
     var storeyCount: Int = 1
     /// Regler „eher tief ↔ eher breit“ (0…1).
     var houseProportion: Double = 0.5
+    /// rawValues der gewünschten Hausformen (leer = die KI wählt).
+    var preferredShapeRaws: [String] = []
     var ruleBoundaryDistance: Double = 3
     var ruleMaxBuiltShare: Double = 0.4
     var ruleMaxSealedShare: Double = 0.6
@@ -89,6 +91,12 @@ final class Project {
 
     init(name: String) {
         self.name = name
+    }
+
+    /// Gewünschte Hausformen in fester Reihenfolge.
+    var preferredShapes: [HouseShape] {
+        get { HouseShape.allCases.filter { preferredShapeRaws.contains($0.rawValue) } }
+        set { preferredShapeRaws = HouseShape.allCases.filter(newValue.contains).map(\.rawValue) }
     }
 
     var enabledCategories: Set<BudgetCategory> {

@@ -335,6 +335,21 @@ final class PlanTests: XCTestCase {
         XCTAssertEqual(rooms["flur-og"]?.name, "Flur oben")
     }
 
+    func testProgramSendsChosenShapesOnly() throws {
+        let context = try makeContext()
+        let project = Project(name: "Test")
+        context.insert(project)
+        _ = addRoom(project, "Wohnen", area: 30, context: context)
+        XCTAssertNil(PlanMapping.program(for: project).shapes)
+        project.preferredShapes = [.u, .rectangle]
+        XCTAssertEqual(PlanMapping.program(for: project).shapes, ["rectangle", "u"])
+        let json = String(data: try JSONEncoder().encode(PlanMapping.program(for: project)), encoding: .utf8) ?? ""
+        XCTAssertTrue(json.contains("\"shapes\":[\"rectangle\",\"u\"]"))
+        project.preferredShapes = []
+        let plain = String(data: try JSONEncoder().encode(PlanMapping.program(for: project)), encoding: .utf8) ?? ""
+        XCTAssertFalse(plain.contains("shapes"))
+    }
+
     func testLayoutStoreys() {
         let layout = PlanLayout(rooms: [
             PlanPlacedRoom(id: "a", xMm: 0, yMm: 0, widthMm: 1, depthMm: 1, storey: 0),

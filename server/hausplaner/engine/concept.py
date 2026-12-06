@@ -3,6 +3,7 @@ und die Auflösung in Solver-Eingaben. Die KI liefert nie Koordinaten – nur
 Hüllenmaße, Aussparungen relativ zur Hülle, Fassadenwünsche und Beziehungen."""
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from pydantic import Field, ValidationError
@@ -12,6 +13,7 @@ from hausplaner.engine.compass import Direction, EnvSide, envelope_side, facing
 from hausplaner.engine.geometry import contains, shared_wall_mm
 from hausplaner.engine.solver import FacadeRule
 from hausplaner.model.schema import (
+    HouseShape,
     MIN_SHARED_WALL_MM,
     ApiModel,
     Layout,
@@ -159,6 +161,30 @@ def parse_concepts(data: dict, program: RoomProgram) -> tuple[list[Concept], lis
     return concepts, dropped
 
 
+SHAPE_LABELS = {HouseShape.RECTANGLE: "Rechteck", HouseShape.L: "L-Form", HouseShape.U: "U-Form"}
+
+
+def _edges_touched(envelope: Rect, cutout: Rect) -> int:
+    """An wie vielen Seiten der Hülle liegt die Aussparung? (2 = Ecke, 1 = Mitte einer Seite)"""
+    return sum((
+        cutout.x_mm == envelope.x_mm, cutout.right == envelope.right,
+        cutout.y_mm == envelope.y_mm, cutout.bottom == envelope.bottom,
+    ))
+
+
+def _shape(envelope: Rect, cutouts: Sequence[Rect]) -> HouseShape | None:
+    if not cutouts:
+        return HouseShape.RECTANGLE
+    if len(cutouts) == 1:
+        return {2: HouseShape.L, 1: HouseShape.U}.get(_edges_touched(envelope, cutouts[0]))
+    return None
+
+
+def shape_of(resolved: "ResolvedConcept") -> HouseShape | None:
+    """Grundform eines aufgelösten Konzepts (None = keine der drei Grundformen)."""
+    return _shape(resolved.envelope, resolved.cutouts)
+
+
 def resolve(
     concept: Concept, program: RoomProgram, *, anchor: Rect, keep_position: bool
 ) -> ResolvedConcept:
@@ -202,15 +228,20 @@ def resolve(
         cutouts.append(rect)
 
     limits = form_limits(program)
-    if len(cutouts) > limits.max_cutouts:
-        raise ConceptError(
-            f"Die Hausform von „{concept.title}“ ist für das Budget zu aufwendig "
-            f"({len(cutouts)} Aussparungen, möglich sind {limits.max_cutouts})."
-        )
-    for cutout in cutouts:
-        in_x = cutout.x_mm == envelope.x_mm or cutout.right == envelope.right
-        in_y = cutout.y_mm == envelope.y_mm or cutout.bottom == envelope.bottom
-        if not (in_x and in_y):
+    if program.shapes:
+        shape = _shape(envelope, cutouts)
+        if shape is None or shape not in program.shapes:
+            wanted = ", ".join(SHAPE_LABELS[s] for s in program.shapes)
+            raise ConceptError(
+                f"Die Hausform von „{concept.title}“ passt nicht zu den gewünschten Formen ({wanted})."
+            )
+    else:
+        if len(cutouts) > limits.max_cutouts:
+            raise ConceptError(
+                f"Die Hausform von „{concept.title}“ ist für das Budget zu aufwendig "
+                f"({len(cutouts)} Aussparungen, möglich sind {limits.max_cutouts})."
+            )
+        if any(_edges_touched(envelope, c) != 2 for c in cutouts):
             raise ConceptError(
                 f"Eine Aussparung von „{concept.title}“ liegt nicht in einer Ecke der Hülle "
                 "(U-Formen und Höfe sind zu teuer)."

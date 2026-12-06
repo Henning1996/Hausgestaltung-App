@@ -4,7 +4,7 @@ Je knapper das Budget je Quadratmeter, desto einfacher muss die Hausform sein.""
 from dataclasses import dataclass
 from enum import StrEnum
 
-from hausplaner.model.schema import RoomProgram
+from hausplaner.model.schema import HouseShape, RoomProgram
 
 # Anteil des Gesamtbudgets, der ins Haus selbst geht (der Rest: Außenanlagen, Nebenkosten).
 HOUSE_SHARE = 0.75
@@ -57,6 +57,9 @@ def form_limits(program: RoomProgram) -> FormLimits:
             else BudgetTier.GENEROUS
         )
     max_cutouts, max_corners = _TIER_RULES[tier or BudgetTier.GENEROUS]
+    if program.shapes:
+        # Die Bauherren haben die Form gewählt: Das gilt, auch wenn das Budget knapp ist.
+        max_cutouts = 0 if set(program.shapes) == {HouseShape.RECTANGLE} else 1
     ground = ground_area_m2(program)
     return FormLimits(
         tier=tier,

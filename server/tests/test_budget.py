@@ -83,5 +83,6 @@ def test_prompt_block_states_budget_tier_and_form_limits():
 def test_concepts_prompt_does_not_demand_exotic_house_shapes():
     text = prompts.concepts_prompt(4, "")
     assert "verschiedene Hausformen" not in text and "Winkel" not in text
-    assert "keine U-Form" in text  # nur als Verbot
+    assert "Nur wenn formvorgaben.formen „U-Form“ nennt" in text  # U-Form nur auf Wunsch
+    assert "Nie ein Innenhof" in text
     assert "zusammenhängen" in text

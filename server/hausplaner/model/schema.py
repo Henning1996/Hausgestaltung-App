@@ -54,6 +54,14 @@ class RoomType(StrEnum):
     OTHER = "other"
 
 
+class HouseShape(StrEnum):
+    """Grundform des Hauses von oben."""
+
+    RECTANGLE = "rectangle"
+    L = "l"
+    U = "u"
+
+
 class Priority(StrEnum):
     REQUIRED = "required"
     PREFERRED = "preferred"
@@ -131,6 +139,8 @@ class RoomProgram(ApiModel):
     relationships: list[Relationship] = []
     # Gesamtbudget des Projekts in Euro; bestimmt, wie viele Ecken sich das Haus leisten kann.
     budget_eur: float | None = Field(default=None, gt=0, le=1e9)
+    # Von den Bauherren gewünschte Hausformen (leer = die KI wählt passend zum Budget).
+    shapes: list[HouseShape] = Field(default=[], max_length=3)
 
     @field_validator("rooms", mode="before")
     @classmethod

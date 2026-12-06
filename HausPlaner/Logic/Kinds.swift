@@ -31,6 +31,21 @@ enum RoomType: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+/// Grundform des Hauses von oben (Auswahl vor dem Erstellen der Vorschläge).
+enum HouseShape: String, CaseIterable, Codable, Identifiable {
+    case rectangle, l, u
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .rectangle: "Rechteck"
+        case .l: "L-Form"
+        case .u: "U-Form"
+        }
+    }
+}
+
 /// Flächen und Elemente außerhalb des Hauses.
 enum OutdoorKind: String, CaseIterable, Codable, Identifiable {
     case lawn, terrace, driveway, carport, garage, parking, path, bed, shed, pool, other

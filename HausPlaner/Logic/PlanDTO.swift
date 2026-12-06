@@ -41,6 +41,8 @@ struct PlanProgram: Codable, Equatable {
     var relationships: [PlanRelationship]
     /// Gesamtbudget in Euro: je knapper, desto einfacher (weniger Ecken) soll das Haus sein.
     var budgetEur: Double?
+    /// Gewünschte Hausformen (rectangle, l, u); fehlt, wenn die KI frei wählen soll.
+    var shapes: [String]?
 }
 
 struct PlanPlacedRoom: Codable, Equatable {
