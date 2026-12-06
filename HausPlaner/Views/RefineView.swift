@@ -1,7 +1,7 @@
 import SwiftData
 import SwiftUI
 
-/// „Weiterentwickeln“: Räume festhalten, optional einen Wunsch eintippen, neu berechnen,
+/// „Weiterentwickeln“: Räume per Knopf ändern oder festhalten, optional einen Wunsch eintippen, neu berechnen,
 /// zwischen zwei Vorschlägen wählen, Schritte zurückgehen und eine Variante übernehmen.
 struct RefineView: View {
     @Environment(\.modelContext) private var context
@@ -14,6 +14,9 @@ struct RefineView: View {
     @State private var adoptedShown = false
     @State private var returnRequested = false
     @State private var storey = 0
+    @State private var selectedID: String?
+    @State private var addingRoom = false
+    @State private var removing: ProgramRoom?
     @AppStorage("showFurniture") private var showFurniture = true
     @AppStorage("showAIUsage") private var showAIUsage = false
 
@@ -32,14 +35,16 @@ struct RefineView: View {
                 if let layout = model.currentLayout, let envelope = model.currentEnvelope {
                     let shown = layout.hasUpperStorey ? storey : 0
                     Text(shown == 0
-                         ? "Tippt auf Räume, die so bleiben sollen. Dann schreibt, was sich ändern soll."
-                         : "Das Obergeschoss wird nach jeder Änderung neu über das Erdgeschoss geplant. Räume festhalten geht im Erdgeschoss.")
+                         ? "Tippt einen Raum an: größer, kleiner, festhalten, Wand weg oder entfernen. Oder schreibt unten, was sich ändern soll."
+                         : "Tippt einen Raum an, um ihn zu ändern. Das Obergeschoss wird nach jeder Änderung neu über das Erdgeschoss geplant; festhalten geht nur im Erdgeschoss.")
                         .font(.footnote).foregroundStyle(.secondary)
                     StoreyPicker(layout: layout, storey: $storey)
                     PinnablePlan(layout: layout, envelope: envelope, program: program(envelope),
-                                 northDegrees: project.northDegrees, pinned: model.pinned, showFurniture: showFurniture, storey: shown) {
-                        if shown == 0 { model.togglePin($0) }
+                                 northDegrees: project.northDegrees, pinned: model.pinned, selected: selectedID,
+                                 showFurniture: showFurniture, storey: shown) {
+                        selectedID = selectedID == $0 ? nil : $0
                     }
+                    roomActions(layout: layout, storey: shown)
                     if !model.pinned.isEmpty {
                         Label("\(model.pinned.count) Raum\(model.pinned.count == 1 ? "" : "e") festgehalten", systemImage: "lock.fill")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -71,6 +76,17 @@ struct RefineView: View {
                 model.cancel()
             }
         }
+        .sheet(isPresented: $addingRoom) {
+            AddRoomSheet(project: project, storey: storey) { room in
+                model.note("\(room.name) dazu (\(Self.squareMeters(room.targetArea)))")
+            }
+        }
+        .confirmationDialog("Raum entfernen?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible, presenting: removing) { room in
+            Button("„\(room.name)“ entfernen", role: .destructive) { remove(room) }
+        } message: { _ in
+            Text("Der Raum verschwindet auch aus „Räume & Wünsche“.")
+        }
         .alert("Gespeichert", isPresented: $adoptedShown) {
             Button("Zu Mein Haus") { returnRequested = true }
         } message: {
@@ -88,6 +104,112 @@ struct RefineView: View {
         var copy = PlanMapping.program(for: project)
         copy.envelope = envelope
         return copy
+    }
+
+    static func squareMeters(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...1))) + " m²"
+    }
+
+    /// Knöpfe für den angetippten Raum, „Raum hinzufügen“ und die vorgemerkten Änderungen.
+    @ViewBuilder private func roomActions(layout: PlanLayout, storey: Int) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let id = selectedID, layout.rooms.contains(where: { $0.id == id && $0.storey == storey }) {
+                selectedRoomCard(id: id, layout: layout, storey: storey)
+            }
+            Button { addingRoom = true } label: {
+                Label("Raum hinzufügen", systemImage: "plus").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            if !model.changes.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Vorgemerkt – wirkt mit „Neu berechnen“:").font(.footnote.weight(.semibold))
+                    ForEach(model.changes, id: \.self) { change in
+                        Label(change, systemImage: "pencil.circle").font(.footnote)
+                    }
+                    Text("Die Änderungen stehen auch unter „Räume & Wünsche“.").font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+            }
+        }
+        .disabled(model.state == .loading)
+    }
+
+    @ViewBuilder private func selectedRoomCard(id: String, layout: PlanLayout, storey: Int) -> some View {
+        let planned = PlanMapping.program(for: project).rooms.first { $0.id == id }
+        let room = RefineEdit.room(id, in: project)
+        VStack(alignment: .leading, spacing: 8) {
+            if let room {
+                Text("\(room.name) · Wunsch \(Self.squareMeters(room.targetArea))").font(.subheadline.weight(.semibold))
+            } else if let planned {
+                Text(planned.name).font(.subheadline.weight(.semibold))
+                Text("Treppe und Flur oben legt die App selbst an. Ihr könnt sie nur festhalten.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                Text("Dieser Raum ist entfernt und verschwindet beim nächsten Berechnen.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], alignment: .leading, spacing: 8) {
+                if let room {
+                    actionButton("Größer", "plus.magnifyingglass") { resize(room, by: RefineEdit.areaStep) }
+                        .disabled(!RefineEdit.canResize(room, by: RefineEdit.areaStep))
+                    actionButton("Kleiner", "minus.magnifyingglass") { resize(room, by: -RefineEdit.areaStep) }
+                        .disabled(!RefineEdit.canResize(room, by: -RefineEdit.areaStep))
+                }
+                if storey == 0, planned != nil {
+                    let isPinned = model.pinned.contains(id)
+                    actionButton(isPinned ? "Lösen" : "Festhalten", isPinned ? "lock.open" : "lock") { model.togglePin(id) }
+                }
+                if let room {
+                    wallMenu(for: room, layout: layout)
+                    actionButton("Entfernen", "trash", role: .destructive) { removing = room }
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func actionButton(_ title: String, _ symbol: String, role: ButtonRole? = nil, action: @escaping () -> Void) -> some View {
+        Button(role: role, action: action) {
+            Label(title, systemImage: symbol).font(.footnote).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+    }
+
+    /// „Wand weg“: Nachbarn im Grundriss, zu denen noch eine Wand steht.
+    private func wallMenu(for room: ProgramRoom, layout: PlanLayout) -> some View {
+        let names = Dictionary(uniqueKeysWithValues: (project.programRooms ?? []).map { ($0.roomID, $0.name) })
+        let options = RefineEdit.neighbours(of: room.roomID, in: layout)
+            .filter { names[$0] != nil && !RefineEdit.isOpen(room.roomID, $0, in: project) }
+        return Menu {
+            ForEach(options, id: \.self) { other in
+                Button("zu \(names[other] ?? other)") {
+                    RefineEdit.openWall(room.roomID, other, project: project, context: context)
+                    model.note("Wand weg: \(room.name) – \(names[other] ?? other)")
+                }
+            }
+        } label: {
+            Label("Wand weg", systemImage: "rectangle.split.2x1").font(.footnote).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+        .disabled(options.isEmpty)
+    }
+
+    private func resize(_ room: ProgramRoom, by delta: Double) {
+        guard RefineEdit.resize(room, by: delta) else { return }
+        model.note("\(room.name): \(Self.squareMeters(room.targetArea))", replacing: "\(room.name): ")
+    }
+
+    private func remove(_ room: ProgramRoom) {
+        let name = room.name
+        model.forget(roomID: room.roomID)
+        project.deleteProgramRoom(room, context: context)
+        model.note("\(name) entfernt", replacing: "\(name): ")
+        selectedID = nil
+        removing = nil
     }
 
     private var controls: some View {
@@ -115,11 +237,13 @@ struct RefineView: View {
         }
     }
 
-    private var recomputeButton: some View {
-        Button(action: recompute) {
-            Label("Neu berechnen", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
+    @ViewBuilder private var recomputeButton: some View {
+        let label = Label("Neu berechnen", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
+        if model.changes.isEmpty {
+            Button(action: recompute) { label }.buttonStyle(.bordered)
+        } else {
+            Button(action: recompute) { label }.buttonStyle(.borderedProminent)
         }
-        .buttonStyle(.bordered)
     }
 
     @ViewBuilder private var proposalSection: some View {
@@ -197,6 +321,7 @@ private struct PinnablePlan: View {
     let program: PlanProgram
     let northDegrees: Double
     let pinned: Set<String>
+    var selected: String?
     let showFurniture: Bool
     var storey = 0
     var onTap: (String) -> Void
@@ -226,15 +351,93 @@ private struct PinnablePlan: View {
                     ctx.draw(Text(Image(systemName: "lock.fill")).font(.footnote).foregroundStyle(Color.accentColor),
                              at: CGPoint(x: rect.minX + 12, y: rect.minY + 12))
                 }
+                if let room = layout.rooms.first(where: { $0.id == selected && $0.storey == storey }) {
+                    let rect = CGRect(x: PlanMapping.meters(room.xMm), y: PlanMapping.meters(room.yMm),
+                                      width: PlanMapping.meters(room.widthMm), height: PlanMapping.meters(room.depthMm))
+                        .applying(transform)
+                    ctx.stroke(Path(rect.insetBy(dx: 1.5, dy: 1.5)), with: .color(.accentColor), lineWidth: 3)
+                }
             }
             .contentShape(Rectangle())
             .onTapGesture { point in
-                if let id = RefineModel.roomID(at: point, in: proxy.size, layout: layout, envelope: envelope) { onTap(id) }
+                if let id = RefineModel.roomID(at: point, in: proxy.size, layout: layout, envelope: envelope, storey: storey) { onTap(id) }
             }
         }
         .aspectRatio(aspect, contentMode: .fit)
         .frame(maxWidth: .infinity)
         .background(Color.white, in: RoundedRectangle(cornerRadius: 8))
-        .accessibilityLabel("Grundriss, Räume antippen zum Festhalten")
+        .accessibilityLabel("Grundriss, Räume antippen zum Ändern")
+    }
+}
+
+/// Neuen Raum direkt aus „Anpassen“ anlegen.
+private struct AddRoomSheet: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    let project: Project
+    var onAdded: (ProgramRoom) -> Void
+
+    @State private var type: RoomType = .bedroom
+    @State private var name = ""
+    @State private var area = RefineEdit.defaultArea(for: .bedroom)
+    @State private var storey: Int
+
+    init(project: Project, storey: Int, onAdded: @escaping (ProgramRoom) -> Void) {
+        self.project = project
+        self.onAdded = onAdded
+        _storey = State(initialValue: storey)
+    }
+
+    private var hasUpper: Bool {
+        project.storeyCount > 1 || (project.programRooms ?? []).contains { $0.storey >= 1 }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Art", selection: $type) {
+                        ForEach(RoomType.allCases.filter { $0 != .stairs }) { kind in
+                            Label(kind.label, systemImage: kind.symbolName).tag(kind)
+                        }
+                    }
+                    TextField(RefineEdit.suggestedName(for: type, in: project), text: $name)
+                    HStack {
+                        Text("Größe (m²)")
+                        Spacer()
+                        TextField("Größe", value: $area, format: .number.precision(.fractionLength(0...1)))
+                            .keyboardType(.decimalPad)
+                            .multilineTextAlignment(.trailing)
+                            .frame(maxWidth: 100)
+                    }
+                    if hasUpper {
+                        Picker("Geschoss", selection: $storey) {
+                            Text("Erdgeschoss").tag(0)
+                            Text("Obergeschoss").tag(1)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                } footer: {
+                    Text("Der Raum kommt in eure Raumliste. Mit „Neu berechnen“ wird er eingeplant; das Haus wird dafür bei Bedarf etwas größer.")
+                }
+            }
+            .onChange(of: type) { _, new in area = RefineEdit.defaultArea(for: new) }
+            .navigationTitle("Raum hinzufügen")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Hinzufügen") {
+                        if let room = RefineEdit.addRoom(type: type, name: name, area: area, storey: hasUpper ? storey : 0,
+                                                         project: project, context: context) {
+                            onAdded(room)
+                            dismiss()
+                        }
+                    }
+                    .disabled(!(area.isFinite && area >= RefineEdit.minArea))
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }

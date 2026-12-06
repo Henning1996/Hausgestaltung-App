@@ -21,6 +21,8 @@ final class RefineModel {
     private(set) var usage: PlanUsage?
     var pinned: Set<String> = []
     var wish = ""
+    /// Per Knopf gemachte, noch nicht berechnete Änderungen (in Worten, für Anzeige und Verlauf).
+    private(set) var changes: [String] = []
     private(set) var proposals: [PlanCandidate] = []
     private(set) var selected = 0
     private(set) var notes: [String] = []
@@ -57,6 +59,22 @@ final class RefineModel {
         if pinned.contains(roomID) { pinned.remove(roomID) } else { pinned.insert(roomID) }
     }
 
+    /// Merkt eine Änderung per Knopf vor; sie wirkt beim nächsten „Neu berechnen“.
+    func note(_ change: String, replacing prefix: String? = nil) {
+        changes.removeAll { $0 == change || (prefix.map($0.hasPrefix) ?? false) }
+        changes.append(change)
+    }
+
+    /// Ein Raum wurde entfernt: Er kann nicht mehr festgehalten sein.
+    func forget(roomID: String) {
+        pinned.remove(roomID)
+    }
+
+    /// Text für den Verlauf: Knopf-Änderungen und getippter Wunsch.
+    static func stepLabel(changes: [String], wish: String) -> String {
+        (changes + (wish.isEmpty ? [] : [wish])).joined(separator: " · ")
+    }
+
     /// Startet eine Berechnung als Task; eine laufende wird vorher abgebrochen.
     @discardableResult
     func start(project: Project, context: ModelContext, client: @escaping Client) -> Task<Void, Never> {
@@ -78,10 +96,11 @@ final class RefineModel {
         let brief = IdeaStore.briefText(for: project)
         let sentWish = wish.trimmingCharacters(in: .whitespacesAndNewlines)
         let sentPinned = pinned.sorted()
+        let label = Self.stepLabel(changes: changes, wish: sentWish)
         do {
             let response = try await client(program, concept, envelope, layout, sentPinned, sentWish, brief)
             guard mine == generation, !Task.isCancelled else { return }
-            guard let step = IdeaStore.addStep(response, wish: sentWish, pinned: sentPinned, to: idea, context: context) else {
+            guard let step = IdeaStore.addStep(response, wish: label, pinned: sentPinned, to: idea, context: context) else {
                 // Nichts Neues: Plan, Konzept und Vorschläge bleiben, die zurückgegebene Konzeptänderung wird ignoriert.
                 let text = response.message.trimmingCharacters(in: .whitespacesAndNewlines)
                 state = .failed(text.isEmpty ? "Mit diesen Vorgaben gibt es keinen passenden Grundriss." : text)
@@ -90,6 +109,7 @@ final class RefineModel {
             try? context.save()
             usage = response.usage
             wish = ""
+            changes = []
             apply(step: step, response: response)
             state = .idle
         } catch {
@@ -128,6 +148,7 @@ final class RefineModel {
         step.chosenIndex = index
         pinned = Set(step.pinnedIDs)
         wish = ""
+        changes = []
         usage = response.usage
         state = .idle
         apply(step: step, response: response)
@@ -147,12 +168,12 @@ final class RefineModel {
     }
 
     /// Welcher Raum liegt unter dem Tippunkt? (gleiche Abbildung wie die Vorschau)
-    static func roomID(at point: CGPoint, in size: CGSize, layout: PlanLayout, envelope: PlanRect) -> String? {
+    static func roomID(at point: CGPoint, in size: CGSize, layout: PlanLayout, envelope: PlanRect, storey: Int = 0) -> String? {
         guard envelope.widthMm > 0, envelope.depthMm > 0 else { return nil }
         let hull = CGRect(x: PlanMapping.meters(envelope.xMm), y: PlanMapping.meters(envelope.yMm),
                           width: PlanMapping.meters(envelope.widthMm), height: PlanMapping.meters(envelope.depthMm))
         let transform = ArchitecturalRenderer.fitTransform(for: hull, in: size)
-        for room in layout.rooms.reversed() where room.storey == 0 {
+        for room in layout.rooms.reversed() where room.storey == storey {
             let rect = CGRect(x: PlanMapping.meters(room.xMm), y: PlanMapping.meters(room.yMm),
                               width: PlanMapping.meters(room.widthMm), height: PlanMapping.meters(room.depthMm))
             if rect.applying(transform).contains(point) { return room.id }

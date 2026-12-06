@@ -402,6 +402,26 @@ final class RefineModelTests: XCTestCase {
         XCTAssertEqual(sentPinned, ["wohnen"])
     }
 
+    func testButtonChangesGoIntoHistoryButNotToTheAI() async throws {
+        let context = try makeContext()
+        let (project, idea) = makeIdea(context)
+        let model = RefineModel(idea: idea)
+        model.note("Küche größer (14 m²)")
+        model.note("Küche größer (14 m²)")
+        model.note("WC entfernt")
+        model.togglePin("wc")
+        model.forget(roomID: "wc")
+        var sentWish: String?
+        await model.recompute(project: project, context: context) { _, _, _, _, _, wish, _ in
+            sentWish = wish
+            return self.response([100])
+        }
+        XCTAssertEqual(sentWish, "")
+        XCTAssertEqual(idea.steps?.first?.wish, "Küche größer (14 m²) · WC entfernt")
+        XCTAssertTrue(model.changes.isEmpty)
+        XCTAssertTrue(model.pinned.isEmpty)
+    }
+
     func testRecomputeStoresStepAndSelectsFirst() async throws {
         let context = try makeContext()
         let (project, idea) = makeIdea(context)

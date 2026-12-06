@@ -52,7 +52,7 @@ struct ProgramRoomEditor: View {
                 }
                 .pickerStyle(.segmented)
             } footer: {
-                Text("Das Obergeschoss wird noch nicht automatisch geplant.")
+                Text("Für Räume im Obergeschoss plant die App Treppe und Flur oben selbst mit.")
             }
             Section {
                 DisclosureGroup("Erweitert") {
