@@ -62,7 +62,11 @@ def test_config_lists_providers_and_default():
             {"id": "anthropic", "label": "anthropic", "model": "anthropic-model"},
             {"id": "openai", "label": "openai", "model": "openai-model"},
         ],
-        "tasks": {"floorplan": {"defaultProvider": "openai"}},
+        "tasks": {
+            "floorplan": {"defaultProvider": "openai"},
+            "concepts": {"defaultProvider": "anthropic"},
+            "refine": {"defaultProvider": "anthropic"},
+        },
     }
 
 

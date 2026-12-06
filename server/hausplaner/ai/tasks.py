@@ -11,4 +11,12 @@ TASKS: dict[str, dict[str, str]] = {
             "Halte dich exakt an das verlangte Antwortformat."
         ),
     },
+    "concepts": {"system": (
+            "Du bist ein erfahrener Architekt für Einfamilienhäuser in Deutschland. "
+            "Antworte ausschließlich mit JSON, ohne Text davor oder danach."
+        )},
+    "refine": {"system": (
+            "Du bist ein erfahrener Architekt für Einfamilienhäuser in Deutschland. "
+            "Antworte ausschließlich mit JSON, ohne Text davor oder danach."
+        )},
 }

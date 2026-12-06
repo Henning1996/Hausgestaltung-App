@@ -1,3 +1,4 @@
+import asyncio
 import hmac
 import json
 import logging
@@ -15,15 +16,28 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from hausplaner.ai.prompts import MAX_BRIEF_CHARS, concepts_prompt, program_block
 from hausplaner.ai.providers import Provider, ProviderError, create_providers
 from hausplaner.ai.tasks import TASKS
-from hausplaner.engine.solver import solve
+from hausplaner.engine.concept import (
+    Concept,
+    ConceptError,
+    extract_json,
+    parse_concepts,
+    resolve,
+)
+from hausplaner.engine.solver import Candidate, SolveStatus, solve
 from hausplaner.engine.validate import validate
 from hausplaner.fixtures import FIXTURE_IDS, load_fixture
-from hausplaner.model.schema import ApiModel, Layout, RoomProgram, Usage
+from hausplaner.model.schema import ApiModel, Layout, Rect, RoomProgram, Usage
 from hausplaner.settings import Settings
 
 MAX_BODY_BYTES = 25 * 1024 * 1024
+
+CONCEPTS_AI_TIMEOUT_S = 30
+CONCEPT_SOLVE_S = 6
+MAX_PARALLEL_SOLVES = 2
+CONCEPTS_TOTAL_S = 60
 
 log = logging.getLogger("hausplaner")
 
@@ -50,6 +64,29 @@ class SolveRequest(ApiModel):
     program: RoomProgram
     candidates: int = Field(default=3, ge=1, le=5)
     time_limit_s: float = Field(default=10.0, ge=1, le=30)
+
+
+class ConceptsRequest(ApiModel):
+    program: RoomProgram
+    count: int = Field(default=4, ge=3, le=5)
+    wishes: str = Field(default="", max_length=1000)
+    brief: str = ""
+    provider: str | None = None
+
+
+class ConceptResult(ApiModel):
+    concept: Concept
+    status: SolveStatus
+    candidate: Candidate | None
+    message: str
+    envelope: Rect
+    cutouts: list[Rect]
+
+
+class ConceptsResponse(ApiModel):
+    results: list[ConceptResult]
+    dropped: list[str]
+    usage: Usage
 
 
 def _number(value: object) -> str:
@@ -158,6 +195,22 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             return configured
         return next(iter(providers), None)
 
+    def pick_provider(task_name: str, requested: object) -> tuple[str, Provider]:
+        provider_id = requested or default_provider(task_name)
+        provider = (
+            providers.get(provider_id)
+            if isinstance(provider_id, str) and provider_id
+            else None
+        )
+        if provider is None:
+            raise ApiError(
+                f"Für „{provider_id}“ ist auf dem Server kein API-Schlüssel hinterlegt."
+                if provider_id
+                else "Auf dem Server ist noch kein KI-API-Schlüssel hinterlegt.",
+                503,
+            )
+        return provider_id, provider
+
     @app.get("/health")
     async def health():
         return {"ok": True}
@@ -187,19 +240,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
         prompt = body.get("prompt")
         if not isinstance(prompt, str) or not prompt.strip():
             raise ApiError("Die Anfrage ist leer.")
-        provider_id = body.get("provider") or default_provider(task_name)
-        provider = (
-            providers.get(provider_id)
-            if isinstance(provider_id, str) and provider_id
-            else None
-        )
-        if provider is None:
-            raise ApiError(
-                f"Für „{provider_id}“ ist auf dem Server kein API-Schlüssel hinterlegt."
-                if provider_id
-                else "Auf dem Server ist noch kein KI-API-Schlüssel hinterlegt.",
-                503,
-            )
+        provider_id, provider = pick_provider(task_name, body.get("provider"))
         started = time.monotonic()
         result = await provider.complete(task["system"], prompt)
         log.info(
@@ -235,6 +276,79 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             solve, req.program, candidates=req.candidates, time_limit_s=req.time_limit_s
         )
         return result.model_dump(mode="json", by_alias=True)
+
+    @app.post("/v1/plan/concepts", dependencies=[Depends(require_token)])
+    async def plan_concepts(request: Request):
+        started = time.monotonic()
+        req = await _parse_body(request, ConceptsRequest)
+        provider_id, provider = pick_provider("concepts", req.provider)
+        brief = req.brief.strip()[:MAX_BRIEF_CHARS]
+        try:
+            completion = await asyncio.wait_for(
+                provider.complete(
+                    TASKS["concepts"]["system"],
+                    concepts_prompt(req.count, req.wishes),
+                    cache_prefix=program_block(req.program, brief),
+                ),
+                CONCEPTS_AI_TIMEOUT_S,
+            )
+        except TimeoutError:
+            raise ApiError(
+                "Die KI hat nicht rechtzeitig geantwortet. Bitte nochmal versuchen.", 504
+            ) from None
+        usage = Usage(
+            input_tokens=completion.input_tokens,
+            output_tokens=completion.output_tokens,
+            provider=provider_id,
+            model=completion.model,
+        )
+        try:
+            concepts, dropped = parse_concepts(extract_json(completion.text), req.program)
+        except ConceptError as exc:
+            raise ApiError(str(exc), 502) from None
+
+        resolved = []
+        for concept in concepts:
+            try:
+                resolved.append(
+                    resolve(concept, req.program, anchor=req.program.envelope, keep_position=False)
+                )
+            except ConceptError as exc:
+                dropped.append(f"Idee „{concept.title}“ verworfen: {exc}")
+
+        deadline = started + CONCEPTS_TOTAL_S
+        gate = asyncio.Semaphore(MAX_PARALLEL_SOLVES)
+
+        async def build(item) -> ConceptResult:
+            async with gate:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return ConceptResult(
+                        concept=item.concept, status=SolveStatus.TIMEOUT, candidate=None,
+                        message="Die Zeit für diese Idee ist abgelaufen.",
+                        envelope=item.envelope, cutouts=item.cutouts,
+                    )
+                result = await asyncio.to_thread(
+                    solve, item.program, candidates=1,
+                    time_limit_s=min(CONCEPT_SOLVE_S, remaining),
+                    cutouts=item.cutouts, facade=item.facade,
+                )
+            ok = result.status == SolveStatus.OK and result.candidates
+            return ConceptResult(
+                concept=item.concept, status=result.status,
+                candidate=result.candidates[0] if ok else None,
+                message=result.message, envelope=item.envelope, cutouts=item.cutouts,
+            )
+
+        results = await asyncio.gather(*(build(item) for item in resolved))
+        log.info(
+            "concepts via %s: %d Ideen, %d verworfen, %d/%d Tokens, %d ms",
+            provider_id, len(results), len(dropped), usage.input_tokens, usage.output_tokens,
+            (time.monotonic() - started) * 1000,
+        )
+        return ConceptsResponse(
+            results=list(results), dropped=dropped, usage=usage
+        ).model_dump(mode="json", by_alias=True)
 
     @app.get("/v1/plan/fixtures", dependencies=[Depends(require_token)])
     async def plan_fixtures():

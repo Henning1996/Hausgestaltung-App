@@ -1,0 +1,146 @@
+import asyncio
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from hausplaner import main as main_mod
+from hausplaner.ai.prompts import program_block
+from hausplaner.ai.providers import Completion
+from hausplaner.fixtures import load_fixture
+from hausplaner.main import create_app
+from hausplaner.settings import Settings
+
+AUTH = {"Authorization": "Bearer geheim"}
+PROGRAM = load_fixture("referenz-eg")[1]
+PROGRAM_JSON = PROGRAM.model_dump(mode="json", by_alias=True)
+
+
+def concept(i: int, width: int = 12000, depth: int = 10000, **over) -> dict:
+    base = {
+        "title": f"Idee {i}",
+        "idea": "Eine Idee.",
+        "envelopeWidthMm": width,
+        "envelopeDepthMm": depth,
+        "cutouts": [],
+        "facade": [],
+        "relationships": [],
+    }
+    base.update(over)
+    return base
+
+
+FOUR = {
+    "concepts": [
+        concept(1),
+        concept(2, 12500, 10000),
+        concept(3, 13000, 10000),
+        concept(4, 12000, 10500),
+    ]
+}
+
+
+class FakeAI:
+    id = "fake"
+    label = "fake"
+    model = "fake-model"
+
+    def __init__(self, text: str, delay: float = 0):
+        self.text = text
+        self.delay = delay
+        self.calls: list[dict] = []
+
+    async def complete(self, system, prompt, cache_prefix=None) -> Completion:
+        self.calls.append({"system": system, "prompt": prompt, "cache_prefix": cache_prefix})
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        return Completion(text=self.text, model=self.model, input_tokens=100, output_tokens=50)
+
+
+def client(ai: FakeAI | None) -> TestClient:
+    providers = {"fake": ai} if ai else {}
+    return TestClient(create_app(Settings.from_env({"APP_TOKEN": "geheim"}), providers))
+
+
+def post(c, **extra):
+    return c.post("/v1/plan/concepts", json={"program": PROGRAM_JSON, **extra}, headers=AUTH)
+
+
+def test_concepts_happy_path():
+    r = post(client(FakeAI(json.dumps(FOUR))))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert len(body["results"]) == 4
+    for res in body["results"]:
+        assert res["status"] == "OK"
+        assert res["candidate"]["report"]["valid"] is True
+        assert res["envelope"]["widthMm"] > 0
+        assert res["concept"]["title"]
+    assert body["dropped"] == []
+    assert body["usage"]["outputTokens"] > 0
+    assert body["usage"]["provider"] == "fake"
+
+
+def test_concepts_single_ai_call():
+    ai = FakeAI(json.dumps(FOUR))
+    post(client(ai), brief="Familie mit zwei Kindern")
+    assert len(ai.calls) == 1
+    assert ai.calls[0]["cache_prefix"] == program_block(PROGRAM, "Familie mit zwei Kindern")
+
+
+def test_concepts_infeasible_concept_kept_with_reason():
+    data = {"concepts": [concept(1), concept(2, 6000, 6000), concept(3, 13000, 10000)]}
+    r = post(client(FakeAI(json.dumps(data))))
+    assert r.status_code == 200
+    results = r.json()["results"]
+    assert len(results) == 3
+    bad = results[1]
+    assert bad["status"] == "INFEASIBLE"
+    assert bad["candidate"] is None
+    assert bad["message"]
+
+
+def test_concepts_unresolvable_concept_is_dropped():
+    data = {"concepts": [concept(1), concept(2, 30000, 10000), concept(3, 13000, 10000)]}
+    r = post(client(FakeAI(json.dumps(data))))
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body["results"]) == 2
+    assert len(body["dropped"]) == 1
+
+
+def test_concepts_invalid_json():
+    r = post(client(FakeAI("Keine Ahnung")))
+    assert r.status_code == 502
+    assert r.json() == {"error": "Die KI-Antwort war kein gültiges JSON."}
+
+
+def test_concepts_without_key():
+    r = post(client(None))
+    assert r.status_code == 503
+    assert r.json() == {"error": "Auf dem Server ist noch kein KI-API-Schlüssel hinterlegt."}
+
+
+def test_concepts_ai_timeout(monkeypatch):
+    monkeypatch.setattr(main_mod, "CONCEPTS_AI_TIMEOUT_S", 0.1)
+    r = post(client(FakeAI(json.dumps(FOUR), delay=2)))
+    assert r.status_code == 504
+    assert r.json() == {"error": "Die KI hat nicht rechtzeitig geantwortet. Bitte nochmal versuchen."}
+
+
+def test_concepts_brief_truncated():
+    ai = FakeAI(json.dumps(FOUR))
+    post(client(ai), brief="§" * 5000)
+    call = ai.calls[0]
+    assert 0 < (call["cache_prefix"] + call["prompt"]).count("§") <= 1500
+
+
+def test_concepts_needs_token():
+    c = client(FakeAI(json.dumps(FOUR)))
+    r = c.post("/v1/plan/concepts", json={"program": PROGRAM_JSON})
+    assert r.status_code == 401
+
+
+def test_concepts_count_out_of_range():
+    r = post(client(FakeAI(json.dumps(FOUR))), count=9)
+    assert r.status_code == 422
