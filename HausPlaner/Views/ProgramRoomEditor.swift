@@ -18,6 +18,7 @@ extension RoomType {
         case .hallway: "figure.walk"
         case .technical: "wrench.and.screwdriver"
         case .stairs: "stairs"
+        case .garage: "car"
         case .other: "square.dashed"
         }
     }
@@ -32,7 +33,7 @@ struct ProgramRoomEditor: View {
             Section {
                 TextField("Name", text: $room.name)
                 Picker("Art", selection: $room.type) {
-                    ForEach(RoomType.allCases) { type in
+                    ForEach(RoomType.allCases.filter { $0 != .garage || room.type == .garage }) { type in
                         Label(type.label, systemImage: type.symbolName).tag(type)
                     }
                 }

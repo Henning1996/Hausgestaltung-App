@@ -150,7 +150,7 @@ struct RefineView: View {
                 Text("\(room.name) · Wunsch \(Self.squareMeters(room.targetArea))").font(.subheadline.weight(.semibold))
             } else if let planned {
                 Text(planned.name).font(.subheadline.weight(.semibold))
-                Text("Treppe und Flur oben legt die App selbst an. Ihr könnt sie nur festhalten.")
+                Text("Treppe, Flur oben, Garage und Carport legt die App selbst an. Ihr könnt sie nur festhalten. Garage oder Carport wählt ihr unter „Haus & Einfahrt“.")
                     .font(.footnote).foregroundStyle(.secondary)
             } else {
                 Text("Dieser Raum ist entfernt und verschwindet beim nächsten Berechnen.")
@@ -404,7 +404,7 @@ private struct AddRoomSheet: View {
             Form {
                 Section {
                     Picker("Art", selection: $type) {
-                        ForEach(RoomType.allCases.filter { $0 != .stairs }) { kind in
+                        ForEach(RoomType.allCases.filter { $0 != .stairs && $0 != .garage }) { kind in
                             Label(kind.label, systemImage: kind.symbolName).tag(kind)
                         }
                     }

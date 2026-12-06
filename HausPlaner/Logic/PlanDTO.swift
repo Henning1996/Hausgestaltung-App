@@ -45,6 +45,8 @@ struct PlanProgram: Codable, Equatable {
     var shapes: [String]?
     /// Hausseite mit der Haustür auf dem Plan (top, right, bottom, left); fehlt bei „egal“.
     var entranceSide: String?
+    /// Hausseite (auf dem Plan), an der Garage oder Carport liegen sollen.
+    var garageSide: String?
 }
 
 struct PlanPlacedRoom: Codable, Equatable {

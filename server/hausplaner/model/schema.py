@@ -52,6 +52,7 @@ class RoomType(StrEnum):
     STORAGE = "storage"
     HALLWAY = "hallway"
     TECHNICAL = "technical"
+    GARAGE = "garage"
     STAIRS = "stairs"
     OTHER = "other"
 
@@ -145,6 +146,8 @@ class RoomProgram(ApiModel):
     shapes: list[HouseShape] = Field(default=[], max_length=3)
     # Hausseite (auf dem Plan) mit der Haustür: Die Diele wird dorthin gelegt.
     entrance_side: EnvSide | None = None
+    # Hausseite (auf dem Plan), an der Garage bzw. Carport liegen sollen (zur Einfahrt hin).
+    garage_side: EnvSide | None = None
 
     @field_validator("rooms", mode="before")
     @classmethod

@@ -27,6 +27,15 @@ struct PlacementStepView: View {
                 Text("Die Diele wird an diese Hausseite geplant. „Links“ und „rechts“ gelten, wenn ihr von der Straße aufs Haus schaut. Das ganze Haus drehen könnt ihr später bei einem Vorschlag unter „Anpassen“.")
             }
             Section {
+                Picker("Stellplatz am Haus", selection: $project.parking) {
+                    ForEach(ParkingChoice.allCases) { Text($0.label).tag($0) }
+                }
+            } header: {
+                Text("Garage oder Carport?")
+            } footer: {
+                Text("Wird als Raum am Haus mitgeplant, auf der Seite der Einfahrt (Carport etwa 3 × 6 m, Garage 3,5 × 6 m). Bei „Keiner“ ändert sich nichts.")
+            }
+            Section {
                 DisclosureGroup("Genau eingeben") {
                     LabeledNumberField(title: "Haus: Abstand von links (m)", value: $project.envelopeX)
                     LabeledNumberField(title: "Haus: Abstand von oben (m)", value: $project.envelopeY)

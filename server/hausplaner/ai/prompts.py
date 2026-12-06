@@ -6,7 +6,7 @@ import json
 from hausplaner.engine.budget import form_limits
 from hausplaner.engine.compass import Direction, facing
 from hausplaner.engine.concept import SHAPE_LABELS, Concept
-from hausplaner.model.schema import RoomProgram
+from hausplaner.model.schema import RoomProgram, RoomType
 
 MAX_BRIEF_CHARS = 1500
 
@@ -82,6 +82,8 @@ def program_block(program: RoomProgram, brief: str) -> str:
     if program.entrance_side is not None:
         # Die Bauherren haben gewählt, an welcher Hausseite die Haustür liegt.
         data["haustuerSeite"] = facing(program.entrance_side, program.plot.north_degrees).value
+    if program.garage_side is not None and any(r.type == RoomType.GARAGE for r in ground):
+        data["garageSeite"] = facing(program.garage_side, program.plot.north_degrees).value
     text = "Raumprogramm Erdgeschoss:\n" + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     brief = brief.strip()[:MAX_BRIEF_CHARS]
     if brief:
@@ -113,7 +115,10 @@ def concepts_prompt(count: int, wishes: str) -> str:
         "Gib je Idee die Hüllenmaße, optionale Aussparungen, Fassadenwünsche und zusätzliche "
         "Beziehungen an (Beziehungen helfen, Räume sinnvoll nebeneinander zu legen, etwa Küche – "
         "Essen oder Diele – Garderobe). Steht im Raumprogramm haustuerSeite, liegt die Diele an "
-        "dieser Hausseite (dort ist die Haustür); plane die übrigen Räume passend dazu.\n"
+        "dieser Hausseite (dort ist die Haustür); plane die übrigen Räume passend dazu. "
+        "Ein Raum vom Typ garage (Garage oder Carport) liegt am Rand des Hauses an der Seite "
+        "garageSeite (dort ist die Einfahrt), möglichst neben Diele, Hauswirtschaft oder Technik; "
+        "dahinter kein Schlafzimmer.\n"
         f"Antwortformat (JSON):\n{_CONCEPT_SCHEMA}\n{_RULES}"
     )
     wishes = wishes.strip()

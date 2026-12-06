@@ -23,6 +23,7 @@ enum RefineEdit {
         case .hallway: 6
         case .wc, .storage: 4
         case .stairs: 5
+        case .garage: 18
         case .other: 10
         }
     }

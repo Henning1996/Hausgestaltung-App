@@ -160,3 +160,57 @@ final class GardenTests: XCTestCase {
         XCTAssertEqual(GardenPlanning.stored(for: project), response)
     }
 }
+
+@MainActor
+final class ParkingTests: XCTestCase {
+    private func makeProject() throws -> (Project, ModelContext) {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(
+            for: Project.self, Variant.self, Room.self, OutdoorArea.self, CostItem.self, ProgramRoom.self, ProgramRelation.self, Opening.self, IdeaRecord.self, IdeaStep.self,
+            configurations: config)
+        let context = ModelContext(container)
+        let project = Project(name: "P")
+        context.insert(project)
+        return (project, context)
+    }
+
+    func testProgramHasNoGarageByDefault() throws {
+        let (project, _) = try makeProject()
+        let program = PlanMapping.program(for: project)
+        XCTAssertFalse(program.rooms.contains { $0.type == "garage" })
+        XCTAssertNil(program.garageSide)
+    }
+
+    func testProgramAddsGarageTowardsTheStreet() throws {
+        let (project, _) = try makeProject()
+        project.streetSide = .left
+        project.parking = .garage
+        let program = PlanMapping.program(for: project)
+        let garage = try XCTUnwrap(program.rooms.first { $0.type == "garage" })
+        XCTAssertEqual(garage.name, "Garage")
+        XCTAssertEqual(garage.storey, 0)
+        XCTAssertEqual(garage.targetAreaM2, 21)
+        XCTAssertEqual(garage.minWidthMm, 3500)
+        XCTAssertEqual(program.garageSide, "left")
+        project.parking = .carport
+        XCTAssertEqual(PlanMapping.program(for: project).rooms.first { $0.type == "garage" }?.targetAreaM2, 18)
+    }
+
+    func testGarageIsCheaperThanLivingSpace() throws {
+        let (project, _) = try makeProject()
+        project.parking = .carport
+        let program = PlanMapping.program(for: project)
+        let living = PlanPlacedRoom(id: "w", xMm: 0, yMm: 0, widthMm: 5000, depthMm: 4000, storey: 0)
+        let garage = PlanPlacedRoom(id: program.rooms.first { $0.type == "garage" }!.id, xMm: 5000, yMm: 0, widthMm: 3000, depthMm: 6000, storey: 0)
+        let withGarage = project.estimate(layout: PlanLayout(rooms: [living, garage]), program: program, exteriorCorners: 4)
+        let onlyLiving = project.estimate(layout: PlanLayout(rooms: [living]), program: program, exteriorCorners: 4)
+        let extra = withGarage.total - onlyLiving.total
+        XCTAssertEqual(extra, 18 * OutdoorKind.carport.placeholderCostPerSquareMeter, accuracy: 0.01)
+        XCTAssertLessThan(extra, 18 * project.effectiveHouseCost)
+    }
+
+    func testGardenWishesNoLongerOfferCarportOrGarage() {
+        XCTAssertFalse(GardenWish.allCases.map(\.label).contains("Carport"))
+        XCTAssertFalse(GardenWish.allCases.map(\.label).contains("Garage"))
+    }
+}

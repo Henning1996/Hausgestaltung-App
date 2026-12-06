@@ -4,7 +4,7 @@ import SwiftData
 
 /// Wünsche fürs Grundstück zum Antippen.
 enum GardenWish: String, CaseIterable, Identifiable {
-    case terrace, secondTerrace, pool, green, vegetables, play, privacy, carport, garage, shed, easyCare
+    case terrace, secondTerrace, pool, green, vegetables, play, privacy, shed, easyCare
 
     var id: String { rawValue }
 
@@ -17,8 +17,6 @@ enum GardenWish: String, CaseIterable, Identifiable {
         case .vegetables: "Gemüsebeet"
         case .play: "Spielfläche"
         case .privacy: "Sichtschutz"
-        case .carport: "Carport"
-        case .garage: "Garage"
         case .shed: "Gartenhaus"
         case .easyCare: "Pflegeleicht"
         }

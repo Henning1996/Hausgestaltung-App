@@ -372,6 +372,12 @@ def resolve(
         facade = [f for f in facade if f.room_id != entry]
         facade.append(FacadeRule(entry, program.entrance_side, Priority.REQUIRED))
 
+    if program.garage_side is not None:
+        # Garage/Carport liegen zur Einfahrt hin; als Wunsch, damit seltsame Hausformen nicht scheitern.
+        garages = {r.id for r in program.rooms if r.storey == 0 and r.type == RoomType.GARAGE}
+        facade = [f for f in facade if f.room_id not in garages]
+        facade += [FacadeRule(g, program.garage_side, Priority.PREFERRED) for g in sorted(garages)]
+
     relationships = list(program.relationships)
     pairs = {frozenset((r.from_id, r.to_id)) for r in relationships}
     for rel in concept.relationships:

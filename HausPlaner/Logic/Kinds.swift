@@ -2,7 +2,7 @@ import Foundation
 
 /// Raumtypen im Grundriss. Der rawValue ist auch das Kürzel im KI-Austauschformat.
 enum RoomType: String, CaseIterable, Codable, Identifiable {
-    case living, kitchen, dining, bedroom, child, bath, wc, office, utility, storage, hallway, technical, stairs, other
+    case living, kitchen, dining, bedroom, child, bath, wc, office, utility, storage, hallway, technical, stairs, garage, other
 
     var id: String { rawValue }
 
@@ -21,6 +21,7 @@ enum RoomType: String, CaseIterable, Codable, Identifiable {
         case .hallway: "Flur/Diele"
         case .technical: "Technik"
         case .stairs: "Treppe"
+        case .garage: "Garage/Carport"
         case .other: "Sonstiges"
         }
     }
@@ -29,6 +30,26 @@ enum RoomType: String, CaseIterable, Codable, Identifiable {
     init(lenient raw: String) {
         self = RoomType(rawValue: raw.lowercased()) ?? .other
     }
+}
+
+/// Stellplatz am Haus: Garage oder Carport gehören als Raum zum Grundriss, zur Einfahrt hin.
+enum ParkingChoice: String, CaseIterable, Identifiable {
+    case none, carport, garage
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .none: "Keiner"
+        case .carport: "Carport"
+        case .garage: "Garage"
+        }
+    }
+
+    /// Wunschgröße (m²) und Mindestbreite (m): Carport 3 × 6 m, Garage 3,5 × 6 m.
+    var area: Double { self == .carport ? 18 : 21 }
+    var minWidth: Double { self == .carport ? 3 : 3.5 }
+    var outdoorKind: OutdoorKind { self == .carport ? .carport : .garage }
 }
 
 /// Grundform des Hauses von oben (Auswahl vor dem Erstellen der Vorschläge).

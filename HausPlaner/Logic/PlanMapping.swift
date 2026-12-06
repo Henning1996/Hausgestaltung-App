@@ -37,6 +37,13 @@ enum PlanMapping {
         }
         var relations = relationships(of: project)
         addStairs(to: &rooms, relations: &relations)
+        let parking = project.parking
+        if parking != .none, !rooms.contains(where: { $0.type == RoomType.garage.rawValue }) {
+            rooms.append(PlanRoomRequirement(
+                id: makeRoomID(name: parking.label, existing: Set(rooms.map(\.id))), name: parking.label,
+                type: RoomType.garage.rawValue, storey: 0, targetAreaM2: parking.area, areaTolerancePct: 15,
+                minWidthMm: mm(parking.minWidth), priority: "required"))
+        }
         return PlanProgram(
             plot: PlanPlot(widthMm: mm(project.plotWidth), depthMm: mm(project.plotDepth), northDegrees: project.northDegrees),
             envelope: PlanRect(xMm: mm(project.envelopeX), yMm: mm(project.envelopeY), widthMm: mm(project.envelopeWidth), depthMm: mm(project.envelopeDepth)),
@@ -44,7 +51,8 @@ enum PlanMapping {
             relationships: relations,
             budgetEur: project.budgetTotal > 0 ? project.budgetTotal : nil,
             shapes: project.preferredShapes.isEmpty ? nil : project.preferredShapes.map(\.rawValue),
-            entranceSide: project.entrancePlanSide?.rawValue)
+            entranceSide: project.entrancePlanSide?.rawValue,
+            garageSide: project.parking == .none ? nil : project.streetSide.rawValue)
     }
 
     /// Grundfläche der Treppe (2 × 2,5 m) und Wunschgröße des Flurs im Obergeschoss.

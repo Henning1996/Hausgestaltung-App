@@ -76,6 +76,8 @@ final class Project {
     var houseProportion: Double = 0.5
     /// rawValues der gewünschten Hausformen (leer = die KI wählt).
     var preferredShapeRaws: [String] = []
+    /// Garage oder Carport am Haus (`ParkingChoice`).
+    var parkingRaw: String = ParkingChoice.none.rawValue
     /// Grundstückskonzept: gewählte Wünsche (`GardenWish`), Stil, Poolgröße, Freitext, letzte Konzepte (JSON).
     var gardenWishRaws: [String] = [GardenWish.terrace.rawValue, GardenWish.green.rawValue]
     var gardenStyleRaw: String = GardenStyle.natural.rawValue
@@ -129,6 +131,11 @@ final class Project {
 
     var sortedVariants: [Variant] {
         (variants ?? []).sorted { $0.createdAt < $1.createdAt }
+    }
+
+    var parking: ParkingChoice {
+        get { ParkingChoice(rawValue: parkingRaw) ?? .none }
+        set { parkingRaw = newValue.rawValue }
     }
 
     var gardenWishes: [GardenWish] {
@@ -450,10 +457,13 @@ extension Project {
     }
 
     /// Grobe Kosten für Räume, die noch kein eigener Grundriss sind (Vorschläge, erste Schätzung).
-    func estimate(roomAreas: [Double], exteriorCorners: Int? = nil) -> CostCalculator.Result {
-        CostCalculator.calculate(
+    func estimate(roomAreas: [Double], garageArea: Double = 0, exteriorCorners: Int? = nil) -> CostCalculator.Result {
+        // Garage/Carport kosten weniger als Wohnraum: eigener Preis je m² statt Hauspreis.
+        let garage = garageArea * parking.outdoorKind.placeholderCostPerSquareMeter
+        return CostCalculator.calculate(
             rooms: roomAreas.map { .init(width: $0, depth: 1) }, outdoor: [],
-            manualItems: (costItems ?? []).map { .init(category: $0.category, amount: $0.amount) },
+            manualItems: (costItems ?? []).map { .init(category: $0.category, amount: $0.amount) }
+                + (garage > 0 ? [.init(category: .outdoor, amount: garage)] : []),
             houseCostPerSquareMeter: effectiveHouseCost, enabledCategories: enabledCategories,
             exteriorCorners: exteriorCorners, allowances: .standard)
     }
@@ -461,8 +471,11 @@ extension Project {
     /// Kosten eines Server-Vorschlags: alle Räume außer der Treppe, Ecken aus der Prüfung.
     func estimate(layout: PlanLayout, program: PlanProgram, exteriorCorners: Int?) -> CostCalculator.Result {
         let stairs = Set(program.rooms.filter { $0.type == RoomType.stairs.rawValue }.map(\.id))
-        let areas = layout.rooms.filter { !stairs.contains($0.id) }.map { Double($0.widthMm) * Double($0.depthMm) / 1e6 }
-        return estimate(roomAreas: areas, exteriorCorners: exteriorCorners)
+        let garages = Set(program.rooms.filter { $0.type == RoomType.garage.rawValue }.map(\.id))
+        func area(_ room: PlanPlacedRoom) -> Double { Double(room.widthMm) * Double(room.depthMm) / 1e6 }
+        let areas = layout.rooms.filter { !stairs.contains($0.id) && !garages.contains($0.id) }.map(area)
+        let garageArea = layout.rooms.filter { garages.contains($0.id) }.map(area).reduce(0, +)
+        return estimate(roomAreas: areas, garageArea: garageArea, exteriorCorners: exteriorCorners)
     }
 
     func budgetState(_ costs: CostCalculator.Result) -> CostCalculator.BudgetState {
@@ -470,12 +483,15 @@ extension Project {
     }
 
     func costs(for variant: Variant) -> CostCalculator.Result {
-        CostCalculator.calculate(
-            rooms: (variant.rooms ?? []).filter { $0.type != .stairs }.map { .init(width: $0.width, depth: $0.depth) },
+        let garageCost = (variant.rooms ?? []).filter { $0.type == .garage }.reduce(0) { $0 + $1.width * $1.depth }
+            * (parking == .none ? OutdoorKind.garage : parking.outdoorKind).placeholderCostPerSquareMeter
+        return CostCalculator.calculate(
+            rooms: (variant.rooms ?? []).filter { $0.type != .stairs && $0.type != .garage }.map { .init(width: $0.width, depth: $0.depth) },
             outdoor: (variant.outdoorAreas ?? []).map {
                 .init(kind: $0.kind, width: $0.width, depth: $0.depth, costPerSquareMeter: $0.costPerSquareMeter)
             },
-            manualItems: (costItems ?? []).map { .init(category: $0.category, amount: $0.amount) },
+            manualItems: (costItems ?? []).map { .init(category: $0.category, amount: $0.amount) }
+                + (garageCost > 0 ? [.init(category: .outdoor, amount: garageCost)] : []),
             houseCostPerSquareMeter: effectiveHouseCost,
             enabledCategories: enabledCategories,
             allowances: .standard
