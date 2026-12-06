@@ -4,11 +4,15 @@ und liefert mehrere unterschiedliche, vom Validator geprüfte Kandidaten."""
 import logging
 import math
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from types import MappingProxyType
 
 from ortools.sat.python import cp_model
 
+from hausplaner.engine.compass import EnvSide
+from hausplaner.engine.geometry import contains, overlap_area_mm2
 from hausplaner.engine.validate import (
     ValidationReport,
     validate,
@@ -20,6 +24,7 @@ from hausplaner.model.schema import (
     Layout,
     PlacedRoom,
     Priority,
+    Rect,
     RoomProgram,
     RoomRequirement,
 )
@@ -28,7 +33,21 @@ logger = logging.getLogger(__name__)
 
 MISSING_ROOM_COST = 1000
 MISSED_RELATION_COST = 100
+MISSED_FACADE_COST = 100
+MOVE_COST_PER_UNIT = 1
 MIN_RUN_S = 0.05
+
+GridRect = tuple[int, int, int, int]  # x, y, w, d in Rastereinheiten relativ zur Hülle
+_NO_FIXED: Mapping = MappingProxyType({})  # leeres, unveränderliches Mapping
+
+
+@dataclass(frozen=True)
+class FacadeRule:
+    """Wunsch: Raum `room_id` liegt an der Hüllenseite `side` (≥ MIN_SHARED_WALL_MM)."""
+
+    room_id: str
+    side: EnvSide
+    priority: Priority
 
 
 class SolveStatus(StrEnum):
@@ -61,6 +80,22 @@ class _RoomVars:
 def _num(value: float) -> str:
     text = f"{value:.2f}".rstrip("0").rstrip(".")
     return text.replace(".", ",")
+
+
+def _to_grid(rect: Rect, env: Rect, grid_mm: int) -> GridRect | None:
+    """Rechteck in Rasterkoordinaten relativ zur Hülle; None, wenn nicht rasterkonform."""
+    values = (rect.x_mm - env.x_mm, rect.y_mm - env.y_mm, rect.width_mm, rect.depth_mm)
+    if any(v % grid_mm for v in values):
+        return None
+    x, y, w, d = (v // grid_mm for v in values)
+    return x, y, w, d
+
+
+def _grid_overlap(a: GridRect, b: GridRect) -> bool:
+    return (
+        min(a[0] + a[2], b[0] + b[2]) > max(a[0], b[0])
+        and min(a[1] + a[3], b[1] + b[3]) > max(a[1], b[1])
+    )
 
 
 def _size_options(
@@ -113,6 +148,11 @@ def _build_model(
     grid_mm: int,
     env_w: int,
     env_d: int,
+    *,
+    cutouts: Sequence[GridRect] = (),
+    facade: Sequence[FacadeRule] = (),
+    fixed: Mapping[str, GridRect] = _NO_FIXED,
+    near: Mapping[str, GridRect] = _NO_FIXED,
 ) -> tuple[cp_model.CpModel, list[_RoomVars]]:
     model = cp_model.CpModel()
     rooms: list[_RoomVars] = []
@@ -123,7 +163,7 @@ def _build_model(
         opts = options[req.id]
         rid = req.id
         present = model.new_bool_var(f"present_{rid}")
-        if req.priority == Priority.REQUIRED:
+        if req.priority == Priority.REQUIRED or rid in fixed:
             model.add(present == 1)
         else:
             objective.append(MISSING_ROOM_COST * (1 - present))
@@ -152,7 +192,21 @@ def _build_model(
         model.add(dev_cost == dev).only_enforce_if(present)
         model.add(dev_cost == 0).only_enforce_if(present.Not())
         objective.append(dev_cost)
+        if rid in fixed:
+            for var, value in zip((x, y, w, d), fixed[rid]):
+                model.add(var == value)
+        elif rid in near:
+            # Nähe zum Vorlayout: |Δx| + |Δy| + |Δw| + |Δd| Rasterschritte
+            for var, value, axis in zip((x, y, w, d), near[rid], "xywd"):
+                move = model.new_int_var(0, max(env_w, env_d) + abs(value), f"mv_{rid}_{axis}")
+                model.add_abs_equality(move, var - value)
+                objective.append(MOVE_COST_PER_UNIT * move)
         rooms.append(_RoomVars(req, present, x, y, w, d))
+
+    # Aussparungen der Hausform: feste, immer vorhandene Rechtecke
+    for i, (cx, cy, cw, cd) in enumerate(cutouts):
+        x_intervals.append(model.new_fixed_size_interval_var(cx, cw, f"cx_{i}"))
+        y_intervals.append(model.new_fixed_size_interval_var(cy, cd, f"cy_{i}"))
 
     model.add_no_overlap_2d(x_intervals, y_intervals)
 
@@ -183,6 +237,27 @@ def _build_model(
             satisfied = model.new_bool_var(f"rel{i}_ok")
             model.add(sum(cases) >= 1).only_enforce_if(satisfied)
             objective.append(MISSED_RELATION_COST * (1 - satisfied))
+
+    for i, rule in enumerate(facade):
+        r = by_id.get(rule.room_id)
+        if r is None:
+            continue
+        # Raumkante auf der Hüllenseite, Überdeckung ≥ wall (die ganze Raumkante)
+        edge, length = {
+            EnvSide.TOP: (r.y == 0, r.w),
+            EnvSide.BOTTOM: (r.y + r.d == env_d, r.w),
+            EnvSide.LEFT: (r.x == 0, r.d),
+            EnvSide.RIGHT: (r.x + r.w == env_w, r.d),
+        }[rule.side]
+        if rule.priority == Priority.REQUIRED:
+            model.add(edge).only_enforce_if(r.present)
+            model.add(length >= wall).only_enforce_if(r.present)
+        else:
+            satisfied = model.new_bool_var(f"facade{i}_ok")
+            model.add(edge).only_enforce_if(satisfied)
+            model.add(length >= wall).only_enforce_if(satisfied)
+            model.add_implication(satisfied, r.present)
+            objective.append(MISSED_FACADE_COST * (1 - satisfied))
 
     model.minimize(sum(objective))
     return model, rooms
@@ -222,7 +297,15 @@ def solve(
     grid_mm: int = 500,
     time_limit_s: float = 10.0,
     seed: int = 0,
+    cutouts: Sequence[Rect] = (),
+    facade: Sequence[FacadeRule] = (),
+    fixed: Mapping[str, Rect] = _NO_FIXED,
+    near: Layout | None = None,
+    min_diff: int | None = None,
 ) -> SolveResult:
+    """`cutouts` und `fixed` in absoluten Grundstücks-mm. `near`: Vorlayout, dem
+    Kandidat 1 möglichst nahe kommen soll. `min_diff`: so viele Räume müssen sich
+    zwischen Kandidaten unterscheiden (Standard: ein Drittel der Räume)."""
     skipped = [r.id for r in program.rooms if r.storey != 0]
     skipped_note = (
         " Nicht platziert (Phase 1 plant nur Geschoss 0): " + ", ".join(f"'{rid}'" for rid in skipped) + "."
@@ -240,10 +323,68 @@ def solve(
     env = ground.envelope
     env_w, env_d = env.width_mm // grid_mm, env.depth_mm // grid_mm
 
+    def infeasible(message: str) -> SolveResult:
+        return SolveResult(
+            status=SolveStatus.INFEASIBLE, candidates=[], message=message + skipped_note
+        )
+
+    # Aussparungen der Hausform: rasterkonform, auf die Hülle zugeschnitten.
+    cut_grid: list[GridRect] = []
+    for cutout in cutouts:
+        g = _to_grid(cutout, env, grid_mm)
+        if g is None:
+            return infeasible(
+                f"Eine Aussparung der Hausform liegt nicht im Raster von {grid_mm} mm."
+            )
+        x0, y0 = max(g[0], 0), max(g[1], 0)
+        x1, y1 = min(g[0] + g[2], env_w), min(g[1] + g[3], env_d)
+        if x1 > x0 and y1 > y0:
+            cut_grid.append((x0, y0, x1 - x0, y1 - y0))
+    if any(_grid_overlap(a, b) for i, a in enumerate(cut_grid) for b in cut_grid[i + 1:]):
+        return infeasible("Die Aussparungen der Hausform überlappen sich.")
+
     # Vorprüfung 1: jeder Raum braucht mindestens eine zulässige Größe.
     options = {
         r.id: _size_options(r, grid_mm, env_w, env_d) for r in ground.rooms
     }
+
+    # Festgehaltene Räume: liegen genau so in der Hülle, im Raster, in zulässiger Größe.
+    fixed_grid: dict[str, GridRect] = {}
+    for rid in sorted(fixed):
+        rect = fixed[rid]
+        if rid not in options:
+            return infeasible(
+                f"Festgehaltener Raum '{rid}' steht nicht im Raumprogramm des Erdgeschosses."
+            )
+        g = _to_grid(rect, env, grid_mm)
+        if not contains(env, rect) or (
+            g is not None and (g[0] + g[2] > env_w or g[1] + g[3] > env_d)
+        ):
+            return infeasible(
+                f"Festgehaltener Raum '{rid}' liegt nicht vollständig in der Gebäudehülle."
+            )
+        if g is None:
+            return infeasible(
+                f"Festgehaltener Raum '{rid}' liegt nicht im Raster von {grid_mm} mm."
+            )
+        if (g[2], g[3]) not in {(o[0], o[1]) for o in options[rid]}:
+            return infeasible(f"Raum '{rid}' hat festgehalten eine unzulässige Größe.")
+        if any(overlap_area_mm2(rect, c) > 0 for c in cutouts):
+            return infeasible(
+                f"Festgehaltener Raum '{rid}' liegt in einer Aussparung der Hausform."
+            )
+        fixed_grid[rid] = g
+
+    near_grid: dict[str, GridRect] = {}
+    if near is not None:
+        for room in near.rooms:
+            if room.storey == 0 and room.id in options and room.id not in fixed_grid:
+                near_grid[room.id] = (
+                    round((room.x_mm - env.x_mm) / grid_mm),
+                    round((room.y_mm - env.y_mm) / grid_mm),
+                    round(room.width_mm / grid_mm),
+                    round(room.depth_mm / grid_mm),
+                )
     # Wunschräume ohne zulässige Größe werden weggelassen, Pflichträume nicht.
     dropped = [
         r.id
@@ -281,21 +422,55 @@ def solve(
     # Vorprüfung 2: minimale Pflichtfläche passt in die Hülle.
     required = [r for r in ground.rooms if r.priority == Priority.REQUIRED]
     min_area_units = sum(min(w * d for w, d, _ in options[r.id]) for r in required)
-    if min_area_units > env_w * env_d:
+    cut_units = sum(w * d for _, _, w, d in cut_grid)
+    if min_area_units > env_w * env_d - cut_units:
         target = sum(r.target_area_m2 for r in required)
         min_area = min_area_units * grid_mm * grid_mm / 1e6
-        return SolveResult(
-            status=SolveStatus.INFEASIBLE,
-            candidates=[],
-            message=(
-                f"Die Pflichträume brauchen zusammen {_num(target)} m² "
-                f"(mindestens {_num(min_area)} m² im Raster), die Gebäudehülle "
-                f"bietet nur {_num(env.area_m2)} m²." + skipped_note
-            ),
+        if cut_grid:
+            available = env.area_m2 - cut_units * grid_mm * grid_mm / 1e6
+            offer = f"bietet abzüglich der Aussparungen nur {_num(available)} m²."
+        else:
+            offer = f"bietet nur {_num(env.area_m2)} m²."
+        return infeasible(
+            f"Die Pflichträume brauchen zusammen {_num(target)} m² "
+            f"(mindestens {_num(min_area)} m² im Raster), die Gebäudehülle " + offer
         )
 
-    model, rooms = _build_model(ground, options, grid_mm, env_w, env_d)
-    min_diff = max(1, math.ceil(len(rooms) / 3))
+    model, rooms = _build_model(
+        ground,
+        options,
+        grid_mm,
+        env_w,
+        env_d,
+        cutouts=cut_grid,
+        facade=facade,
+        fixed=fixed_grid,
+        near=near_grid,
+    )
+    if min_diff is None:
+        min_diff = math.ceil(len(rooms) / 3)
+    min_diff = max(1, min_diff)
+    fixed_layout = (
+        Layout(rooms=[
+            PlacedRoom(id=rid, x_mm=r.x_mm, y_mm=r.y_mm, width_mm=r.width_mm,
+                       depth_mm=r.depth_mm, storey=0)
+            for rid, r in sorted(fixed.items())
+        ])
+        if fixed
+        else None
+    )
+    extra_rules = [
+        name
+        for name, active in (
+            ("Aussparungen", cut_grid),
+            ("Pflicht-Fassadenseiten", [f for f in facade if f.priority == Priority.REQUIRED]),
+            ("festgehaltene Räume", fixed_grid),
+        )
+        if active
+    ]
+    rule_names = ["Flächen", "Mindestbreiten", "Pflicht-Beziehungen", *extra_rules]
+    constraints = ", ".join(rule_names[:-1]) + " und " + rule_names[-1]
+
     wanted = max(1, candidates)
     deadline = time.monotonic() + time_limit_s
 
@@ -320,8 +495,8 @@ def solve(
                         candidates=[],
                         message=(
                             "Das Raumprogramm lässt sich in der Gebäudehülle nicht "
-                            "anordnen (Flächen, Mindestbreiten und Pflicht-Beziehungen "
-                            "sind zusammen nicht erfüllbar)." + skipped_note
+                            f"anordnen ({constraints} sind zusammen nicht erfüllbar)."
+                            + skipped_note
                         ),
                     )
                 if status == cp_model.UNKNOWN:
@@ -354,7 +529,13 @@ def solve(
                 )
             )
         layout = Layout(rooms=placed)
-        report = validate(program, layout)
+        report = validate(
+            program,
+            layout,
+            previous=fixed_layout,
+            locked_ids=tuple(sorted(fixed)),
+            cutouts=cutouts,
+        )
         if dropped:
             report = report.model_copy(update={"results": [
                 r.model_copy(update={"message": (

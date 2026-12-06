@@ -227,3 +227,26 @@ def test_missing_upper_storey_room_not_checked():
     assert by[("room.present", ("b",))].status == "NOT_CHECKED"
     assert by[("room.present", ("b",))].message == "Obergeschoss wird noch nicht geplant."
     assert by[("relationship", ("a", "b"))].status == "NOT_CHECKED"
+
+
+def test_room_in_cutout_fails():
+    from hausplaner.model.schema import Rect
+
+    cutout = Rect(x_mm=8000, y_mm=6000, width_mm=2000, depth_mm=2000)
+    report = validate(program(), good_layout(), cutouts=[cutout])
+    assert report.valid
+    assert all(
+        r.status == CheckStatus.PASS for r in report.results if r.rule_id == "room.cutout"
+    )
+
+    inside = Rect(x_mm=0, y_mm=6000, width_mm=2000, depth_mm=2000)
+    report = validate(program(), good_layout(), cutouts=[inside])
+    assert not report.valid
+    fails = [r for r in report.results if r.rule_id == "room.cutout" and r.status == CheckStatus.FAIL]
+    assert [r.element_ids for r in fails] == [["buero"]]
+    assert fails[0].message == "Raum 'buero' liegt in einer Aussparung der Hausform."
+
+
+def test_no_cutouts_adds_no_cutout_results():
+    report = validate(program(), good_layout())
+    assert not any(r.rule_id == "room.cutout" for r in report.results)

@@ -1,8 +1,10 @@
 from itertools import combinations
 
-from hausplaner.engine.geometry import shared_wall_mm
-from hausplaner.engine.solver import SolveStatus, solve
-from hausplaner.model.schema import RoomProgram
+from hausplaner.engine.compass import EnvSide
+from hausplaner.engine.geometry import overlap_area_mm2, shared_wall_mm
+from hausplaner.engine.solver import FacadeRule, SolveStatus, solve
+from hausplaner.fixtures import load_fixture
+from hausplaner.model.schema import Priority, Rect, RoomProgram
 
 
 def program() -> RoomProgram:
@@ -272,3 +274,136 @@ def test_candidate_report_has_no_duplicates_and_matches_full_validate():
     assert len(keys) == len(set(keys))
     og = [r for r in rep.results if "bad-og" in r.element_ids]
     assert {r.status for r in og} == {"NOT_CHECKED"}
+
+
+# --- Phase 2b: Aussparungen, Fassadenseiten, festgehaltene Räume, Nähe ---
+
+def _rects(layout):
+    return {r.id: (r.x_mm, r.y_mm, r.width_mm, r.depth_mm) for r in layout.rooms}
+
+
+def test_cutout_is_respected():
+    _, prog = load_fixture("referenz-eg")
+    env = prog.envelope
+    cutout = Rect(x_mm=env.right - 4000, y_mm=env.bottom - 4000, width_mm=4000, depth_mm=4000)
+    result = solve(prog, cutouts=[cutout], time_limit_s=10)
+    assert result.status == SolveStatus.OK
+    assert result.candidates
+    for c in result.candidates:
+        assert c.report.valid
+        assert all(overlap_area_mm2(r, cutout) == 0 for r in c.layout.rooms)
+        assert any(r.rule_id == "room.cutout" for r in c.report.results)
+
+
+def test_cutout_off_grid_is_infeasible_with_message():
+    cutout = Rect(x_mm=7250, y_mm=0, width_mm=2750, depth_mm=3000)
+    result = solve(program(), cutouts=[cutout])
+    assert result.status == SolveStatus.INFEASIBLE
+    assert "Aussparung" in result.message
+
+
+def test_cutout_reduces_available_area():
+    # Hülle 80 m², Pflichträume brauchen ≥ ~42 m², Aussparung 40 m² → zu wenig.
+    cutout = Rect(x_mm=0, y_mm=4000, width_mm=10000, depth_mm=4000)
+    result = solve(program(), cutouts=[cutout])
+    assert result.status == SolveStatus.INFEASIBLE
+    assert "Aussparung" in result.message
+
+
+def test_facade_required():
+    rule = FacadeRule(room_id="wohnen", side=EnvSide.BOTTOM, priority=Priority.REQUIRED)
+    result = solve(program(), facade=[rule])
+    assert result.status == SolveStatus.OK
+    env = program().envelope
+    for c in result.candidates:
+        wohnen = next(r for r in c.layout.rooms if r.id == "wohnen")
+        assert wohnen.bottom == env.bottom
+        assert wohnen.width_mm >= 1000
+        assert c.report.valid
+
+
+def test_facade_each_side_required():
+    env = program().envelope
+    for side, check in (
+        (EnvSide.TOP, lambda r: r.y_mm == env.y_mm),
+        (EnvSide.LEFT, lambda r: r.x_mm == env.x_mm),
+        (EnvSide.RIGHT, lambda r: r.right == env.right),
+    ):
+        rule = FacadeRule(room_id="kueche", side=side, priority=Priority.REQUIRED)
+        result = solve(program(), facade=[rule], candidates=1)
+        assert result.status == SolveStatus.OK
+        kueche = next(r for r in result.candidates[0].layout.rooms if r.id == "kueche")
+        assert check(kueche), side
+
+
+def test_facade_preferred_unsatisfiable_still_solves():
+    rooms = [
+        {"id": "gross-1", "name": "Groß 1", "type": "living", "targetAreaM2": 25},
+        {"id": "gross-2", "name": "Groß 2", "type": "living", "targetAreaM2": 25},
+    ]
+    prog = program_with(rooms, envelope=(12000, 5000))
+    rules = [
+        FacadeRule(room_id=rid, side=EnvSide.LEFT, priority=Priority.PREFERRED)
+        for rid in ("gross-1", "gross-2")
+    ]
+    result = solve(prog, facade=rules)
+    assert result.status == SolveStatus.OK
+    assert all(c.report.valid for c in result.candidates)
+
+
+def test_fixed_rooms_stay_exact():
+    first = solve(program())
+    base = _rects(first.candidates[0].layout)
+    fixed = {
+        rid: Rect(x_mm=x, y_mm=y, width_mm=w, depth_mm=d)
+        for rid, (x, y, w, d) in base.items()
+        if rid in ("wohnen", "kueche")
+    }
+    result = solve(program(), fixed=fixed)
+    assert result.status == SolveStatus.OK
+    assert result.candidates
+    for c in result.candidates:
+        rects = _rects(c.layout)
+        for rid in fixed:
+            assert rects[rid] == base[rid]
+        assert c.report.valid
+
+
+def test_near_keeps_first_candidate_close():
+    first = solve(program())
+    previous = first.candidates[0].layout
+    result = solve(program(), near=previous, min_diff=2)
+    assert result.status == SolveStatus.OK
+    assert len(result.candidates) >= 2
+    assert geometry(result.candidates[0].layout) == geometry(previous)
+    one, two = _rects(result.candidates[0].layout), _rects(result.candidates[1].layout)
+    changed = [rid for rid in one.keys() | two.keys() if one.get(rid) != two.get(rid)]
+    assert len(changed) >= 2
+
+
+def test_fixed_room_outside_envelope_is_infeasible_message():
+    fixed = {"kueche": Rect(x_mm=12000, y_mm=0, width_mm=3000, depth_mm=4000)}
+    result = solve(program(), fixed=fixed)
+    assert result.status == SolveStatus.INFEASIBLE
+    assert result.candidates == []
+    assert "kueche" in result.message
+
+
+def test_fixed_room_with_bad_size_is_infeasible_message():
+    fixed = {"kueche": Rect(x_mm=0, y_mm=0, width_mm=2000, depth_mm=2000)}
+    result = solve(program(), fixed=fixed)
+    assert result.status == SolveStatus.INFEASIBLE
+    assert "Raum 'kueche' hat festgehalten eine unzulässige Größe." in result.message
+
+
+def test_infeasible_message_names_new_rules():
+    # Pflicht-Fassade oben für beide Räume mit Pflicht-Beziehung: Hülle zu schmal
+    rooms = [
+        {"id": "a", "name": "A", "type": "other", "targetAreaM2": 25},
+        {"id": "b", "name": "B", "type": "other", "targetAreaM2": 25},
+    ]
+    prog = program_with(rooms, envelope=(5500, 12000))
+    rules = [FacadeRule(room_id=r, side=EnvSide.TOP, priority=Priority.REQUIRED) for r in "ab"]
+    result = solve(prog, facade=rules)
+    assert result.status == SolveStatus.INFEASIBLE
+    assert "Pflicht-Beziehungen und Pflicht-Fassadenseiten" in result.message

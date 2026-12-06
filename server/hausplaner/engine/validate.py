@@ -11,6 +11,7 @@ from hausplaner.model.schema import (
     Layout,
     PlacedRoom,
     Priority,
+    Rect,
     RoomProgram,
 )
 
@@ -77,6 +78,7 @@ def validate(
     layout: Layout,
     previous: Layout | None = None,
     locked_ids: Sequence[str] = (),
+    cutouts: Sequence[Rect] = (),
 ) -> ValidationReport:
     results: list[CheckResult] = []
 
@@ -151,6 +153,15 @@ def validate(
         else:
             add("envelope.inside", CheckStatus.FAIL, [room.id],
                 f"Raum '{room.id}' liegt nicht vollständig in der Gebäudehülle.")
+
+    if cutouts:
+        for room in layout.rooms:
+            if any(overlap_area_mm2(room, c) > 0 for c in cutouts):
+                add("room.cutout", CheckStatus.FAIL, [room.id],
+                    f"Raum '{room.id}' liegt in einer Aussparung der Hausform.")
+            else:
+                add("room.cutout", CheckStatus.PASS, [room.id],
+                    f"Raum '{room.id}' liegt außerhalb der Aussparungen.")
 
     for a, b in combinations(layout.rooms, 2):
         if a.storey != b.storey:
