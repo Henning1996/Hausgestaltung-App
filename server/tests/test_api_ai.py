@@ -67,6 +67,7 @@ def test_config_lists_providers_and_default():
             "floorplan": {"defaultProvider": "openai"},
             "concepts": {"defaultProvider": "anthropic"},
             "refine": {"defaultProvider": "anthropic"},
+            "garden": {"defaultProvider": "anthropic"},
             "siteplan": {"defaultProvider": "anthropic"},
         },
     }

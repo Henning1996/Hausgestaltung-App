@@ -42,6 +42,15 @@ from hausplaner.engine.validate import validate
 from hausplaner.fixtures import FIXTURE_IDS, load_fixture
 from hausplaner.model.schema import ApiModel, Layout, Rect, RoomProgram, Usage
 from hausplaner.settings import Settings
+from hausplaner.site.garden import place as place_garden
+from hausplaner.site.garden_ai import (
+    SYSTEM as GARDEN_SYSTEM,
+    GardenError,
+    GardenRequest,
+    finish as finish_garden,
+    garden_prompt,
+    parse_drafts,
+)
 from hausplaner.site.reading import UnreadableAnswer, build_prompt, parse_observation
 
 MAX_BODY_BYTES = 25 * 1024 * 1024
@@ -51,6 +60,7 @@ MAX_IMAGE_BYTES = 6 * 1024 * 1024
 MAX_PLOT_LABEL_CHARS = 40
 IMAGE_MAGIC = {"image/jpeg": b"\xff\xd8", "image/png": b"\x89PNG\r\n\x1a\n"}
 SITE_READ_AI_S = {"api": 60.0, "cli": 150.0}
+GARDEN_AI_S = {"api": 60.0, "cli": 150.0}
 IMAGE_UNREADABLE = "Das Bild konnte nicht gelesen werden."
 NO_IMAGE_PROVIDER = "Auf dem Server kann gerade keine KI Bilder lesen."
 
@@ -696,6 +706,46 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             cutouts=resolved.cutouts, status=result_status, candidates=candidates,
             message=message, notes=notes, usage=usage,
         ).model_dump(mode="json", by_alias=True)
+
+    @app.post("/v1/site/concepts", dependencies=[Depends(require_token)])
+    async def site_concepts(request: Request):
+        """Grundstückskonzepte: Die KI entwirft (ohne Koordinaten), der Server setzt die Flächen."""
+        started = time.monotonic()
+        req = await _parse_body(request, GardenRequest)
+        provider_id, provider = pick_provider("garden", req.provider)
+        wishes = [" ".join(w.split())[:40] for w in req.wishes if w.strip()]
+        try:
+            completion = await asyncio.wait_for(
+                provider.complete(
+                    GARDEN_SYSTEM,
+                    garden_prompt(req.site, wishes, " ".join(req.style.split()), req.notes, req.count),
+                ),
+                GARDEN_AI_S["cli" if provider_id in CLI_PROVIDER_IDS else "api"],
+            )
+        except TimeoutError:
+            raise ApiError(AI_TIMEOUT_MESSAGE, 504) from None
+        try:
+            drafts, dropped = parse_drafts(extract_json(completion.text), req.site)
+        except (GardenError, ConceptError) as exc:
+            raise ApiError(f"{exc} Bitte nochmal versuchen.", 502) from None
+        concepts = []
+        for draft in drafts[: req.count]:
+            result = await asyncio.to_thread(place_garden, req.site, draft.elements)
+            concepts.append(finish_garden(draft, req.site, result))
+        usage = Usage(
+            input_tokens=completion.input_tokens, output_tokens=completion.output_tokens,
+            provider=provider_id, model=completion.model,
+        )
+        log.info(
+            "garden via %s: %d Konzepte, %d verworfen, %d/%d Tokens, %d ms",
+            provider_id, len(concepts), len(dropped), completion.input_tokens,
+            completion.output_tokens, (time.monotonic() - started) * 1000,
+        )
+        return {
+            "concepts": [c.model_dump(mode="json", by_alias=True) for c in concepts],
+            "dropped": dropped,
+            "usage": usage.model_dump(mode="json", by_alias=True),
+        }
 
     @app.get("/v1/plan/fixtures", dependencies=[Depends(require_token)])
     async def plan_fixtures():
