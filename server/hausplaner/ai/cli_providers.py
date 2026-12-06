@@ -1,0 +1,343 @@
+"""KI über die Abos: Claude Code (`claude`) und Codex (`codex`) als Kommandozeilenprogramme.
+
+Statt eines API-Schlüssels nutzt der Server den Login, der einmalig im Container gemacht wird
+(siehe server/README.md). Sicherheit:
+- Start ohne Shell (`create_subprocess_exec`) mit festem argv; der Prompt geht nur über stdin.
+- Arbeitsordner ist ein frischer, leerer Temp-Ordner; Claude läuft ohne Werkzeuge,
+  Codex in der read-only-Sandbox.
+- Der Kindprozess bekommt nur eine minimale Umgebung (PATH, HOME, Sprache); APP_TOKEN und
+  API-Schlüssel werden nie weitergereicht.
+- Harte Zeitgrenze, Abbruch tötet die ganze Prozessgruppe, Ausgabe auf 1 MB begrenzt,
+  höchstens `max_parallel` Prozesse gleichzeitig.
+- Fehlermeldungen und Logs enthalten nie Prompt oder Programmausgabe.
+"""
+
+import asyncio
+import json
+import math
+import os
+import signal
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from hausplaner.ai.providers import Completion, ProviderError
+
+MAX_STDOUT_BYTES = 1_000_000
+MAX_STDERR_BYTES = 64_000
+_READ_CHUNK = 65_536
+
+# Nur diese Variablen der Server-Umgebung erreichen das Programm.
+_BASE_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "TZ")
+
+LIMIT_MESSAGE = "Das Abo-Limit ist erreicht. Bitte später nochmal versuchen."
+TIMEOUT_MESSAGE = "Die KI hat nicht rechtzeitig geantwortet. Bitte nochmal versuchen."
+
+_LIMIT_MARKERS = ("usage limit", "rate limit", "limit reached", "hit your limit", "quota", "too many requests")
+_AUTH_MARKERS = (
+    "not logged in",
+    "/login",
+    "codex login",
+    "please log in",
+    "please login",
+    "log in again",
+    "invalid api key",
+    "authentication",
+    "unauthorized",
+    "401",
+    "token expired",
+    "token has expired",
+    "oauth",
+    "credentials",
+)
+
+
+@dataclass(frozen=True)
+class CliResult:
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+def estimate_tokens(text: str) -> int:
+    # Schätzung, wenn das Programm keine Zahlen liefert: grob 4 Zeichen je Token.
+    return math.ceil(len(text) / 4)
+
+
+def _child_env(extra_keys: tuple[str, ...]) -> dict[str, str]:
+    env = {key: os.environ[key] for key in (*_BASE_ENV_KEYS, *extra_keys) if os.environ.get(key)}
+    env.setdefault("HOME", str(Path.home()))
+    env["NO_COLOR"] = "1"
+    env["TERM"] = "dumb"
+    return env
+
+
+async def _read_capped(stream: asyncio.StreamReader, cap: int, on_overflow=None) -> tuple[bytes, bool]:
+    """Liest bis EOF, behält höchstens `cap` Bytes. Liest immer weiter, damit das Programm nicht
+    an einer vollen Pipe hängt und das Prozessende erkannt wird."""
+    buffer = bytearray()
+    overflow = False
+    while chunk := await stream.read(_READ_CHUNK):
+        if overflow:
+            continue
+        if len(buffer) + len(chunk) > cap:
+            overflow = True
+            buffer += chunk[: cap - len(buffer)]
+            if on_overflow:
+                on_overflow()
+            continue
+        buffer += chunk
+    return bytes(buffer), overflow
+
+
+async def _write_stdin(stream: asyncio.StreamWriter, data: bytes) -> None:
+    try:
+        stream.write(data)
+        await stream.drain()
+    except (BrokenPipeError, ConnectionResetError):
+        pass  # Programm hat sich früh beendet; der Exit-Code erzählt den Rest.
+    finally:
+        stream.close()
+
+
+def _kill(process: asyncio.subprocess.Process) -> None:
+    if process.returncode is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGKILL)  # eigene Prozessgruppe (start_new_session)
+    except (ProcessLookupError, PermissionError):
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+
+
+async def _reap(process: asyncio.subprocess.Process) -> None:
+    """Nach dem Töten Pipes leeren und auf das Ende warten, damit nichts liegen bleibt."""
+    _kill(process)
+
+    async def drain(stream: asyncio.StreamReader | None) -> None:
+        while stream and await stream.read(_READ_CHUNK):
+            pass
+
+    try:
+        async with asyncio.timeout(5):
+            await asyncio.gather(drain(process.stdout), drain(process.stderr), process.wait())
+    except TimeoutError:
+        pass
+
+
+class _CliProvider:
+    id: str
+    label: str
+    program_name: str  # für Meldungen: „Claude Code ist … nicht installiert.“
+    login_name: str  # „Claude“ / „Codex“
+    login_command: str
+    executable_name: str
+    env_keys: tuple[str, ...] = ()
+
+    def __init__(
+        self,
+        model: str = "",
+        timeout_s: float = 90,
+        max_parallel: int = 2,
+        semaphore: asyncio.Semaphore | None = None,
+        executable: str | None = None,
+    ):
+        self.configured_model = model
+        self.model = model or self.id
+        self.timeout_s = timeout_s
+        self.semaphore = semaphore or asyncio.Semaphore(max(1, max_parallel))
+        self.executable = executable or self.executable_name
+
+    async def _run(self, args: list[str], stdin_text: str, workdir: Path) -> CliResult:
+        async with self.semaphore:
+            try:
+                process = await asyncio.create_subprocess_exec(
+                    self.executable,
+                    *args,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    cwd=workdir,
+                    env=_child_env(self.env_keys),
+                    start_new_session=True,
+                )
+            except (FileNotFoundError, PermissionError) as error:
+                raise ProviderError(f"{self.program_name} ist auf dem Server nicht installiert.", 503) from error
+
+            async def communicate() -> tuple[bytes, bytes]:
+                _, (out, too_large), (err, _) = await asyncio.gather(
+                    _write_stdin(process.stdin, stdin_text.encode()),
+                    # Zu viel Ausgabe: sofort beenden, Rest nur noch wegwerfen.
+                    _read_capped(process.stdout, MAX_STDOUT_BYTES, on_overflow=lambda: _kill(process)),
+                    _read_capped(process.stderr, MAX_STDERR_BYTES),
+                )
+                await process.wait()
+                if too_large:
+                    raise ProviderError(f"Die Antwort von {self.label} war zu groß.", 502)
+                return out, err
+
+            try:
+                stdout, stderr = await asyncio.wait_for(communicate(), timeout=self.timeout_s)
+            except TimeoutError as error:
+                await _reap(process)
+                raise ProviderError(TIMEOUT_MESSAGE, 504) from error
+            except BaseException:
+                # Abbruch (z. B. Gesamtzeit des Endpunkts): Prozess töten und aufräumen. Das
+                # Aufräumen dauert nach dem Töten nur Millisekunden (höchstens 5 s) und wird
+                # gegen weitere Abbruch-Signale abgeschirmt; danach geht der Abbruch weiter.
+                reap = asyncio.ensure_future(_reap(process))
+                while not reap.done():
+                    try:
+                        await asyncio.shield(reap)
+                    except asyncio.CancelledError:
+                        pass
+                raise
+            return CliResult(
+                process.returncode or 0,
+                stdout.decode(errors="replace"),
+                stderr.decode(errors="replace"),
+            )
+
+    def _failure(self, text: str) -> ProviderError:
+        """Fehler aus Programmausgabe einordnen, ohne die Ausgabe selbst weiterzugeben."""
+        lowered = text.lower()
+        if any(marker in lowered for marker in _LIMIT_MARKERS):
+            return ProviderError(LIMIT_MESSAGE, 503)
+        if any(marker in lowered for marker in _AUTH_MARKERS):
+            return ProviderError(
+                f"Der {self.login_name}-Login auf dem Server ist abgelaufen oder fehlt. Per SSH einloggen: "
+                f"docker compose exec -it hausplaner-server {self.login_command}",
+                503,
+            )
+        return ProviderError(f"{self.label} hat einen Fehler gemeldet. Bitte nochmal versuchen.", 502)
+
+    def _unreadable(self) -> ProviderError:
+        return ProviderError(f"Die Antwort von {self.label} war leer oder unlesbar.", 502)
+
+
+class ClaudeCliProvider(_CliProvider):
+    id = "claude-cli"
+    label = "Claude (Abo)"
+    program_name = "Claude Code"
+    login_name = "Claude"
+    login_command = "claude"
+    executable_name = "claude"
+    env_keys = ("CLAUDE_CONFIG_DIR",)
+
+    def _args(self, system: str) -> list[str]:
+        # Kein --bare: das ignoriert den Abo-Login (nur ANTHROPIC_API_KEY).
+        args = [
+            "-p",
+            "--output-format", "json",
+            "--system-prompt", system,
+            "--tools", "",  # keine Werkzeuge: kein Datei- oder Shell-Zugriff
+            "--strict-mcp-config",  # keine MCP-Server
+            "--disable-slash-commands",
+            "--no-session-persistence",
+        ]
+        if self.configured_model:
+            args += ["--model", self.configured_model]
+        return args
+
+    async def complete(self, system: str, prompt: str, cache_prefix: str | None = None) -> Completion:
+        text_in = f"{cache_prefix}\n\n{prompt}" if cache_prefix else prompt
+        with tempfile.TemporaryDirectory(prefix="hausplaner-claude-") as workdir:
+            result = await self._run(self._args(system), text_in, Path(workdir))
+        try:
+            data = json.loads(result.stdout)
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            if result.returncode != 0:
+                raise self._failure(result.stderr + "\n" + result.stdout)
+            raise self._unreadable()
+        answer = data.get("result")
+        if data.get("is_error") or result.returncode != 0:
+            raise self._failure(f"{result.stderr}\n{answer if isinstance(answer, str) else ''}")
+        if not isinstance(answer, str) or not answer.strip():
+            raise self._unreadable()
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        input_tokens = sum(
+            int(usage.get(key) or 0)
+            for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+        )
+        output_tokens = int(usage.get("output_tokens") or 0)
+        return Completion(
+            text=answer,
+            model=self.model,
+            input_tokens=input_tokens or estimate_tokens(system + text_in),
+            output_tokens=output_tokens or estimate_tokens(answer),
+        )
+
+
+class CodexCliProvider(_CliProvider):
+    id = "codex-cli"
+    label = "ChatGPT (Abo)"
+    program_name = "Codex"
+    login_name = "Codex"
+    login_command = "codex login --device-auth"
+    executable_name = "codex"
+    env_keys = ("CODEX_HOME",)
+
+    def _args(self, output_file: Path) -> list[str]:
+        args = [
+            "exec",
+            "--sandbox", "read-only",
+            "--ephemeral",  # keine Sitzung speichern
+            "--skip-git-repo-check",
+            "--json",  # Ereignisse als JSON-Zeilen, darin die Token-Zahlen
+            "--output-last-message", str(output_file),
+        ]
+        if self.configured_model:
+            args += ["--model", self.configured_model]
+        return args + ["-"]  # Prompt von stdin
+
+    async def complete(self, system: str, prompt: str, cache_prefix: str | None = None) -> Completion:
+        # Codex hat keinen eigenen Schalter für den Systemtext: er steht vor dem Prompt.
+        parts = [system, cache_prefix, prompt]
+        text_in = "\n\n".join(part for part in parts if part)
+        with tempfile.TemporaryDirectory(prefix="hausplaner-codex-") as root:
+            workdir = Path(root) / "work"
+            workdir.mkdir()
+            output_file = Path(root) / "last-message.txt"
+            result = await self._run(self._args(output_file), text_in, workdir)
+            try:
+                answer = output_file.read_text(errors="replace")
+            except OSError:
+                answer = ""
+        events = _json_lines(result.stdout)
+        error_text = " ".join(
+            str(event.get("message") or event.get("error") or "")
+            for event in events
+            if event.get("type") in ("error", "turn.failed")
+        )
+        if result.returncode != 0 or error_text:
+            raise self._failure(f"{result.stderr}\n{error_text}")
+        if not answer.strip():
+            raise self._unreadable()
+        input_tokens = output_tokens = 0
+        for event in events:
+            usage = event.get("usage") if event.get("type") == "turn.completed" else None
+            if isinstance(usage, dict):
+                input_tokens += int(usage.get("input_tokens") or 0)
+                output_tokens += int(usage.get("output_tokens") or 0)
+        return Completion(
+            text=answer.strip(),
+            model=self.model,
+            input_tokens=input_tokens or estimate_tokens(text_in),
+            output_tokens=output_tokens or estimate_tokens(answer.strip()),
+        )
+
+
+def _json_lines(text: str) -> list[dict]:
+    events = []
+    for line in text.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return events

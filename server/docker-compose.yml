@@ -6,3 +6,9 @@ services:
     env_file: .env
     ports:
       - "4020:8080"
+    volumes:
+      # Logins von Claude Code und Codex überleben so ein Neubauen des Containers.
+      - cli-auth:/home/app
+
+volumes:
+  cli-auth:

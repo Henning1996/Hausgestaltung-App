@@ -1,6 +1,9 @@
 from dataclasses import dataclass
 from typing import Protocol
 
+import asyncio
+import shutil
+
 import anthropic
 import openai
 
@@ -117,6 +120,14 @@ def create_providers(settings: Settings) -> dict[str, Provider]:
         )
     if settings.openai_api_key:
         providers["openai"] = OpenAIProvider(settings.openai_api_key, settings.openai_model)
+    if settings.enable_cli_providers:
+        # Abo-Anbieter nur, wenn das Programm auch installiert ist. Gemeinsame Grenze für beide.
+        from hausplaner.ai.cli_providers import ClaudeCliProvider, CodexCliProvider
+
+        semaphore = asyncio.Semaphore(max(1, settings.cli_max_parallel))
+        for cls, model in ((ClaudeCliProvider, settings.claude_cli_model), (CodexCliProvider, settings.codex_cli_model)):
+            if shutil.which(cls.executable_name):
+                providers[cls.id] = cls(model=model, timeout_s=settings.cli_timeout_s, semaphore=semaphore)
     return providers
 
 
