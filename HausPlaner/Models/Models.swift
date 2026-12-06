@@ -40,6 +40,18 @@ final class Project {
     @Relationship(deleteRule: .cascade, inverse: \CostItem.project)
     var costItems: [CostItem]? = []
 
+    // Strukturiertes Raumprogramm und Baufenster (Hülle) für die Planungs-Engine, in Metern.
+    @Relationship(deleteRule: .cascade, inverse: \ProgramRoom.project)
+    var programRooms: [ProgramRoom]? = []
+
+    @Relationship(deleteRule: .cascade, inverse: \ProgramRelation.project)
+    var programRelations: [ProgramRelation]? = []
+
+    var envelopeX: Double = 0
+    var envelopeY: Double = 0
+    var envelopeWidth: Double = 12
+    var envelopeDepth: Double = 10
+
     init(name: String) {
         self.name = name
     }
@@ -47,6 +59,21 @@ final class Project {
     var enabledCategories: Set<BudgetCategory> {
         get { Set(enabledCategoryRaws.compactMap(BudgetCategory.init(rawValue:))) }
         set { enabledCategoryRaws = BudgetCategory.allCases.filter(newValue.contains).map(\.rawValue) }
+    }
+
+    var sortedProgramRooms: [ProgramRoom] {
+        (programRooms ?? []).sorted { ($0.sortIndex, $0.roomID) < ($1.sortIndex, $1.roomID) }
+    }
+
+    /// Löscht einen Programmraum samt aller Beziehungen, die seine ID nutzen.
+    func deleteProgramRoom(_ room: ProgramRoom, context: ModelContext) {
+        let id = room.roomID
+        for relation in (programRelations ?? []) where relation.fromID == id || relation.toID == id {
+            programRelations?.removeAll { $0 === relation }
+            context.delete(relation)
+        }
+        programRooms?.removeAll { $0 === room }
+        context.delete(room)
     }
 
     var sortedVariants: [Variant] {
@@ -114,6 +141,7 @@ final class Variant {
         copy.notes = notes
         for source in rooms ?? [] {
             let room = Room(name: source.name, type: source.type, x: source.x, y: source.y, width: source.width, depth: source.depth, floor: source.floor)
+            room.programID = source.programID
             context.insert(room)
             copy.rooms?.append(room)
         }
@@ -136,6 +164,8 @@ final class Room {
     var width: Double = 4
     var depth: Double = 4
     var floor: Int = 0
+    /// Verknüpfung zum Programmraum (`ProgramRoom.roomID`), falls aus der Planungs-Engine.
+    var programID: String? = nil
     var variant: Variant?
 
     init(name: String, type: RoomType, x: Double, y: Double, width: Double, depth: Double, floor: Int = 0) {
@@ -239,5 +269,51 @@ extension Project {
             houseCostPerSquareMeter: houseCostPerSquareMeter,
             enabledCategories: enabledCategories
         )
+    }
+}
+
+
+/// Ein Raum des Raumprogramms (Vorgabe an die Planungs-Engine). Maße in Metern.
+@Model
+final class ProgramRoom {
+    /// Stabile ID für den Server (`^[a-z0-9][a-z0-9-]*$`), nach dem Anlegen unveränderlich.
+    var roomID: String = ""
+    var name: String = "Raum"
+    var typeRaw: String = RoomType.other.rawValue
+    var targetArea: Double = 12
+    var tolerancePercent: Double = 10
+    var minWidth: Double = 2.0
+    var isRequired: Bool = true
+    var storey: Int = 0
+    var sortIndex: Int = 0
+    var project: Project?
+
+    init(roomID: String, name: String, type: RoomType, targetArea: Double = 12) {
+        self.roomID = roomID
+        self.name = name
+        self.typeRaw = type.rawValue
+        self.targetArea = targetArea
+    }
+
+    var type: RoomType {
+        get { RoomType(lenient: typeRaw) }
+        set { typeRaw = newValue.rawValue }
+    }
+}
+
+/// Beziehung zwischen zwei Programmräumen.
+@Model
+final class ProgramRelation {
+    var fromID: String = ""
+    var toID: String = ""
+    /// `adjacent` oder `open_connection`.
+    var typeRaw: String = "adjacent"
+    var isRequired: Bool = true
+    var project: Project?
+
+    init(fromID: String, toID: String, type: String = "adjacent") {
+        self.fromID = fromID
+        self.toID = toID
+        self.typeRaw = type
     }
 }
