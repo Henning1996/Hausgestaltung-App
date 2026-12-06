@@ -95,7 +95,7 @@ PROVIDER_NOT_SET_UP = (
     "Dieser KI-Zugang ist auf dem Server nicht eingerichtet. Details stehen in der "
     "Server-Anleitung (API-Schlüssel oder Abo-Login)."
 )
-TURNED_HOUSE = "Das Haus ist um 90° gedreht; die Räume wurden dafür neu angeordnet."
+TURNED_HOUSE = "Das Haus ist gedreht; die Räume wurden dafür neu angeordnet."
 RESIZED_HOUSE = "Die Hausgröße habe ich an eure geänderten Räume angepasst."
 KEPT_ENVELOPE = "Die Hausform habe ich gelassen, weil festgehaltene Räume sonst außerhalb lägen."
 
