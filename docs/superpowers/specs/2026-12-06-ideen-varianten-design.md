@@ -184,6 +184,26 @@ Wunsch-Text funktioniert auch ohne Schlüssel (nur Engine).
     gleicher Hülle, gleichen Aussparungen und gleichen Fassadenwünschen gelten als Dublette und werden
     weggelassen (keine Wiederholungsschleife).
 
+## Sparsamer KI-Einsatz (Wunsch des Nutzers, 2026-12-06)
+
+Vorhandene Daten werden nie von der KI neu erarbeitet, und Tokenverbrauch zählt.
+
+- Die KI liefert nur Vorgaben (kleines JSON); alles Rechnen (Geometrie, Flächen, Prüfungen, Türen/Fenster)
+  macht die Engine bzw. die App.
+- Raumprogramm, Grundstück und Projektbrief gehen als **kompakte Daten** mit (kein Fließtext-Aufblähen;
+  Projektbrief gekürzt auf höchstens 1 500 Zeichen).
+- **Ein** KI-Aufruf für alle Konzepte, nicht einer je Konzept.
+- Weiterentwickeln **ohne** Wunsch-Text: **kein** KI-Aufruf.
+- Weiterentwickeln **mit** Wunsch-Text: nur aktuelles Konzept, festgehaltene Raum-IDs, Wunsch und je Raum
+  die Himmelsrichtungen seiner Außenkanten – keine Koordinaten, kein Verlauf, keine anderen Ideen.
+- Gespeicherte Ideen/Schritte werden beim erneuten Öffnen nicht neu angefragt; neue Ideen nur auf
+  ausdrücklichen Tipp „Neue Ideen“.
+- Beim Claude-Anbieter wird der gleichbleibende Anfang (Systemprompt + Raumprogramm) mit Prompt-Caching
+  markiert; beim OpenAI-Anbieter greift dessen automatisches Caching.
+- **Verbrauch sichtbar:** Die Anbieter-Schicht gibt Ein-/Ausgabe-Tokens zurück; der Server loggt sie je
+  Aufruf und liefert sie in der Antwort (`usage: {input_tokens, output_tokens, provider, model}`); die App
+  zeigt nach jedem KI-Schritt klein „Verbrauch: … Tokens“.
+
 ## Dem Bauenden überlassen
 
 Prompt-Wortlaut, genaue Kartenoptik, Parallelisierung im Server, Strafgewichte, wie viele Kandidaten je
