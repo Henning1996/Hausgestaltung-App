@@ -1,0 +1,243 @@
+import asyncio
+import json
+
+from fastapi.testclient import TestClient
+
+from hausplaner import main as main_mod
+from hausplaner.ai.prompts import program_block, refine_prompt
+from hausplaner.ai.providers import Completion
+from hausplaner.engine.compass import Direction
+from hausplaner.engine.concept import Concept, room_sides
+from hausplaner.engine.solver import solve
+from hausplaner.fixtures import load_fixture
+from hausplaner.main import create_app
+from hausplaner.model.schema import Layout
+from hausplaner.settings import Settings
+
+AUTH = {"Authorization": "Bearer geheim"}
+PROGRAM = load_fixture("referenz-eg")[1]
+PROGRAM_JSON = PROGRAM.model_dump(mode="json", by_alias=True)
+ENVELOPE_JSON = PROGRAM.envelope.model_dump(mode="json", by_alias=True)
+CONCEPT = {
+    "title": "Kompakt",
+    "idea": "Rechteck, Wohnen nach Norden.",
+    "envelopeWidthMm": 12000,
+    "envelopeDepthMm": 10000,
+    "cutouts": [],
+    "facade": [],
+    "relationships": [],
+}
+# Ausgangsstand: deterministischer Solver-Lauf (seed 0) über das Referenzprogramm.
+LAYOUT = solve(PROGRAM, candidates=1, time_limit_s=6).candidates[0].layout
+LAYOUT_JSON = LAYOUT.model_dump(mode="json", by_alias=True)
+INFEASIBLE_PINS = "Mit diesen festgehaltenen Räumen passt der Rest nicht – lös eine Festhaltung oder ändere den Wunsch."
+
+
+class FakeAI:
+    id = "fake"
+    label = "fake"
+    model = "fake-model"
+
+    def __init__(self, text: str, delay: float = 0):
+        self.text = text
+        self.delay = delay
+        self.calls: list[dict] = []
+
+    async def complete(self, system, prompt, cache_prefix=None) -> Completion:
+        self.calls.append({"system": system, "prompt": prompt, "cache_prefix": cache_prefix})
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        return Completion(text=self.text, model=self.model, input_tokens=120, output_tokens=40)
+
+
+def client(ai: FakeAI | None) -> TestClient:
+    providers = {"fake": ai} if ai else {}
+    return TestClient(create_app(Settings.from_env({"APP_TOKEN": "geheim"}), providers))
+
+
+def post(c, **extra):
+    body = {
+        "program": PROGRAM_JSON,
+        "concept": CONCEPT,
+        "envelope": ENVELOPE_JSON,
+        "layout": LAYOUT_JSON,
+        **extra,
+    }
+    return c.post("/v1/plan/refine", json=body, headers=AUTH)
+
+
+def rects(layout_json: dict) -> dict[str, tuple]:
+    return {
+        r["id"]: (r["xMm"], r["yMm"], r["widthMm"], r["depthMm"]) for r in layout_json["rooms"]
+    }
+
+
+INPUT = rects(LAYOUT_JSON)
+
+
+def test_refine_without_wish_needs_no_key():
+    r = post(client(None), pinned=["wohnen", "kueche"])
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["usage"] is None
+    assert body["status"] == "OK"
+    assert 1 <= len(body["candidates"]) <= 2
+    assert body["concept"] == CONCEPT
+    assert body["envelope"] == ENVELOPE_JSON
+    assert body["cutouts"] == []
+    for cand in body["candidates"]:
+        got = rects(cand["layout"])
+        assert got["wohnen"] == INPUT["wohnen"]
+        assert got["kueche"] == INPUT["kueche"]
+        assert cand["report"]["valid"] is True
+    if len(body["candidates"]) == 2:
+        one, two = (rects(c["layout"]) for c in body["candidates"])
+        changed = [rid for rid in one.keys() | two.keys() if one.get(rid) != two.get(rid)]
+        assert len(changed) >= 2
+
+
+def test_refine_first_proposal_stays_close():
+    r = post(client(None))
+    body = r.json()
+    assert body["status"] == "OK"
+    assert rects(body["candidates"][0]["layout"]) == INPUT
+
+
+def test_refine_with_wish_uses_ai_once():
+    changed = {**CONCEPT, "facade": [{"roomId": "buero-1", "side": "E", "priority": "preferred"}]}
+    ai = FakeAI(json.dumps({"concept": changed, "explanation": "Küche nach Osten gelegt."}))
+    r = post(client(ai), pinned=["wohnen"], wish="Büro nach Osten", brief="Zwei Homeoffices")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert len(ai.calls) == 1
+    call = ai.calls[0]
+    assert call["cache_prefix"] == program_block(PROGRAM, "Zwei Homeoffices")
+    assert "Büro nach Osten" in call["prompt"]
+    assert "x_mm" not in call["prompt"] and "xMm" not in call["prompt"]
+    coords = {str(v) for rid, (x, y, w, d) in INPUT.items() for v in (x, y) if v not in (0, 12000, 10000)}
+    assert not [c for c in coords if c in call["prompt"]]
+    assert body["explanation"] == "Küche nach Osten gelegt."
+    assert body["concept"]["facade"] == changed["facade"]
+    assert body["usage"] == {
+        "inputTokens": 120, "outputTokens": 40, "provider": "fake", "model": "fake-model",
+    }
+    assert body["status"] == "OK"
+    first = body["candidates"][0]["layout"]
+    sides = room_sides(Layout.model_validate(first), PROGRAM.envelope, 0)
+    assert Direction.E in sides["buero-1"]
+    assert rects(first)["wohnen"] == INPUT["wohnen"]
+
+
+def test_refine_accepts_partial_answer():
+    answer = {
+        "explanation": "Büro an die Ostseite.",
+        "facade": [{"roomId": "buero-1", "side": "E", "priority": "preferred"}],
+        "relationships": [],
+    }
+    r = post(client(FakeAI(json.dumps(answer))), wish="Büro nach Osten")
+    body = r.json()
+    assert r.status_code == 200, r.text
+    assert body["concept"]["title"] == CONCEPT["title"]
+    assert body["concept"]["facade"] == answer["facade"]
+    assert body["notes"] == []
+
+
+def test_refine_explanation_truncated():
+    ai = FakeAI(json.dumps({"concept": CONCEPT, "explanation": "x" * 500}))
+    body = post(client(ai), wish="Mehr Licht").json()
+    assert len(body["explanation"]) == 300
+
+
+def test_refine_invalid_answer_keeps_concept():
+    bad = {**CONCEPT, "facade": [{"roomId": "sauna", "side": "S", "priority": "preferred"}]}
+    ai = FakeAI(json.dumps({"concept": bad, "explanation": "Sauna nach Süden."}))
+    r = post(client(ai), wish="Sauna nach Süden")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["concept"] == CONCEPT
+    assert body["explanation"] == ""
+    assert len(body["notes"]) == 1
+    assert body["notes"][0].startswith("Den Wunsch konnte ich nicht umsetzen: ")
+    assert "sauna" in body["notes"][0]
+    assert body["usage"]["provider"] == "fake"
+    assert body["status"] == "OK"
+
+
+def test_refine_non_json_answer_keeps_concept():
+    body = post(client(FakeAI("Keine Ahnung")), wish="Mehr Licht").json()
+    assert body["concept"] == CONCEPT
+    assert body["notes"] == [
+        "Den Wunsch konnte ich nicht umsetzen: Die KI-Antwort war kein gültiges JSON."
+    ]
+
+
+def test_refine_keeps_envelope_when_pinned_room_would_fall_out():
+    smaller = {**CONCEPT, "envelopeWidthMm": 10000,
+               "facade": [{"roomId": "buero-1", "side": "E", "priority": "preferred"}]}
+    ai = FakeAI(json.dumps({"concept": smaller, "explanation": "Kleiner gebaut."}))
+    pinned = [rid for rid, (x, _, w, _) in INPUT.items() if x + w == ENVELOPE_JSON["xMm"] + 12000]
+    assert pinned
+    r = post(client(ai), pinned=pinned, wish="Kleiner")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["envelope"] == ENVELOPE_JSON
+    assert body["concept"]["envelopeWidthMm"] == 12000
+    assert body["concept"]["facade"] == smaller["facade"]
+    assert "Die Hausform habe ich gelassen, weil festgehaltene Räume sonst außerhalb lägen." in body["notes"]
+
+
+def test_refine_infeasible_with_pins():
+    layout = {"rooms": [
+        {"id": "wohnen", "xMm": 4500, "yMm": 0, "widthMm": 7000, "depthMm": 5000},
+        {"id": "buero-2", "xMm": 8000, "yMm": 2000, "widthMm": 4000, "depthMm": 3000},
+    ]}
+    r = post(client(None), layout=layout, pinned=["wohnen", "buero-2"])
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "INFEASIBLE"
+    assert body["message"] == INFEASIBLE_PINS
+    assert body["candidates"] == []
+
+
+def test_refine_unknown_pinned_id():
+    r = post(client(None), pinned=["sauna"])
+    assert r.status_code == 400
+    assert r.json() == {"error": "Festgehaltener Raum 'sauna' kommt im Grundriss nicht vor."}
+
+
+def test_refine_wish_without_key():
+    r = post(client(None), wish="Mehr Licht")
+    assert r.status_code == 503
+    assert r.json() == {"error": "Auf dem Server ist noch kein KI-API-Schlüssel hinterlegt."}
+
+
+def test_refine_ai_timeout(monkeypatch):
+    monkeypatch.setattr(main_mod, "REFINE_AI_TIMEOUT_S", 0.1)
+    r = post(client(FakeAI(json.dumps({"concept": CONCEPT}), delay=2)), wish="Mehr Licht")
+    assert r.status_code == 504
+
+
+def test_refine_wish_too_long():
+    r = post(client(None), wish="x" * 1001)
+    assert r.status_code == 422
+
+
+def test_refine_needs_token():
+    r = client(None).post("/v1/plan/refine", json={})
+    assert r.status_code == 401
+
+
+def test_refine_prompt_has_wish_pins_sides_but_no_coordinates():
+    concept = Concept.model_validate(CONCEPT)
+    sides = room_sides(LAYOUT, PROGRAM.envelope, 0)
+    prompt = refine_prompt(concept, sides, ["wohnen", "kueche"], "Küche nach Süden")
+    assert "Küche nach Süden" in prompt
+    assert '"festgehalten":["wohnen","kueche"]' in prompt
+    for rid, dirs in sides.items():
+        assert f'"{rid}":{json.dumps([d.value for d in dirs])}'.replace(" ", "") in prompt
+    for room in LAYOUT.rooms:
+        for v in (room.x_mm, room.y_mm):
+            if v not in (0, 12000, 10000):
+                assert str(v) not in prompt
+    assert "xMm" not in prompt.split("Antwortformat")[0]
+

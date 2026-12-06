@@ -120,6 +120,16 @@ def _reason(exc: Exception) -> str:
     return str(exc)
 
 
+def check_concept(item: object, program: RoomProgram) -> Concept:
+    """Ein Konzept aus KI-Daten prüfen (Format und Raum-IDs); Fehler als ConceptError."""
+    try:
+        concept = Concept.model_validate(item)
+        _validate_rooms(concept, program)
+    except (ValidationError, ConceptError) as exc:
+        raise ConceptError(_reason(exc)) from exc
+    return concept
+
+
 def parse_concepts(data: dict, program: RoomProgram) -> tuple[list[Concept], list[str]]:
     raw = data.get("concepts") if isinstance(data, dict) else None
     if not isinstance(raw, list):
@@ -131,10 +141,9 @@ def parse_concepts(data: dict, program: RoomProgram) -> tuple[list[Concept], lis
         title = item.get("title") if isinstance(item, dict) else None
         label = title if isinstance(title, str) and title else "ohne Titel"
         try:
-            concept = Concept.model_validate(item)
-            _validate_rooms(concept, program)
-        except (ValidationError, ConceptError) as exc:
-            dropped.append(f"Idee „{label}“ verworfen: {_reason(exc)}")
+            concept = check_concept(item, program)
+        except ConceptError as exc:
+            dropped.append(f"Idee „{label}“ verworfen: {exc}")
             continue
         sig = _signature(concept)
         if sig in seen:

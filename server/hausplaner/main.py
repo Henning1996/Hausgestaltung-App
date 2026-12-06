@@ -16,16 +16,20 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from hausplaner.ai.prompts import MAX_BRIEF_CHARS, concepts_prompt, program_block
+from hausplaner.ai.prompts import MAX_BRIEF_CHARS, concepts_prompt, program_block, refine_prompt
 from hausplaner.ai.providers import Provider, ProviderError, create_providers
 from hausplaner.ai.tasks import TASKS
 from hausplaner.engine.concept import (
     Concept,
     ConceptError,
+    ResolvedConcept,
+    check_concept,
     extract_json,
     parse_concepts,
     resolve,
+    room_sides,
 )
+from hausplaner.engine.geometry import contains, overlap_area_mm2
 from hausplaner.engine.solver import Candidate, SolveStatus, solve
 from hausplaner.engine.validate import validate
 from hausplaner.fixtures import FIXTURE_IDS, load_fixture
@@ -38,6 +42,19 @@ CONCEPTS_AI_TIMEOUT_S = 30
 CONCEPT_SOLVE_S = 6
 MAX_PARALLEL_SOLVES = 2
 CONCEPTS_TOTAL_S = 60
+
+REFINE_AI_TIMEOUT_S = 30
+REFINE_SOLVE_S = 15
+REFINE_TOTAL_S = 40
+MAX_EXPLANATION_CHARS = 300
+REFINE_PROPOSALS = 2
+REFINE_MIN_DIFF = 2
+AI_TIMEOUT_MESSAGE = "Die KI hat nicht rechtzeitig geantwortet. Bitte nochmal versuchen."
+PINS_INFEASIBLE = (
+    "Mit diesen festgehaltenen Räumen passt der Rest nicht – "
+    "lös eine Festhaltung oder ändere den Wunsch."
+)
+KEPT_ENVELOPE = "Die Hausform habe ich gelassen, weil festgehaltene Räume sonst außerhalb lägen."
 
 log = logging.getLogger("hausplaner")
 
@@ -87,6 +104,47 @@ class ConceptsResponse(ApiModel):
     results: list[ConceptResult]
     dropped: list[str]
     usage: Usage
+
+
+class RefineRequest(ApiModel):
+    program: RoomProgram
+    concept: Concept
+    envelope: Rect
+    layout: Layout
+    pinned: list[str] = []
+    wish: str = Field(default="", max_length=1000)
+    brief: str = ""
+    provider: str | None = None
+
+
+class RefineResponse(ApiModel):
+    concept: Concept
+    explanation: str
+    envelope: Rect
+    cutouts: list[Rect]
+    status: SolveStatus
+    candidates: list[Candidate]
+    message: str
+    notes: list[str]
+    usage: Usage | None
+
+
+def _refined_concept(data: dict, current: Concept, program: RoomProgram) -> Concept:
+    """KI-Antwort beim Verfeinern: entweder {"concept": {...}} oder nur die geänderten
+    Felder auf oberster Ebene; fehlende Felder bleiben wie im aktuellen Konzept."""
+    changes = data.get("concept")
+    if not isinstance(changes, dict):
+        changes = {k: v for k, v in data.items() if k != "explanation"}
+    merged = current.model_dump(mode="json", by_alias=True) | changes
+    return check_concept(merged, program)
+
+
+def _pins_fit(resolved: ResolvedConcept, pinned: dict[str, Rect]) -> bool:
+    return all(
+        contains(resolved.envelope, rect)
+        and not any(overlap_area_mm2(rect, c) > 0 for c in resolved.cutouts)
+        for rect in pinned.values()
+    )
 
 
 def _number(value: object) -> str:
@@ -293,9 +351,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 CONCEPTS_AI_TIMEOUT_S,
             )
         except TimeoutError:
-            raise ApiError(
-                "Die KI hat nicht rechtzeitig geantwortet. Bitte nochmal versuchen.", 504
-            ) from None
+            raise ApiError(AI_TIMEOUT_MESSAGE, 504) from None
         usage = Usage(
             input_tokens=completion.input_tokens,
             output_tokens=completion.output_tokens,
@@ -348,6 +404,110 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
         )
         return ConceptsResponse(
             results=list(results), dropped=dropped, usage=usage
+        ).model_dump(mode="json", by_alias=True)
+
+    @app.post("/v1/plan/refine", dependencies=[Depends(require_token)])
+    async def plan_refine(request: Request):
+        started = time.monotonic()
+        req = await _parse_body(request, RefineRequest)
+        ground = {room.id: room for room in req.layout.rooms if room.storey == 0}
+        pinned: dict[str, Rect] = {}
+        for rid in req.pinned:
+            room = ground.get(rid)
+            if room is None:
+                raise ApiError(f"Festgehaltener Raum '{rid}' kommt im Grundriss nicht vor.")
+            pinned[rid] = Rect(
+                x_mm=room.x_mm, y_mm=room.y_mm, width_mm=room.width_mm, depth_mm=room.depth_mm
+            )
+
+        notes: list[str] = []
+        usage: Usage | None = None
+        explanation = ""
+        concept = req.concept
+        wish = req.wish.strip()
+        if wish:
+            provider_id, provider = pick_provider("refine", req.provider)
+            sides = room_sides(req.layout, req.envelope, req.program.plot.north_degrees)
+            try:
+                completion = await asyncio.wait_for(
+                    provider.complete(
+                        TASKS["refine"]["system"],
+                        refine_prompt(req.concept, sides, list(pinned), wish),
+                        cache_prefix=program_block(
+                            req.program, req.brief.strip()[:MAX_BRIEF_CHARS]
+                        ),
+                    ),
+                    REFINE_AI_TIMEOUT_S,
+                )
+            except TimeoutError:
+                raise ApiError(AI_TIMEOUT_MESSAGE, 504) from None
+            usage = Usage(
+                input_tokens=completion.input_tokens,
+                output_tokens=completion.output_tokens,
+                provider=provider_id,
+                model=completion.model,
+            )
+            try:
+                data = extract_json(completion.text)
+                concept = _refined_concept(data, req.concept, req.program)
+                text = data.get("explanation")
+                explanation = text.strip()[:MAX_EXPLANATION_CHARS] if isinstance(text, str) else ""
+            except ConceptError as exc:
+                notes.append(f"Den Wunsch konnte ich nicht umsetzen: {exc}")
+
+        keep_position = bool(pinned)
+
+        def resolve_or_none(item: Concept) -> ResolvedConcept | None:
+            try:
+                return resolve(item, req.program, anchor=req.envelope, keep_position=keep_position)
+            except ConceptError as exc:
+                notes.append(f"Den Wunsch konnte ich nicht umsetzen: {exc}")
+                return None
+
+        resolved = resolve_or_none(concept) if concept is not req.concept else None
+        if resolved is not None and not _pins_fit(resolved, pinned):
+            concept = concept.model_copy(update={
+                "envelope_width_mm": req.concept.envelope_width_mm,
+                "envelope_depth_mm": req.concept.envelope_depth_mm,
+                "cutouts": req.concept.cutouts,
+            })
+            notes.append(KEPT_ENVELOPE)
+            resolved = resolve_or_none(concept)
+        if resolved is None:
+            if concept is not req.concept:
+                concept, explanation = req.concept, ""
+            try:
+                resolved = resolve(
+                    concept, req.program, anchor=req.envelope, keep_position=keep_position
+                )
+            except ConceptError as exc:
+                raise ApiError(str(exc)) from None
+
+        remaining = started + REFINE_TOTAL_S - time.monotonic()
+        if remaining <= 0:
+            result_status, candidates, message = (
+                SolveStatus.TIMEOUT, [], "Die Zeit für das Weiterentwickeln ist abgelaufen."
+            )
+        else:
+            result = await asyncio.to_thread(
+                solve, resolved.program, candidates=REFINE_PROPOSALS,
+                time_limit_s=min(REFINE_SOLVE_S, remaining),
+                cutouts=resolved.cutouts, facade=resolved.facade,
+                fixed=pinned, near=req.layout, min_diff=REFINE_MIN_DIFF,
+            )
+            result_status, candidates, message = result.status, result.candidates, result.message
+        if result_status != SolveStatus.OK and pinned:
+            message = PINS_INFEASIBLE
+        log.info(
+            "refine: %d festgehalten, Wunsch %s, %s, %d Vorschläge, %s Tokens, %d ms",
+            len(pinned), "ja" if wish else "nein", result_status, len(candidates),
+            f"{usage.input_tokens}/{usage.output_tokens}" if usage else "0",
+            (time.monotonic() - started) * 1000,
+        )
+        return RefineResponse(
+            concept=concept, explanation=explanation, envelope=resolved.envelope,
+            cutouts=resolved.cutouts, status=result_status, candidates=candidates,
+            message=message, notes=notes, usage=usage,
         ).model_dump(mode="json", by_alias=True)
 
     @app.get("/v1/plan/fixtures", dependencies=[Depends(require_token)])
