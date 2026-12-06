@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import binascii
 import hmac
 import json
 import logging
@@ -36,8 +38,17 @@ from hausplaner.engine.validate import validate
 from hausplaner.fixtures import FIXTURE_IDS, load_fixture
 from hausplaner.model.schema import ApiModel, Layout, Rect, RoomProgram, Usage
 from hausplaner.settings import Settings
+from hausplaner.site.reading import UnreadableAnswer, build_prompt, parse_observation
 
 MAX_BODY_BYTES = 25 * 1024 * 1024
+
+# Lageplan lesen: Bildgrenzen und Zeitbudgets (Abo-Programme sind langsamer).
+MAX_IMAGE_BYTES = 6 * 1024 * 1024
+MAX_PLOT_LABEL_CHARS = 40
+IMAGE_MAGIC = {"image/jpeg": b"\xff\xd8", "image/png": b"\x89PNG\r\n\x1a\n"}
+SITE_READ_AI_S = {"api": 60.0, "cli": 150.0}
+IMAGE_UNREADABLE = "Das Bild konnte nicht gelesen werden."
+NO_IMAGE_PROVIDER = "Auf dem Server kann gerade keine KI Bilder lesen."
 
 CONCEPT_SOLVE_S = 6
 MAX_PARALLEL_SOLVES = 2
@@ -293,6 +304,17 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             raise ApiError(PROVIDER_NOT_SET_UP if providers else NO_PROVIDER, 503)
         return provider_id, provider
 
+    def reads_images(provider: Provider) -> bool:
+        return bool(getattr(provider, "supports_images", False))
+
+    def pick_image_provider(task_name: str, requested: object) -> tuple[str, Provider]:
+        """Gewünschter oder Standard-Anbieter, wenn er Bilder liest; sonst der erste, der es kann."""
+        for provider_id in (requested, default_provider(task_name), *providers):
+            provider = providers.get(provider_id) if isinstance(provider_id, str) else None
+            if provider is not None and reads_images(provider):
+                return provider_id, provider
+        raise ApiError(NO_IMAGE_PROVIDER, 503)
+
     @app.get("/health")
     async def health():
         return {"ok": True}
@@ -300,7 +322,10 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
     @app.get("/v1/config", dependencies=[Depends(require_token)])
     async def config():
         return {
-            "providers": [{"id": i, "label": p.label, "model": p.model} for i, p in providers.items()],
+            "providers": [
+                {"id": i, "label": p.label, "model": p.model, "supportsImages": reads_images(p)}
+                for i, p in providers.items()
+            ],
             "tasks": {t: {"defaultProvider": default_provider(t)} for t in TASKS},
         }
 
@@ -340,6 +365,73 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             "text": result.text,
             "provider": provider_id,
             "model": result.model,
+            "usage": usage.model_dump(mode="json", by_alias=True),
+        }
+
+    @app.post("/v1/site/read", dependencies=[Depends(require_token)])
+    async def site_read(request: Request):
+        """Liest aus einem Planbild einen Vorschlag für Grundstücksmaße und Straßenseite.
+        Bild und KI-Antwort werden weder gespeichert noch geloggt."""
+        raw = await request.body()
+        if len(raw) > MAX_BODY_BYTES:
+            raise ApiError("Die Anfrage ist zu groß.", 413)
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            raise ApiError("Die Anfrage ist kein gültiges JSON.") from None
+        if not isinstance(body, dict):
+            raise ApiError("Die Anfrage ist kein gültiges JSON.")
+        encoded, media_type = body.get("imageBase64"), body.get("mediaType")
+        if not isinstance(encoded, str) or not encoded:
+            raise ApiError(IMAGE_UNREADABLE)
+        if media_type not in IMAGE_MAGIC:
+            raise ApiError("Bitte ein Foto oder ein Bild als JPEG oder PNG schicken.")
+        if len(encoded) > MAX_IMAGE_BYTES * 4 // 3 + 4:
+            raise ApiError("Das Bild ist zu groß.", 413)
+        try:
+            image = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, ValueError):
+            raise ApiError(IMAGE_UNREADABLE) from None
+        if len(image) > MAX_IMAGE_BYTES:
+            raise ApiError("Das Bild ist zu groß.", 413)
+        if not image.startswith(IMAGE_MAGIC[media_type]):
+            raise ApiError(IMAGE_UNREADABLE)
+        label = body.get("plotLabel")
+        label = " ".join("".join(c if c.isprintable() else " " for c in label).split()) if isinstance(label, str) else ""
+        label = label[:MAX_PLOT_LABEL_CHARS]
+
+        provider_id, provider = pick_image_provider("siteplan", body.get("provider"))
+        started = time.monotonic()
+        try:
+            completion = await asyncio.wait_for(
+                provider.complete(
+                    TASKS["siteplan"]["system"], build_prompt(label or None), image=(media_type, image)
+                ),
+                timeout=SITE_READ_AI_S["cli" if provider_id in CLI_PROVIDER_IDS else "api"],
+            )
+        except TimeoutError:
+            raise ApiError(AI_TIMEOUT_MESSAGE, 504) from None
+        log.info(
+            "siteplan via %s (%s) in %d ms, %d/%d Tokens",
+            provider_id, completion.model, (time.monotonic() - started) * 1000,
+            completion.input_tokens, completion.output_tokens,
+        )
+        try:
+            reading = parse_observation(completion.text)
+        except UnreadableAnswer:
+            raise ApiError(
+                "Die KI hat den Plan nicht verständlich beschrieben. Bitte nochmal versuchen.", 502
+            ) from None
+        usage = Usage(
+            input_tokens=completion.input_tokens,
+            output_tokens=completion.output_tokens,
+            provider=provider_id,
+            model=completion.model,
+        )
+        return {
+            **reading.to_json(),
+            "provider": provider_id,
+            "model": completion.model,
             "usage": usage.model_dump(mode="json", by_alias=True),
         }
 

@@ -19,4 +19,9 @@ TASKS: dict[str, dict[str, str]] = {
             "Du bist ein erfahrener Architekt für Einfamilienhäuser in Deutschland. "
             "Antworte ausschließlich mit JSON, ohne Text davor oder danach."
         )},
+    "siteplan": {"system": (
+            "Du liest Lagepläne, Parzellenpläne und Bebauungspläne für Bauherren in Deutschland. "
+            "Du beschreibst nur, was auf dem Bild zu sehen ist, und rätst keine Maße. "
+            "Antworte ausschließlich mit JSON, ohne Text davor oder danach."
+        )},
 }

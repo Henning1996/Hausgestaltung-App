@@ -74,3 +74,10 @@ oder fehlt.“ Dann den passenden Befehl oben erneut ausführen.
 - Jeder Aufruf hat eine Zeitgrenze (`CLI_TIMEOUT_S`, Standard 600 s; Ideen und
   Verfeinern haben eigene, kürzere Grenzen), höchstens `CLI_MAX_PARALLEL`
   (Standard 2) laufen gleichzeitig. Fehler stehen mit Exit-Code im Server-Log.
+
+## Lageplan lesen
+
+`POST /v1/site/read` liest aus einem Planbild (JPEG/PNG, höchstens 6 MB) einen Vorschlag für
+Grundstücksmaße und Straßenseite. Das Bild geht an die KI aus `TASK_SITEPLAN_PROVIDER` (sonst an die
+erste, die Bilder lesen kann). Über das Claude-Abo kommt das Bild als Nachricht über die Eingabe; die
+Werkzeuge bleiben aus. Bild und KI-Antwort werden weder gespeichert noch geloggt.

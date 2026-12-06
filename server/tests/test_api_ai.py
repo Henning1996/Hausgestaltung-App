@@ -60,13 +60,14 @@ def test_config_lists_providers_and_default():
     assert r.status_code == 200
     assert r.json() == {
         "providers": [
-            {"id": "anthropic", "label": "anthropic", "model": "anthropic-model"},
-            {"id": "openai", "label": "openai", "model": "openai-model"},
+            {"id": "anthropic", "label": "anthropic", "model": "anthropic-model", "supportsImages": False},
+            {"id": "openai", "label": "openai", "model": "openai-model", "supportsImages": False},
         ],
         "tasks": {
             "floorplan": {"defaultProvider": "openai"},
             "concepts": {"defaultProvider": "anthropic"},
             "refine": {"defaultProvider": "anthropic"},
+            "siteplan": {"defaultProvider": "anthropic"},
         },
     }
 
