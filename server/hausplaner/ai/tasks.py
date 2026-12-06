@@ -1,0 +1,14 @@
+"""Aufgaben, die die App an die KI schicken kann.
+
+Pro Aufgabe ist einstellbar, welche KI sie standardmäßig erledigt
+(Umgebungsvariable TASK_<NAME>_PROVIDER).
+"""
+
+TASKS: dict[str, dict[str, str]] = {
+    "floorplan": {
+        "system": (
+            "Du bist ein erfahrener Architekt für Einfamilienhäuser in Deutschland. "
+            "Halte dich exakt an das verlangte Antwortformat."
+        ),
+    },
+}

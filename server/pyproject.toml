@@ -1,0 +1,22 @@
+[project]
+name = "hausplaner-server"
+version = "0.2.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "pydantic>=2",
+    "ortools",
+    "anthropic",
+    "openai",
+]
+
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = ["pytest", "httpx"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
