@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import time
+from collections.abc import Callable
 from typing import Annotated
 
 from pydantic import BaseModel, Field, ValidationError
@@ -51,13 +52,41 @@ class SolveRequest(ApiModel):
     time_limit_s: float = Field(default=10.0, ge=1, le=30)
 
 
+def _number(value: object) -> str:
+    return str(value).replace(".", ",")
+
+
+# Pydantic-Fehlertyp -> deutscher Text (ctx-Werte fließen ein, wo sinnvoll).
+_GERMAN_ERRORS: dict[str, Callable[[dict], str]] = {
+    "greater_than": lambda c: f"muss größer als {_number(c.get('gt'))} sein",
+    "greater_than_equal": lambda c: f"muss mindestens {_number(c.get('ge'))} sein",
+    "less_than": lambda c: f"muss kleiner als {_number(c.get('lt'))} sein",
+    "less_than_equal": lambda c: f"darf höchstens {_number(c.get('le'))} sein",
+    "missing": lambda c: "fehlt",
+    "extra_forbidden": lambda c: "nicht erlaubt",
+    "string_pattern_mismatch": lambda c: "ungültiges Format",
+    "literal_error": lambda c: f"ist kein erlaubter Wert (erlaubt: {c.get('expected')})",
+    "enum": lambda c: f"ist kein erlaubter Wert (erlaubt: {c.get('expected')})",
+    "int_parsing": lambda c: "muss eine ganze Zahl sein",
+    "int_from_float": lambda c: "muss eine ganze Zahl sein",
+    "int_type": lambda c: "muss eine ganze Zahl sein",
+    "float_parsing": lambda c: "muss eine Zahl sein",
+    "float_type": lambda c: "muss eine Zahl sein",
+    "finite_number": lambda c: "muss eine endliche Zahl sein",
+    "string_type": lambda c: "muss ein Text sein",
+    "list_type": lambda c: "muss eine Liste sein",
+    "too_short": lambda c: f"ist zu kurz (mindestens {c.get('min_length')} erforderlich)",
+    "too_long": lambda c: f"ist zu lang (höchstens {c.get('max_length')} erlaubt)",
+}
+
+
 def _german_message(exc: ValidationError) -> str:
     err = exc.errors()[0]
-    msg = err["msg"]
     if err["type"] == "value_error":
-        return msg.removeprefix("Value error, ")
+        return err["msg"].removeprefix("Value error, ")
     loc = ".".join(str(p) for p in err["loc"])
-    return f"Ungültige Eingabe bei „{loc}“: {msg}"
+    text = _GERMAN_ERRORS.get(err["type"], lambda c: "Ungültiger Wert")(err.get("ctx") or {})
+    return f"Ungültige Eingabe bei „{loc}“: {text}"
 
 
 async def _parse_body[T: BaseModel](request: Request, model: type[T]) -> T:

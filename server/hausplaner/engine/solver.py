@@ -9,7 +9,13 @@ from enum import StrEnum
 
 from ortools.sat.python import cp_model
 
-from hausplaner.engine.validate import ValidationReport, validate
+from hausplaner.engine.validate import (
+    CROSS_STOREY_MESSAGE,
+    CheckResult,
+    CheckStatus,
+    ValidationReport,
+    validate,
+)
 from hausplaner.model.schema import (
     MAX_ASPECT_RATIO,
     MIN_SHARED_WALL_MM,
@@ -94,9 +100,9 @@ def _no_option_reason(req: RoomRequirement, env_w_mm: int, env_d_mm: int) -> str
     )
 
 
-def _ground_program(program: RoomProgram) -> RoomProgram:
-    """Teilprogramm nur mit Räumen (und Beziehungen) im Geschoss 0."""
-    rooms = [r for r in program.rooms if r.storey == 0]
+def _ground_program(program: RoomProgram, dropped: frozenset[str] = frozenset()) -> RoomProgram:
+    """Teilprogramm nur mit Räumen (und Beziehungen) im Geschoss 0, ohne `dropped`."""
+    rooms = [r for r in program.rooms if r.storey == 0 and r.id not in dropped]
     ids = {r.id for r in rooms}
     rels = [
         r for r in program.relationships if r.from_id in ids and r.to_id in ids
@@ -227,6 +233,27 @@ def solve(
         else ""
     )
     ground = _ground_program(program)
+    extra: list[CheckResult] = [
+        CheckResult(
+            rule_id="room.present",
+            status=CheckStatus.NOT_CHECKED,
+            element_ids=[rid],
+            message="Obergeschoss wird noch nicht geplant.",
+        )
+        for rid in skipped
+    ]
+    ground_ids = {r.id for r in ground.rooms}
+    for rel in program.relationships:
+        if rel.from_id not in ground_ids or rel.to_id not in ground_ids:
+            if rel.from_id in skipped or rel.to_id in skipped:
+                extra.append(
+                    CheckResult(
+                        rule_id="relationship",
+                        status=CheckStatus.NOT_CHECKED,
+                        element_ids=sorted([rel.from_id, rel.to_id]),
+                        message=CROSS_STOREY_MESSAGE,
+                    )
+                )
     if not ground.rooms:
         return SolveResult(
             status=SolveStatus.INFEASIBLE,
@@ -241,6 +268,37 @@ def solve(
     options = {
         r.id: _size_options(r, grid_mm, env_w, env_d) for r in ground.rooms
     }
+    # Wunschräume ohne zulässige Größe werden weggelassen, Pflichträume nicht.
+    dropped = [
+        r.id
+        for r in ground.rooms
+        if not options[r.id] and r.priority != Priority.REQUIRED
+    ]
+    dropped_note = ""
+    if dropped:
+        dropped_note = "".join(
+            f" Wunschraum „{rid}“ passt in keiner zulässigen Größe und wurde weggelassen."
+            for rid in dropped
+        )
+        skipped_note += dropped_note
+        extra.extend(
+            CheckResult(
+                rule_id="room.present",
+                status=CheckStatus.WARNING,
+                element_ids=[rid],
+                message=f"Wunschraum '{rid}' passt in keiner zulässigen Größe und wurde weggelassen.",
+            )
+            for rid in dropped
+        )
+        ground = _ground_program(program, frozenset(dropped))
+        for rid in dropped:
+            options.pop(rid)
+        if not ground.rooms:
+            return SolveResult(
+                status=SolveStatus.INFEASIBLE,
+                candidates=[],
+                message="Kein Raum im Geschoss 0 ist platzierbar." + skipped_note,
+            )
     problems = [
         _no_option_reason(r, env_w * grid_mm, env_d * grid_mm)
         for r in ground.rooms
@@ -330,6 +388,11 @@ def solve(
             )
         layout = Layout(rooms=placed)
         report = validate(ground, layout)
+        if extra:
+            merged = sorted(
+                [*report.results, *extra], key=lambda r: (r.rule_id, r.element_ids)
+            )
+            report = report.model_copy(update={"results": merged})
         if report.valid:
             found.append(Candidate(layout=layout, report=report))
         else:

@@ -188,3 +188,18 @@ def test_locked_without_previous_fails():
         ("FAIL", "Sperre nicht prüfbar: kein vorheriger Stand übergeben.")
     ]
     assert not report.valid
+
+
+def test_cross_storey_relationship_not_checked():
+    layout = Layout(
+        rooms=[
+            room("wohnen", 0, 0, 7000, 5000),
+            room("kueche", 7000, 0, 3000, 4000, storey=1),
+            room("buero", 0, 5000, 4000, 3000),
+        ]
+    )
+    report = validate(program(), layout)
+    rel = [r for r in report.results if r.rule_id == "relationship"]
+    assert len(rel) == 1
+    assert rel[0].status == CheckStatus.NOT_CHECKED
+    assert rel[0].message == "Beziehung zwischen Geschossen wird noch nicht geprüft."

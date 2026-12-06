@@ -158,3 +158,37 @@ def test_infinity_and_negative_tolerance_are_422_not_500():
     program = klein()
     program["rooms"][0]["minWidthMm"] = -1
     assert c.post("/v1/plan/solve", json={"program": program}, headers=AUTH).status_code == 422
+
+
+def _solve_error(mutate) -> str:
+    program = klein()
+    mutate(program)
+    r = client().post("/v1/plan/solve", json={"program": program}, headers=AUTH)
+    assert r.status_code == 422
+    return r.json()["error"]
+
+
+def test_pydantic_errors_are_german():
+    def area_zero(p):
+        p["rooms"][0]["targetAreaM2"] = 0
+
+    def no_envelope(p):
+        del p["envelope"]
+
+    def extra(p):
+        p["bogus"] = 1
+
+    def bad_id(p):
+        p["rooms"][0]["id"] = "Wohnen 1"
+
+    for mutate, expected in (
+        (area_zero, "größer als 0"),
+        (no_envelope, "fehlt"),
+        (extra, "nicht erlaubt"),
+        (bad_id, "ungültiges Format"),
+    ):
+        msg = _solve_error(mutate)
+        assert msg.startswith("Ungültige Eingabe bei „")
+        assert expected in msg
+        for english in ("Input should", "Field required", "Extra inputs", "String should"):
+            assert english not in msg

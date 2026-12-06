@@ -166,3 +166,72 @@ def test_all_candidates_rejected_by_validator_is_internal_error(monkeypatch):
     monkeypatch.setattr(solver_mod, "validate", always_invalid)
     with pytest.raises(RuntimeError):
         solve(program(), candidates=1)
+
+
+def _rel(a, b, priority="required"):
+    return {"from": a, "to": b, "type": "open_connection", "priority": priority}
+
+
+def test_skipped_upper_storey_rooms_reported():
+    rooms = [
+        {"id": "wohnen", "name": "Wohnen", "type": "living", "targetAreaM2": 35},
+        {"id": "bad-og", "name": "Bad", "type": "bath", "targetAreaM2": 8, "storey": 1},
+    ]
+    result = solve(program_with(rooms))
+    assert result.status == SolveStatus.OK
+    for c in result.candidates:
+        assert c.report.valid is True
+        hits = [r for r in c.report.results if r.rule_id == "room.present" and r.element_ids == ["bad-og"]]
+        assert len(hits) == 1
+        assert hits[0].status == "NOT_CHECKED"
+        assert hits[0].message == "Obergeschoss wird noch nicht geplant."
+        keys = [(r.rule_id, r.element_ids) for r in c.report.results]
+        assert keys == sorted(keys)
+
+
+def test_cross_storey_relationship_not_checked():
+    rooms = [
+        {"id": "wohnen", "name": "Wohnen", "type": "living", "targetAreaM2": 35},
+        {"id": "bad-og", "name": "Bad", "type": "bath", "targetAreaM2": 8, "storey": 1},
+    ]
+    result = solve(program_with(rooms, relationships=[_rel("wohnen", "bad-og")]))
+    assert result.status == SolveStatus.OK
+    for c in result.candidates:
+        hits = [r for r in c.report.results if r.rule_id == "relationship"]
+        assert len(hits) == 1
+        assert hits[0].status == "NOT_CHECKED"
+        assert hits[0].message == "Beziehung zwischen Geschossen wird noch nicht geprüft."
+        assert c.report.valid is True
+
+
+def test_preferred_room_without_size_is_dropped():
+    rooms = [
+        {"id": "wohnen", "name": "Wohnen", "type": "living", "targetAreaM2": 35},
+        {"id": "kueche", "name": "Küche", "type": "kitchen", "targetAreaM2": 12},
+        {
+            "id": "buero",
+            "name": "Büro",
+            "type": "office",
+            "targetAreaM2": 12,
+            "priority": "preferred",
+            "minWidthMm": 50000,
+        },
+    ]
+    result = solve(program_with(rooms, relationships=[_rel("wohnen", "kueche"), _rel("kueche", "buero", "preferred")]))
+    assert result.status == SolveStatus.OK
+    assert "buero" in result.message
+    assert result.candidates
+    for c in result.candidates:
+        assert all(r.id != "buero" for r in c.layout.rooms)
+        warn = [r for r in c.report.results if r.rule_id == "room.present" and r.element_ids == ["buero"]]
+        assert len(warn) == 1 and warn[0].status == "WARNING"
+        assert c.report.valid is True
+
+
+def test_required_room_without_size_stays_infeasible():
+    rooms = [
+        {"id": "wohnen", "name": "Wohnen", "type": "living", "targetAreaM2": 35},
+        {"id": "buero", "name": "Büro", "type": "office", "targetAreaM2": 12, "minWidthMm": 50000},
+    ]
+    result = solve(program_with(rooms))
+    assert result.status == SolveStatus.INFEASIBLE

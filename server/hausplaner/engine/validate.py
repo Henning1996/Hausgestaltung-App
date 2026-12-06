@@ -49,6 +49,9 @@ class ValidationReport(ApiModel):
     metrics: Metrics
 
 
+CROSS_STOREY_MESSAGE = "Beziehung zwischen Geschossen wird noch nicht geprüft."
+
+
 def _num(value: float) -> str:
     text = f"{value:.2f}".rstrip("0").rstrip(".")
     return text.replace(".", ",")
@@ -164,7 +167,10 @@ def validate(
                 f"Beziehung '{ids[0]}' – '{ids[1]}' konnte nicht geprüft werden, "
                 "weil ein Raum fehlt.")
             continue
-        wall = shared_wall_mm(a, b) if a.storey == b.storey else 0
+        if a.storey != b.storey:
+            add("relationship", CheckStatus.NOT_CHECKED, ids, CROSS_STOREY_MESSAGE)
+            continue
+        wall = shared_wall_mm(a, b)
         if wall >= MIN_SHARED_WALL_MM:
             add("relationship", CheckStatus.PASS, ids,
                 f"'{ids[0]}' und '{ids[1]}' haben {wall} mm gemeinsame Wand.")
