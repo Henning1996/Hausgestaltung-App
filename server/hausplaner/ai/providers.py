@@ -20,6 +20,8 @@ class ProviderError(Exception):
 class Completion:
     text: str
     model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
 
 
 class Provider(Protocol):
@@ -27,7 +29,7 @@ class Provider(Protocol):
     label: str
     model: str
 
-    async def complete(self, system: str, prompt: str) -> Completion: ...
+    async def complete(self, system: str, prompt: str, cache_prefix: str | None = None) -> Completion: ...
 
 
 class AnthropicProvider:
@@ -39,7 +41,13 @@ class AnthropicProvider:
         self.model = model
         self.effort = effort
 
-    async def complete(self, system: str, prompt: str) -> Completion:
+    async def complete(self, system: str, prompt: str, cache_prefix: str | None = None) -> Completion:
+        content: str | list[dict] = prompt
+        if cache_prefix:
+            content = [
+                {"type": "text", "text": cache_prefix, "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": prompt},
+            ]
         try:
             async with self.client.beta.messages.stream(
                 model=self.model,
@@ -49,7 +57,7 @@ class AnthropicProvider:
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
                 system=system,
-                messages=[{"role": "user", "content": prompt}],
+                messages=[{"role": "user", "content": content}],
             ) as stream:
                 message = await stream.get_final_message()
         except anthropic.APIError as error:
@@ -59,7 +67,15 @@ class AnthropicProvider:
         if message.stop_reason == "max_tokens":
             raise ProviderError("Die Antwort von Claude war zu lang und wurde abgeschnitten.")
         text = "\n".join(b.text for b in message.content if b.type == "text")
-        return Completion(text=text, model=message.model)
+        usage = message.usage
+        input_tokens = (
+            (usage.input_tokens or 0)
+            + (getattr(usage, "cache_read_input_tokens", 0) or 0)
+            + (getattr(usage, "cache_creation_input_tokens", 0) or 0)
+        )
+        return Completion(
+            text=text, model=message.model, input_tokens=input_tokens, output_tokens=usage.output_tokens or 0
+        )
 
 
 class OpenAIProvider:
@@ -70,7 +86,9 @@ class OpenAIProvider:
         self.client = openai.AsyncOpenAI(api_key=api_key)
         self.model = model
 
-    async def complete(self, system: str, prompt: str) -> Completion:
+    async def complete(self, system: str, prompt: str, cache_prefix: str | None = None) -> Completion:
+        if cache_prefix:
+            prompt = f"{cache_prefix}\n\n{prompt}"
         messages = [{"role": "user", "content": prompt}]
         if system:
             messages.insert(0, {"role": "system", "content": system})
@@ -82,7 +100,13 @@ class OpenAIProvider:
         if choice and choice.finish_reason == "length":
             raise ProviderError("Die Antwort von ChatGPT war zu lang und wurde abgeschnitten.")
         text = (choice.message.content if choice else None) or ""
-        return Completion(text=text, model=completion.model)
+        usage = completion.usage
+        return Completion(
+            text=text,
+            model=completion.model,
+            input_tokens=(usage.prompt_tokens or 0) if usage else 0,
+            output_tokens=(usage.completion_tokens or 0) if usage else 0,
+        )
 
 
 def create_providers(settings: Settings) -> dict[str, Provider]:

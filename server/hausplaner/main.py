@@ -20,7 +20,7 @@ from hausplaner.ai.tasks import TASKS
 from hausplaner.engine.solver import solve
 from hausplaner.engine.validate import validate
 from hausplaner.fixtures import FIXTURE_IDS, load_fixture
-from hausplaner.model.schema import ApiModel, Layout, RoomProgram
+from hausplaner.model.schema import ApiModel, Layout, RoomProgram, Usage
 from hausplaner.settings import Settings
 
 MAX_BODY_BYTES = 25 * 1024 * 1024
@@ -202,8 +202,23 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             )
         started = time.monotonic()
         result = await provider.complete(task["system"], prompt)
-        log.info("%s via %s (%s) in %d ms", task_name, provider_id, result.model, (time.monotonic() - started) * 1000)
-        return {"text": result.text, "provider": provider_id, "model": result.model}
+        log.info(
+            "%s via %s (%s) in %d ms, %d/%d Tokens",
+            task_name, provider_id, result.model, (time.monotonic() - started) * 1000,
+            result.input_tokens, result.output_tokens,
+        )
+        usage = Usage(
+            input_tokens=result.input_tokens,
+            output_tokens=result.output_tokens,
+            provider=provider_id,
+            model=result.model,
+        )
+        return {
+            "text": result.text,
+            "provider": provider_id,
+            "model": result.model,
+            "usage": usage.model_dump(),
+        }
 
     @app.post("/v1/plan/validate", dependencies=[Depends(require_token)])
     async def plan_validate(request: Request):

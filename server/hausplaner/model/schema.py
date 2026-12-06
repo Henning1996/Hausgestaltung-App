@@ -28,6 +28,15 @@ class ApiModel(BaseModel):
     )
 
 
+class Usage(ApiModel):
+    """KI-Verbrauch eines Aufrufs."""
+
+    input_tokens: int
+    output_tokens: int
+    provider: str
+    model: str
+
+
 class RoomType(StrEnum):
     LIVING = "living"
     KITCHEN = "kitchen"

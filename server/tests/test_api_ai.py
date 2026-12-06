@@ -12,12 +12,12 @@ class FakeProvider:
         self.label = id
         self.model = f"{id}-model"
 
-    async def complete(self, system: str, prompt: str) -> Completion:
+    async def complete(self, system: str, prompt: str, cache_prefix: str | None = None) -> Completion:
         return Completion(text=f"antwort von {self.id}", model=self.model)
 
 
 class FailingProvider(FakeProvider):
-    async def complete(self, system: str, prompt: str) -> Completion:
+    async def complete(self, system: str, prompt: str, cache_prefix: str | None = None) -> Completion:
         raise ProviderError("Kaputt", 503)
 
 
@@ -69,7 +69,27 @@ def test_config_lists_providers_and_default():
 def test_default_provider_from_task_setting():
     r = post(client(), {"task": "floorplan", "prompt": "Hallo"})
     assert r.status_code == 200
-    assert r.json() == {"text": "antwort von openai", "provider": "openai", "model": "openai-model"}
+    assert r.json() == {
+        "text": "antwort von openai",
+        "provider": "openai",
+        "model": "openai-model",
+        "usage": {"input_tokens": 0, "output_tokens": 0, "provider": "openai", "model": "openai-model"},
+    }
+
+
+def test_complete_returns_usage():
+    class UsageProvider(FakeProvider):
+        async def complete(self, system: str, prompt: str, cache_prefix: str | None = None) -> Completion:
+            return Completion("x", self.model, 12, 34)
+
+    c = client(providers={"openai": UsageProvider("openai")})
+    r = post(c, {"task": "floorplan", "prompt": "Hallo"})
+    assert r.json()["usage"] == {
+        "input_tokens": 12,
+        "output_tokens": 34,
+        "provider": "openai",
+        "model": "openai-model",
+    }
 
 
 def test_app_can_choose_provider():
