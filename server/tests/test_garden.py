@@ -157,3 +157,14 @@ def test_note_when_the_wanted_side_has_no_room():
     result = place(back, [el("terrace", name="Schattenplatz", side="N", size="medium")])
     assert len(by_kind(result, "terrace")) == 1
     assert result.notes == ["„Schattenplatz“ liegt nicht im Norden wie gedacht – dort ist zu wenig Platz."]
+
+
+def test_pool_goes_first_when_the_terrace_would_take_its_only_spot():
+    # Haus weit hinten und breit: Nur der Norden hat Platz für den Pool – genau dort will auch die Terrasse hin.
+    tight = site(
+        house=[{"id": "wohnen", "name": "Wohnen", "type": "living", "xMm": 5000, "yMm": 9500, "widthMm": 10500, "depthMm": 10500}],
+        driveway={"xMm": 1500, "yMm": 6000, "widthMm": 3000, "depthMm": 19000},
+    )
+    result = place(tight, [el("terrace", size="large", side="N", roomId="wohnen"), el("pool", side="N")])
+    assert result.unplaced == []
+    assert len(by_kind(result, "pool")) == 1 and len(by_kind(result, "terrace")) == 1

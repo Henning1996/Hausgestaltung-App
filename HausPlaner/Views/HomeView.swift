@@ -7,6 +7,7 @@ enum HomeRoute: Hashable {
     case proposals(generate: Bool)
     case quickProposals
     case floorPlan(Variant)
+    case garden(Variant)
     case costs
     case advanced
 }
@@ -53,6 +54,7 @@ struct HomeView: View {
                 proposalsSection
                 stepsSection
                 plansSection
+                gardenSection
                 Section {
                     NavigationLink(value: HomeRoute.costs) { Label("Kosten im Detail", systemImage: "eurosign.circle") }
                     NavigationLink(value: HomeRoute.advanced) { Label("Erweitert", systemImage: "slider.horizontal.3") }
@@ -70,6 +72,8 @@ struct HomeView: View {
                     CandidatesView(project: project) { path = NavigationPath() }
                 case .floorPlan(let variant):
                     VariantEditorView(project: project, variant: variant)
+                case .garden(let variant):
+                    GardenConceptsView(project: project, variant: variant)
                 case .costs:
                     BudgetView(project: project)
                 case .advanced:
@@ -229,6 +233,27 @@ struct HomeView: View {
                 Text("Hier erscheinen die Vorschläge, die ihr mit „Diesen Grundriss nehmen“ auswählt.")
             }
         }
+    }
+
+    // MARK: Garten & Außen
+
+    private var gardenSection: some View {
+        Section {
+            Button(action: openGarden) {
+                Label("Garten & Außen planen", systemImage: "leaf")
+            }
+        } footer: {
+            Text("Terrasse, Pool, Beete und Hecken als stimmiges Konzept fürs ganze Grundstück – passend zu eurem Grundriss, mit Pflanzen fürs Münsterland.")
+        }
+    }
+
+    private func openGarden() {
+        let plans = project.currentFloorPlans.filter { !($0.rooms ?? []).isEmpty }
+        guard let plan = plans.first(where: \.isFavorite) ?? plans.first else {
+            notice = "Zuerst einen Grundriss wählen – dann passt die Terrasse zum Wohnzimmer."
+            return
+        }
+        path.append(HomeRoute.garden(plan))
     }
 
     private func addOwnPlan() {

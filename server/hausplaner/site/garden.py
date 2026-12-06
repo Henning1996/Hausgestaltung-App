@@ -187,7 +187,22 @@ def _street_distance(street: EnvSide, grid: _Grid, x0: int, y0: int, x1: int, y1
     return {EnvSide.BOTTOM: grid.d - y1, EnvSide.TOP: y0, EnvSide.LEFT: x0, EnvSide.RIGHT: grid.w - x1}[street]
 
 
+# Wenn etwas keinen Platz findet: Pool vor der Terrasse setzen (er ist am schwersten unterzubringen).
+POOL_FIRST = [GardenKind.CARPORT, GardenKind.GARAGE, GardenKind.POOL, GardenKind.TERRACE,
+              GardenKind.PLAY, GardenKind.SHED, GardenKind.BED]
+
+
 def place(site: GardenSite, elements: list[GardenElement]) -> GardenResult:
+    """Setzt die Flächen; passt nicht alles, wird eine zweite Reihenfolge versucht."""
+    result = _place(site, elements, ORDER)
+    if result.unplaced:
+        other = _place(site, elements, POOL_FIRST)
+        if len(other.unplaced) < len(result.unplaced):
+            return other
+    return result
+
+
+def _place(site: GardenSite, elements: list[GardenElement], order: list[GardenKind]) -> GardenResult:
     """Setzt die Elemente nacheinander an die jeweils beste freie Stelle."""
     grid = _Grid(site.plot.width_mm // GRID_MM, site.plot.depth_mm // GRID_MM)
     for room in site.house:
@@ -211,7 +226,7 @@ def place(site: GardenSite, elements: list[GardenElement]) -> GardenResult:
     unplaced: list[tuple[int, str]] = []
     notes: list[str] = []
 
-    indexed = sorted(enumerate(elements), key=lambda item: (ORDER.index(item[1].kind), item[0]))
+    indexed = sorted(enumerate(elements), key=lambda item: (order.index(item[1].kind), item[0]))
     for index, element in indexed:
         kind = element.kind
         name = element.name.strip() or DEFAULT_NAMES[kind]

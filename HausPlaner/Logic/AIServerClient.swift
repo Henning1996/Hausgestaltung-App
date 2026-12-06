@@ -240,6 +240,26 @@ struct AIServerClient {
         return try decode(PlanConceptsResponse.self, from: data)
     }
 
+    func makeGardenRequest(
+        site: GardenSite, wishes: [String], style: String, notes: String, count: Int = 3, provider: AIProviderChoice
+    ) throws -> URLRequest {
+        let body = GardenRequestBody(
+            site: site, wishes: wishes, style: style, notes: String(notes.prefix(600)), count: count,
+            provider: provider == .standard ? nil : provider.rawValue)
+        var request = try makeJSONRequest(path: "v1/site/concepts", body: body)
+        // Über das Abo braucht die KI bis zu zweieinhalb Minuten.
+        request.timeoutInterval = 180
+        return request
+    }
+
+    /// Grundstückskonzepte: Die KI entwirft, der Server setzt die Flächen maßgenau.
+    func gardenConcepts(
+        site: GardenSite, wishes: [String], style: String, notes: String, provider: AIProviderChoice
+    ) async throws -> GardenResponse {
+        let data = try await send(try makeGardenRequest(site: site, wishes: wishes, style: style, notes: notes, provider: provider))
+        return try decode(GardenResponse.self, from: data)
+    }
+
     func refine(
         program: PlanProgram, concept: PlanConcept, envelope: PlanRect, layout: PlanLayout,
         pinned: [String], wish: String, brief: String, provider: AIProviderChoice, turn: Int = 0

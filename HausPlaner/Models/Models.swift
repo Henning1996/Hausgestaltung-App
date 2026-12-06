@@ -76,6 +76,12 @@ final class Project {
     var houseProportion: Double = 0.5
     /// rawValues der gewünschten Hausformen (leer = die KI wählt).
     var preferredShapeRaws: [String] = []
+    /// Grundstückskonzept: gewählte Wünsche (`GardenWish`), Stil, Poolgröße, Freitext, letzte Konzepte (JSON).
+    var gardenWishRaws: [String] = [GardenWish.terrace.rawValue, GardenWish.green.rawValue]
+    var gardenStyleRaw: String = GardenStyle.natural.rawValue
+    var poolSizeRaw: String = PoolSize.small.rawValue
+    var gardenNotes: String = ""
+    var gardenConceptsData: Data?
     var ruleBoundaryDistance: Double = 3
     var ruleMaxBuiltShare: Double = 0.4
     var ruleMaxSealedShare: Double = 0.6
@@ -123,6 +129,21 @@ final class Project {
 
     var sortedVariants: [Variant] {
         (variants ?? []).sorted { $0.createdAt < $1.createdAt }
+    }
+
+    var gardenWishes: [GardenWish] {
+        get { GardenWish.allCases.filter { gardenWishRaws.contains($0.rawValue) } }
+        set { gardenWishRaws = GardenWish.allCases.filter(newValue.contains).map(\.rawValue) }
+    }
+
+    var gardenStyle: GardenStyle {
+        get { GardenStyle(rawValue: gardenStyleRaw) ?? .natural }
+        set { gardenStyleRaw = newValue.rawValue }
+    }
+
+    var poolSize: PoolSize {
+        get { PoolSize(rawValue: poolSizeRaw) ?? .small }
+        set { poolSizeRaw = newValue.rawValue }
     }
 
     var entranceSide: EntranceSide {
