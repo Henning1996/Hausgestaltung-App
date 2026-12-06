@@ -64,21 +64,57 @@ struct AIServerClient {
     var config: AIServerConfig
     var session: URLSession = .shared
 
-    func makeRequest(task: String, prompt: String, provider: AIProviderChoice) throws -> URLRequest {
-        var request = URLRequest(url: config.baseURL.appending(path: "v1/ai/complete"))
-        request.httpMethod = "POST"
-        // Mit Nachdenken kann die KI einige Minuten brauchen.
-        request.timeoutInterval = 15 * 60
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    /// Gemeinsamer Bau aller Anfragen: Adresse, Bearer-Token, JSON-Körper.
+    func makeJSONRequest(path: String, method: String = "POST", body: (some Encodable)?) throws -> URLRequest {
+        var request = URLRequest(url: config.baseURL.appending(path: path))
+        request.httpMethod = method
         request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
-        var body = ["task": task, "prompt": prompt]
-        if provider != .standard { body["provider"] = provider.rawValue }
-        request.httpBody = try JSONEncoder().encode(body)
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONEncoder().encode(body)
+        }
         return request
     }
 
-    func complete(task: String, prompt: String, provider: AIProviderChoice) async throws -> AIServerAnswer {
-        let request = try makeRequest(task: task, prompt: prompt, provider: provider)
+    func makeRequest(task: String, prompt: String, provider: AIProviderChoice) throws -> URLRequest {
+        var body = ["task": task, "prompt": prompt]
+        if provider != .standard { body["provider"] = provider.rawValue }
+        var request = try makeJSONRequest(path: "v1/ai/complete", body: body)
+        // Mit Nachdenken kann die KI einige Minuten brauchen.
+        request.timeoutInterval = 15 * 60
+        return request
+    }
+
+    private struct SolveBody: Encodable {
+        var program: PlanProgram
+        var candidates: Int
+        var timeLimitS: Int
+    }
+
+    private struct ValidateBody: Encodable {
+        var program: PlanProgram
+        var layout: PlanLayout
+    }
+
+    func makeSolveRequest(program: PlanProgram, candidates: Int, timeLimit: Int) throws -> URLRequest {
+        var request = try makeJSONRequest(
+            path: "v1/plan/solve",
+            body: SolveBody(program: program, candidates: candidates, timeLimitS: timeLimit))
+        request.timeoutInterval = 60
+        return request
+    }
+
+    func makeValidateRequest(program: PlanProgram, layout: PlanLayout) throws -> URLRequest {
+        try makeJSONRequest(path: "v1/plan/validate", body: ValidateBody(program: program, layout: layout))
+    }
+
+    func makeFixtureRequest(id: String) throws -> URLRequest {
+        try makeJSONRequest(path: "v1/plan/fixtures/\(id)", method: "GET", body: Optional<String>.none)
+    }
+
+    /// Schickt die Anfrage ab und liefert die Antwortdaten; Fehler wie gehabt
+    /// als `AIServerError` (Servertext bei Nicht-200, `.unreachable` bei Netzfehlern).
+    private func send(_ request: URLRequest) async throws -> Data {
         let data: Data
         let response: URLResponse
         do {
@@ -94,6 +130,26 @@ struct AIServerClient {
             let message = (try? JSONDecoder().decode(Failure.self, from: data))?.error
             throw AIServerError.server(message ?? "Der KI-Server hat mit Fehler \(status) geantwortet.")
         }
+        return data
+    }
+
+    func complete(task: String, prompt: String, provider: AIProviderChoice) async throws -> AIServerAnswer {
+        let data = try await send(try makeRequest(task: task, prompt: prompt, provider: provider))
         return try JSONDecoder().decode(AIServerAnswer.self, from: data)
+    }
+
+    func solve(program: PlanProgram, candidates: Int = 3, timeLimit: Int = 20) async throws -> PlanSolveResult {
+        let data = try await send(try makeSolveRequest(program: program, candidates: candidates, timeLimit: timeLimit))
+        return try JSONDecoder().decode(PlanSolveResult.self, from: data)
+    }
+
+    func validate(program: PlanProgram, layout: PlanLayout) async throws -> PlanReport {
+        let data = try await send(try makeValidateRequest(program: program, layout: layout))
+        return try JSONDecoder().decode(PlanReport.self, from: data)
+    }
+
+    func fixture(id: String) async throws -> PlanProgram {
+        let data = try await send(try makeFixtureRequest(id: id))
+        return try JSONDecoder().decode(PlanProgram.self, from: data)
     }
 }
