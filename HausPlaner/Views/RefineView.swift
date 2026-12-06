@@ -10,7 +10,6 @@ struct RefineView: View {
     var onAdopted: () -> Void = {}
 
     @State private var model: RefineModel
-    @State private var task: Task<Void, Never>?
     @State private var adoptedMessage: String?
     @State private var adoptedShown = false
     @State private var returnRequested = false
@@ -60,7 +59,6 @@ struct RefineView: View {
         }
         .onDisappear {
             if model.state == .loading {
-                task?.cancel()
                 model.cancel()
             }
         }
@@ -95,7 +93,6 @@ struct RefineView: View {
                     Text("Rechne …").foregroundStyle(.secondary)
                     Spacer()
                     Button("Abbrechen") {
-                        task?.cancel()
                         model.cancel()
                     }
                     .buttonStyle(.bordered)
@@ -118,7 +115,7 @@ struct RefineView: View {
 
     @ViewBuilder private var proposalSection: some View {
         if model.proposals.count > 1 {
-            Picker("Vorschlag", selection: Binding(get: { model.selected }, set: { model.choose($0) })) {
+            Picker("Vorschlag", selection: Binding(get: { model.selected }, set: { model.choose($0, context: context) })) {
                 ForEach(model.proposals.indices, id: \.self) { Text("Vorschlag \($0 + 1)").tag($0) }
             }
             .pickerStyle(.segmented)
@@ -141,7 +138,7 @@ struct RefineView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Schritte").font(.headline)
                 ForEach(Array(steps.enumerated()), id: \.element.persistentModelID) { index, step in
-                    Button { model.restore(step: step) } label: {
+                    Button { model.restore(step: step, context: context) } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("\(index + 1). " + step.createdAt.formatted(date: .abbreviated, time: .shortened)).font(.subheadline)
@@ -162,16 +159,13 @@ struct RefineView: View {
 
     private func recompute() {
         guard let config = AIServerConfig.current else {
-            task = Task { await model.recompute(project: project, context: context) { _, _, _, _, _, _, _ in throw AIServerError.notConfigured } }
+            model.start(project: project, context: context) { _, _, _, _, _, _, _ in throw AIServerError.notConfigured }
             return
         }
         let client = AIServerClient(config: config)
-        task?.cancel()
-        task = Task {
-            await model.recompute(project: project, context: context) { program, concept, envelope, layout, pinned, wish, brief in
-                try await client.refine(program: program, concept: concept, envelope: envelope, layout: layout,
-                                        pinned: pinned, wish: wish, brief: brief, provider: .standard)
-            }
+        model.start(project: project, context: context) { program, concept, envelope, layout, pinned, wish, brief in
+            try await client.refine(program: program, concept: concept, envelope: envelope, layout: layout,
+                                    pinned: pinned, wish: wish, brief: brief, provider: .standard)
         }
     }
 

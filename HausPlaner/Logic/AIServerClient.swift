@@ -140,9 +140,10 @@ struct AIServerClient {
         var request = try makeJSONRequest(
             path: "v1/plan/concepts",
             body: ConceptsBody(
-                program: program, count: count, wishes: wishes, brief: brief,
+                program: program, count: min(max(count, 3), 5), wishes: wishes, brief: brief,
                 provider: provider == .standard ? nil : provider.rawValue))
-        request.timeoutInterval = 75
+        // Server-Budget: 60 s mit API, 120 s mit Abo-Anbieter (claude-cli/codex-cli) – plus Puffer.
+        request.timeoutInterval = 135
         return request
     }
 
@@ -156,7 +157,8 @@ struct AIServerClient {
                 program: program, concept: concept, envelope: envelope, layout: layout,
                 pinned: pinned, wish: wish, brief: brief,
                 provider: provider == .standard ? nil : provider.rawValue))
-        request.timeoutInterval = 50
+        // Server-Budget: 40 s mit API, 80 s mit Abo-Anbieter – plus Puffer.
+        request.timeoutInterval = 95
         return request
     }
 

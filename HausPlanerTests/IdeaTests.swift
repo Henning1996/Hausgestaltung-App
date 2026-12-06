@@ -96,7 +96,7 @@ final class IdeaTests: XCTestCase {
         let program = PlanProgram(
             plot: PlanPlot(widthMm: 20000, depthMm: 30000, northDegrees: 0), envelope: envelope, rooms: [], relationships: [])
         let c = try client.makeConceptsRequest(program: program, count: 4, wishes: "w", brief: "b", provider: .standard)
-        XCTAssertEqual(c.timeoutInterval, 75)
+        XCTAssertEqual(c.timeoutInterval, 135)
         XCTAssertEqual(c.url?.path, "/v1/plan/concepts")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(c.httpBody)) as? [String: Any])
         XCTAssertNil(body["provider"])
@@ -104,11 +104,22 @@ final class IdeaTests: XCTestCase {
         let r = try client.makeRefineRequest(
             program: program, concept: concept("A"), envelope: envelope, layout: layout(0),
             pinned: ["wohnen"], wish: "", brief: "", provider: .openai)
-        XCTAssertEqual(r.timeoutInterval, 50)
+        XCTAssertEqual(r.timeoutInterval, 95)
         XCTAssertEqual(r.url?.path, "/v1/plan/refine")
         let rb = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(r.httpBody)) as? [String: Any])
         XCTAssertEqual(rb["provider"] as? String, "openai")
         XCTAssertEqual(rb["pinned"] as? [String], ["wohnen"])
+    }
+
+    func testConceptsCountIsClampedToThreeToFive() throws {
+        let client = AIServerClient(config: AIServerConfig(info: ["HausPlanerServerURL": "https://x.test", "HausPlanerAppToken": "t"])!)
+        let program = PlanProgram(
+            plot: PlanPlot(widthMm: 20000, depthMm: 30000, northDegrees: 0), envelope: envelope, rooms: [], relationships: [])
+        for (given, sent) in [(1, 3), (3, 3), (4, 4), (5, 5), (9, 5)] {
+            let request = try client.makeConceptsRequest(program: program, count: given, wishes: "", brief: "", provider: .standard)
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+            XCTAssertEqual(body["count"] as? Int, sent, "count \(given)")
+        }
     }
 
     func testUsageDisplayText() {
@@ -174,6 +185,19 @@ final class IdeaTests: XCTestCase {
         XCTAssertEqual(current.envelope, envelope)
         XCTAssertEqual(idea.steps?.count, 2)
         XCTAssertEqual(first.pinnedIDs, ["wohnen"])
+    }
+
+    func testCurrentSkipsUndecodableLastStepToLatestValidStep() throws {
+        let context = try makeContext()
+        let project = Project(name: "P")
+        context.insert(project)
+        let idea = IdeaStore.save(conceptsResponse(["A"]), to: project, context: context)[0]
+        let first = try XCTUnwrap(IdeaStore.addStep(refineResponse(candidates: [candidate(100), candidate(200)]), wish: "w1", pinned: [], to: idea, context: context))
+        first.chosenIndex = 1
+        let broken = try XCTUnwrap(IdeaStore.addStep(refineResponse(candidates: [candidate(300)]), wish: "w2", pinned: [], to: idea, context: context))
+        broken.createdAt = first.createdAt.addingTimeInterval(1)
+        broken.responseData = Data("kaputt".utf8)
+        XCTAssertEqual(IdeaStore.current(of: idea)?.layout, layout(200))
     }
 
     func testAddStepWithoutCandidatesReturnsNil() throws {
@@ -431,6 +455,59 @@ final class RefineModelTests: XCTestCase {
         }
         XCTAssertEqual(sentX, 100)
         XCTAssertEqual(idea.steps?.count, 3)
+    }
+
+    func testRestoreDuringLoadingCancelsAndIgnoresLateAnswer() async throws {
+        let context = try makeContext()
+        let (project, idea) = makeIdea(context)
+        let model = RefineModel(idea: idea)
+        await model.recompute(project: project, context: context) { _, _, _, _, _, _, _ in self.response([100, 200], title: "Eins") }
+        let first = try XCTUnwrap(idea.steps?.first)
+        model.choose(1, context: context)
+
+        var resume: CheckedContinuation<Void, Never>?
+        var sawCancel = false
+        model.wish = "Mehr Licht"
+        let task = model.start(project: project, context: context) { _, _, _, _, _, _, _ in
+            // Langsamer Server, der Abbrechen ignoriert und trotzdem spät antwortet.
+            await withCheckedContinuation { resume = $0 }
+            sawCancel = Task.isCancelled
+            return self.response([900], title: "Spät")
+        }
+        while resume == nil { await Task.yield() }
+        XCTAssertEqual(model.state, .loading)
+
+        model.restore(step: first, context: context)
+        XCTAssertEqual(model.state, .idle)
+        resume?.resume()
+        await task.value
+
+        XCTAssertTrue(sawCancel)
+        XCTAssertEqual(idea.steps?.count, 1)
+        XCTAssertEqual(model.state, .idle)
+        XCTAssertEqual(model.currentConcept?.title, "Eins")
+        XCTAssertEqual(model.currentLayout, candidate(200).layout)
+        XCTAssertEqual(model.selected, 1)
+        XCTAssertEqual(IdeaStore.current(of: idea)?.layout, candidate(200).layout)
+        XCTAssertFalse(context.hasChanges)
+    }
+
+    func testCancelStopsRunningStart() async throws {
+        let context = try makeContext()
+        let (project, idea) = makeIdea(context)
+        let model = RefineModel(idea: idea)
+        var resume: CheckedContinuation<Void, Never>?
+        let task = model.start(project: project, context: context) { _, _, _, _, _, _, _ in
+            await withCheckedContinuation { resume = $0 }
+            return self.response([900])
+        }
+        while resume == nil { await Task.yield() }
+        model.cancel()
+        XCTAssertEqual(model.state, .idle)
+        resume?.resume()
+        await task.value
+        XCTAssertTrue((idea.steps ?? []).isEmpty)
+        XCTAssertEqual(model.currentConcept?.title, "Start")
     }
 
     func testRoomHitTest() {

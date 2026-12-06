@@ -32,6 +32,8 @@ final class RefineModel {
     /// Der Schritt, dessen Vorschläge gerade angezeigt werden.
     private var activeStep: IdeaStep?
     private var generation = 0
+    /// Die laufende Berechnung (über `start` gestartet); Abbrechen und Zurückgehen beenden sie.
+    private var running: Task<Void, Never>?
 
     var currentLayout: PlanLayout? { currentCandidate?.layout }
 
@@ -53,6 +55,15 @@ final class RefineModel {
 
     func togglePin(_ roomID: String) {
         if pinned.contains(roomID) { pinned.remove(roomID) } else { pinned.insert(roomID) }
+    }
+
+    /// Startet eine Berechnung als Task; eine laufende wird vorher abgebrochen.
+    @discardableResult
+    func start(project: Project, context: ModelContext, client: @escaping Client) -> Task<Void, Never> {
+        stopRunning()
+        let task = Task { await self.recompute(project: project, context: context, client: client) }
+        running = task
+        return task
     }
 
     func recompute(project: Project, context: ModelContext, client: Client) async {
@@ -88,21 +99,31 @@ final class RefineModel {
     }
 
     func cancel() {
-        generation += 1
+        stopRunning()
         if state == .loading { state = .idle }
     }
 
-    func choose(_ index: Int) {
+    /// Macht eine laufende Berechnung ungültig: eine späte Antwort wird verworfen.
+    private func stopRunning() {
+        generation += 1
+        running?.cancel()
+        running = nil
+    }
+
+    func choose(_ index: Int, context: ModelContext? = nil) {
         guard proposals.indices.contains(index) else { return }
         selected = index
         activeStep?.chosenIndex = index
         currentCandidate = proposals[index]
+        try? context?.save()
     }
 
     /// Geht zu einem früheren Schritt zurück (Plan, Konzept, Festgehaltenes); gelöscht wird nichts.
-    func restore(step: IdeaStep) {
+    /// Eine laufende Berechnung wird abgebrochen, damit ihre späte Antwort den Schritt nicht überschreibt.
+    func restore(step: IdeaStep, context: ModelContext? = nil) {
         guard let response = try? JSONDecoder().decode(PlanRefineResponse.self, from: step.responseData),
               !response.candidates.isEmpty else { return }
+        stopRunning()
         let index = response.candidates.indices.contains(step.chosenIndex) ? step.chosenIndex : 0
         step.chosenIndex = index
         pinned = Set(step.pinnedIDs)
@@ -110,6 +131,7 @@ final class RefineModel {
         usage = response.usage
         state = .idle
         apply(step: step, response: response)
+        try? context?.save()
     }
 
     private func apply(step: IdeaStep, response: PlanRefineResponse) {

@@ -49,7 +49,7 @@ enum IdeaStore {
         Array(batches(of: project).dropFirst())
     }
 
-    /// Aktueller Stand einer Idee: gewählter Kandidat des letzten Schritts,
+    /// Aktueller Stand einer Idee: gewählter Kandidat des letzten lesbaren Schritts,
     /// sonst der Ursprungskandidat (nil, wenn es keinen gibt).
     static func current(of idea: IdeaRecord) -> (concept: PlanConcept, envelope: PlanRect, layout: PlanLayout)? {
         currentCandidate(of: idea).map { ($0.concept, $0.envelope, $0.candidate.layout) }
@@ -61,10 +61,11 @@ enum IdeaStore {
         let steps = (idea.steps ?? []).enumerated().sorted {
             ($0.element.createdAt, $0.offset) < ($1.element.createdAt, $1.offset)
         }.map(\.element)
-        if let last = steps.last,
-           let response = try? decoder.decode(PlanRefineResponse.self, from: last.responseData),
-           response.candidates.indices.contains(last.chosenIndex) {
-            return (response.concept, response.envelope, response.candidates[last.chosenIndex])
+        for step in steps.reversed() {
+            if let response = try? decoder.decode(PlanRefineResponse.self, from: step.responseData),
+               response.candidates.indices.contains(step.chosenIndex) {
+                return (response.concept, response.envelope, response.candidates[step.chosenIndex])
+            }
         }
         guard let result = try? decoder.decode(PlanConceptResult.self, from: idea.resultData),
               let candidate = result.candidate else { return nil }
