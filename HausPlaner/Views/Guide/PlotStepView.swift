@@ -79,7 +79,7 @@ struct PlotStepView: View {
         }
         // Neues oder entferntes Bild: laufendes Lesen und alter Vorschlag gelten nicht mehr.
         .onChange(of: project.sitePlanImage) { _, _ in resetReading() }
-        .onDisappear { readTask?.cancel() }
+        .onDisappear { resetReading() }
         .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.image, .pdf]) { result in
             importError = nil
             do {
