@@ -87,3 +87,15 @@ def test_concepts_endpoint_errors():
     assert post(client(FakeAI("kein json"))).status_code == 502
     assert post(client(FakeAI(json.dumps(ANSWER))), count=9).status_code == 422
     assert client(FakeAI("x")).post("/v1/site/concepts", json={"site": SITE_JSON}).status_code == 401
+
+
+def test_garden_uses_the_provider_configured_for_concepts():
+    from hausplaner.main import create_app
+    from hausplaner.settings import Settings
+    from fastapi.testclient import TestClient
+
+    good, other = FakeAI(json.dumps(ANSWER)), FakeAI(json.dumps(ANSWER))
+    env = {"APP_TOKEN": "geheim", "TASK_CONCEPTS_PROVIDER": "zweiter"}
+    c = TestClient(create_app(Settings.from_env(env), {"erster": other, "zweiter": good}))
+    assert post(c).status_code == 200
+    assert len(good.calls) == 1 and other.calls == []

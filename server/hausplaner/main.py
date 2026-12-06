@@ -331,6 +331,9 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
 
     def default_provider(task: str) -> str | None:
         configured = settings.task_provider(task)
+        if not configured and task == "garden":
+            # Ohne eigene Einstellung nimmt der Garten dieselbe KI wie die Grundriss-Vorschläge.
+            configured = settings.task_provider("concepts")
         if configured and configured in providers:
             return configured
         return next(iter(providers), None)
