@@ -150,4 +150,12 @@ final class PlanTests: XCTestCase {
         let copy = variant.duplicate(named: "Kopie", in: context)
         XCTAssertEqual(copy.rooms?.first?.programID, "wohnen")
     }
+
+    func testReportSummaryCountsAndOrder() {
+        func r(_ s: PlanCheckStatus) -> PlanCheckResult { PlanCheckResult(ruleId: "x", status: s, elementIds: [], message: "m") }
+        let report = PlanReport(valid: false, results: [r(.pass), r(.notChecked), r(.fail), r(.pass), r(.warning), r(.notChecked)],
+                                metrics: PlanMetrics(totalRoomAreaM2: 1, envelopeAreaM2: 1, areaDeviationM2: 0))
+        XCTAssertEqual(ReportSummary(report).text, "✓ 2 bestanden · ✕ 1 nicht bestanden · ! 1 Warnungen · ○ 2 nicht geprüft")
+        XCTAssertEqual(ReportSummary.grouped(report).map(\.status), [.fail, .warning, .notChecked, .pass])
+    }
 }

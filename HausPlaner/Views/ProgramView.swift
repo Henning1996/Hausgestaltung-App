@@ -11,6 +11,8 @@ struct ProgramView: View {
     @State private var templateError: String?
     @State private var loadingTemplate = false
     @State private var openRoom: ProgramRoom?
+    @State private var showCandidates = false
+    @Environment(\.dismiss) private var dismiss
 
     private var rooms: [ProgramRoom] { project.sortedProgramRooms }
     private var envelopeArea: Double { project.envelopeWidth * project.envelopeDepth }
@@ -28,10 +30,17 @@ struct ProgramView: View {
             roomsSection
             relationsSection
             templateSection
+            solveSection
         }
         .navigationTitle("Raumprogramm")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $openRoom) { ProgramRoomEditor(room: $0) }
+        .navigationDestination(isPresented: $showCandidates) {
+            CandidatesView(project: project) {
+                showCandidates = false
+                dismiss()
+            }
+        }
         .sheet(item: $editingRelation) { ProgramRelationEditor(project: project, relation: $0) }
         .confirmationDialog("Ersetzt das aktuelle Raumprogramm.", isPresented: $confirmTemplate, titleVisibility: .visible) {
             Button("Referenz-Erdgeschoss laden", role: .destructive) { loadTemplate() }
@@ -190,6 +199,27 @@ struct ProgramView: View {
         } footer: {
             if let templateError {
                 Text(templateError).foregroundStyle(.red)
+            }
+        }
+    }
+
+    // MARK: Berechnen
+
+    private var solveSection: some View {
+        Section {
+            Button { showCandidates = true } label: {
+                Label("Grundrisse berechnen", systemImage: "square.split.2x2")
+            }
+            .disabled(AIServerConfig.current == nil || rooms.isEmpty)
+        } header: {
+            Text("Grundrisse berechnen")
+        } footer: {
+            if AIServerConfig.current == nil {
+                Text("Dafür muss der KI-Server eingerichtet sein.")
+            } else if rooms.isEmpty {
+                Text("Lege zuerst Räume an oder lade die Vorlage.")
+            } else {
+                Text("Die Engine konstruiert gültige Grundrisse aus dem Raumprogramm und prüft sie.")
             }
         }
     }

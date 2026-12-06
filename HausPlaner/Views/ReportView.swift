@@ -1,0 +1,102 @@
+import SwiftUI
+
+/// Aufbereitung eines Prüfberichts: Zählung und Gruppen in fester Reihenfolge.
+struct ReportSummary: Equatable {
+    var passed = 0, failed = 0, warnings = 0, notChecked = 0
+
+    init(_ report: PlanReport) {
+        for r in report.results {
+            switch r.status {
+            case .pass: passed += 1
+            case .fail: failed += 1
+            case .warning: warnings += 1
+            case .notChecked: notChecked += 1
+            }
+        }
+    }
+
+    var text: String {
+        "✓ \(passed) bestanden · ✕ \(failed) nicht bestanden · ! \(warnings) Warnungen · ○ \(notChecked) nicht geprüft"
+    }
+
+    /// Reihenfolge der Abschnitte: Nicht bestanden, Warnungen, Nicht geprüft, Bestanden.
+    static let order: [PlanCheckStatus] = [.fail, .warning, .notChecked, .pass]
+
+    static func title(_ status: PlanCheckStatus) -> String {
+        switch status {
+        case .fail: "Nicht bestanden"
+        case .warning: "Warnungen"
+        case .notChecked: "Nicht geprüft"
+        case .pass: "Bestanden"
+        }
+    }
+
+    static func grouped(_ report: PlanReport) -> [(status: PlanCheckStatus, results: [PlanCheckResult])] {
+        order.compactMap { status in
+            let items = report.results.filter { $0.status == status }
+            return items.isEmpty ? nil : (status, items)
+        }
+    }
+}
+
+struct ReportView: View {
+    let report: PlanReport
+    let roomNames: [String: String]
+    var extraNotes: [String] = []
+
+    @State private var showPassed = false
+
+    private func symbol(_ status: PlanCheckStatus) -> (String, Color) {
+        switch status {
+        case .fail: ("xmark.octagon.fill", .red)
+        case .warning: ("exclamationmark.triangle.fill", .orange)
+        case .notChecked: ("circle.dashed", .secondary)
+        case .pass: ("checkmark.circle.fill", .green)
+        }
+    }
+
+    private func names(_ ids: [String]) -> String {
+        ids.map { roomNames[$0] ?? $0 }.joined(separator: ", ")
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Text(ReportSummary(report).text).font(.subheadline.weight(.medium))
+            }
+            ForEach(ReportSummary.grouped(report), id: \.status) { group in
+                if group.status == .pass {
+                    Section {
+                        DisclosureGroup("\(ReportSummary.title(.pass)) (\(group.results.count))", isExpanded: $showPassed) {
+                            ForEach(group.results.indices, id: \.self) { row(group.results[$0]) }
+                        }
+                    }
+                } else {
+                    Section(ReportSummary.title(group.status)) {
+                        ForEach(group.results.indices, id: \.self) { row(group.results[$0]) }
+                    }
+                }
+            }
+            if !extraNotes.isEmpty {
+                Section("Hinweise") {
+                    ForEach(extraNotes, id: \.self) { Text($0).font(.subheadline) }
+                }
+            }
+        }
+        .navigationTitle("Prüfbericht")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(_ result: PlanCheckResult) -> some View {
+        let (name, color) = symbol(result.status)
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: name).foregroundStyle(color).frame(width: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(result.message).font(.subheadline)
+                if !result.elementIds.isEmpty {
+                    Text(names(result.elementIds)).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
