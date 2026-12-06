@@ -8,7 +8,8 @@ enum PlanMapping {
 
     static func makeRoomID(name: String, existing: Set<String>) -> String {
         var slug = ""
-        for ch in name.lowercased() {
+        // Zerlegte Umlaute (a + ¨) vorher zu einem Zeichen zusammenfassen.
+        for ch in name.precomposedStringWithCanonicalMapping.lowercased() {
             switch ch {
             case "ä": slug += "ae"
             case "ö": slug += "oe"
@@ -37,9 +38,44 @@ enum PlanMapping {
                     targetAreaM2: $0.targetArea, areaTolerancePct: $0.tolerancePercent,
                     minWidthMm: mm($0.minWidth), priority: $0.isRequired ? "required" : "preferred")
             },
-            relationships: (project.programRelations ?? []).map {
-                PlanRelationship(from: $0.fromID, to: $0.toID, type: $0.typeRaw, priority: $0.isRequired ? "required" : "preferred")
-            })
+            relationships: relationships(of: project))
+    }
+
+    /// Beziehungen ohne Selbstbezug und ohne Doppelte (gleiches ungeordnetes Paar + Art; die erste gewinnt).
+    private static func relationships(of project: Project) -> [PlanRelationship] {
+        var seen = Set<String>()
+        var result: [PlanRelationship] = []
+        for r in project.programRelations ?? [] {
+            guard r.fromID != r.toID else { continue }
+            let key = ([r.fromID, r.toID].sorted() + [r.typeRaw]).joined(separator: "|")
+            guard seen.insert(key).inserted else { continue }
+            result.append(PlanRelationship(from: r.fromID, to: r.toID, type: r.typeRaw, priority: r.isRequired ? "required" : "preferred"))
+        }
+        return result
+    }
+
+    /// Vorabprüfung vor dem Serveraufruf: deutsche Meldungen zu unbrauchbaren Eingaben.
+    /// Mit `variant` werden zusätzlich die Maße der Variantenräume geprüft (für „Prüfen“).
+    static func programProblems(for project: Project, variant: Variant? = nil) -> [String] {
+        var problems: [String] = []
+        if project.envelopeWidth <= 0 || project.envelopeDepth <= 0 {
+            problems.append("Die Gebäudehülle braucht eine Breite und Tiefe größer als 0.")
+        }
+        for room in project.sortedProgramRooms {
+            let name = room.name.trimmingCharacters(in: .whitespaces)
+            if name.isEmpty {
+                problems.append("Ein Raum (\(room.roomID)) hat keinen Namen.")
+                continue
+            }
+            if room.targetArea <= 0 { problems.append("„\(name)“: Die Zielfläche muss größer als 0 sein.") }
+            if room.minWidth <= 0 { problems.append("„\(name)“: Die Mindestbreite muss größer als 0 sein.") }
+        }
+        if let variant {
+            for room in variant.rooms ?? [] where room.width <= 0 || room.depth <= 0 {
+                problems.append("„\(room.name)“ in der Variante: Breite und Tiefe müssen größer als 0 sein.")
+            }
+        }
+        return problems
     }
 
     static func layout(for variant: Variant) -> (layout: PlanLayout, unlinkedRoomNames: [String]) {

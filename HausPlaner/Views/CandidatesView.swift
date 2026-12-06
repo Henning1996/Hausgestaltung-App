@@ -20,6 +20,7 @@ struct CandidatesView: View {
     @State private var page = 0
     @State private var adoptedMessage: String?
     @State private var adopted = false
+    @State private var solveTask: Task<Void, Never>?
 
     var body: some View {
         Group {
@@ -38,11 +39,11 @@ struct CandidatesView: View {
                     candidatesPager(result)
                 case .ok, .infeasible:
                     notice(symbol: "xmark.circle", title: "Nicht lösbar",
-                           message: result.message ?? "Mit diesem Raumprogramm gibt es keinen gültigen Grundriss.",
+                           message: result.message.map { ReportSummary.displayMessage($0, roomNames: roomNames) } ?? "Mit diesem Raumprogramm gibt es keinen gültigen Grundriss.",
                            buttonTitle: "Raumprogramm anpassen") { dismiss() }
                 case .timeout:
                     notice(symbol: "clock.badge.exclamationmark", title: "Keine Lösung in der Zeit gefunden",
-                           message: result.message ?? "Die Engine hat in 20 Sekunden keinen Grundriss gefunden.",
+                           message: result.message.map { ReportSummary.displayMessage($0, roomNames: roomNames) } ?? "Die Engine hat in 20 Sekunden keinen Grundriss gefunden.",
                            buttonTitle: "Nochmal versuchen", action: start)
                 }
             }
@@ -50,11 +51,17 @@ struct CandidatesView: View {
         .navigationTitle("Grundriss-Kandidaten")
         .navigationBarTitleDisplayMode(.inline)
         .task { if program == nil { start() } }
+        .onDisappear { solveTask?.cancel() }
         .alert("Variante übernommen", isPresented: $adopted) {
             Button("Zum Projekt") { onAdopted() }
         } message: {
             Text(adoptedMessage ?? "")
         }
+    }
+
+    private var roomNames: [String: String] {
+        let plan = program ?? PlanMapping.program(for: project)
+        return Dictionary(plan.rooms.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
     }
 
     private func start() {
@@ -66,12 +73,16 @@ struct CandidatesView: View {
         program = plan
         phase = .loading
         page = 0
-        Task {
+        solveTask?.cancel()
+        solveTask = Task {
             do {
                 let result = try await AIServerClient(config: config).solve(program: plan, candidates: 3, timeLimit: 20)
+                guard !Task.isCancelled else { return }
                 phase = .result(result)
             } catch is CancellationError {
+            } catch let error as URLError where error.code == .cancelled {
             } catch {
+                guard !Task.isCancelled else { return }
                 phase = .failed(error.localizedDescription)
             }
         }
@@ -99,14 +110,14 @@ struct CandidatesView: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
             if let message = result.message, !message.isEmpty {
-                Text(message).font(.footnote).foregroundStyle(.secondary).padding(.horizontal).padding(.bottom, 8)
+                Text(ReportSummary.displayMessage(message, roomNames: roomNames)).font(.footnote).foregroundStyle(.secondary).padding(.horizontal).padding(.bottom, 8)
             }
         }
     }
 
     private func candidatePage(index: Int, total: Int, candidate: PlanCandidate) -> some View {
         let plan = program ?? PlanMapping.program(for: project)
-        let names = Dictionary(plan.rooms.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let names = roomNames
         let flagged = Set(candidate.report.results.filter { $0.status == .fail }.flatMap(\.elementIds))
         let placed = Set(candidate.layout.rooms.map(\.id))
         let missing = plan.rooms.filter { !placed.contains($0.id) }.map(\.name)
@@ -146,6 +157,7 @@ struct CandidatesView: View {
         let time = Date.now.formatted(date: .omitted, time: .shortened)
         let name = "Engine-Kandidat \(number) · \(time)"
         _ = PlanMapping.makeVariant(from: candidate.layout, project: project, name: name, context: context)
+        try? context.save()
         adoptedMessage = "„\(name)“ steht jetzt in der Variantenliste."
         adopted = true
     }

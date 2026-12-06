@@ -115,12 +115,18 @@ final class Variant {
 
     /// Ersetzt Räume und Außenflächen durch einen importierten Plan.
     func apply(_ plan: FloorPlanExchange, in context: ModelContext) {
-        for room in rooms ?? [] { context.delete(room) }
+        let oldRooms = rooms ?? []
+        // KI-Entwürfe tragen keine Programm-ID: Die Verknüpfung bleibt nur für Räume erhalten,
+        // deren Name einem bisherigen verknüpften Raum entspricht; sonst bleibt sie leer.
+        var linked: [String: String] = [:]
+        for old in oldRooms { if let id = old.programID, !id.isEmpty, linked[old.name] == nil { linked[old.name] = id } }
+        for room in oldRooms { context.delete(room) }
         for area in outdoorAreas ?? [] { context.delete(area) }
         rooms = []
         outdoorAreas = []
         for dto in plan.rooms {
             let room = Room(name: dto.name, type: RoomType(lenient: dto.type), x: dto.x, y: dto.y, width: dto.width, depth: dto.depth, floor: dto.floor ?? 0)
+            room.programID = linked[dto.name]
             context.insert(room)
             rooms?.append(room)
         }

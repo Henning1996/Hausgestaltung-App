@@ -252,6 +252,37 @@ final class AIServerClientTests: XCTestCase {
         }
     }
 
+    func testFixtureIDIsOnePathComponent() throws {
+        let request = try planClient().makeFixtureRequest(id: "a/b c")
+        XCTAssertTrue(request.url?.absoluteString.hasSuffix("/v1/plan/fixtures/a%2Fb%20c") ?? false, "\(String(describing: request.url))")
+    }
+
+    func testTimeoutIsDistinct() async throws {
+        StubURLProtocol.handler = { _ in throw URLError(.timedOut) }
+        defer { StubURLProtocol.handler = nil }
+        do {
+            _ = try await planClient(session: StubURLProtocol.session()).solve(program: sampleProgram)
+            XCTFail("Fehler erwartet")
+        } catch let error as AIServerError {
+            XCTAssertEqual(error, .timeout)
+            XCTAssertEqual(error.localizedDescription, "Der Server hat nicht rechtzeitig geantwortet. Bitte nochmal versuchen.")
+        }
+    }
+
+    func testDecodeErrorBecomesServerError() async throws {
+        StubURLProtocol.handler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(#"{"unerwartet":1}"#.utf8))
+        }
+        defer { StubURLProtocol.handler = nil }
+        do {
+            _ = try await planClient(session: StubURLProtocol.session()).solve(program: sampleProgram)
+            XCTFail("Fehler erwartet")
+        } catch let error as AIServerError {
+            XCTAssertEqual(error, .server("Die Antwort des Servers konnte nicht gelesen werden."))
+        }
+    }
+
     func testSolveDecodesResult() async throws {
         StubURLProtocol.handler = { request in
             let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!

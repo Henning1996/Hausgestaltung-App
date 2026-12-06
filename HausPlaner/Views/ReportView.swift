@@ -30,6 +30,19 @@ struct ReportSummary: Equatable {
         return failed > 0 ? "Prüfung: ✕ \(failed) nicht bestanden" : "Prüfung bestanden (im implementierten Umfang)"
     }
 
+    /// Ersetzt `'<raum-id>'` im Servertext durch „Name“, sofern die ID ein bekannter Raum ist.
+    static func displayMessage(_ message: String, roomNames: [String: String]) -> String {
+        guard message.contains("'"), let regex = try? NSRegularExpression(pattern: "'([^']+)'") else { return message }
+        var result = message
+        let ns = message as NSString
+        for match in regex.matches(in: message, range: NSRange(location: 0, length: ns.length)).reversed() {
+            let id = ns.substring(with: match.range(at: 1))
+            guard let name = roomNames[id] else { continue }
+            result = (result as NSString).replacingCharacters(in: match.range, with: "„\(name)“")
+        }
+        return result
+    }
+
     /// Reihenfolge der Abschnitte: Nicht bestanden, Warnungen, Nicht geprüft, Bestanden.
     static let order: [PlanCheckStatus] = [.fail, .warning, .notChecked, .pass]
 
@@ -103,7 +116,7 @@ struct ReportView: View {
         return HStack(alignment: .top, spacing: 10) {
             Image(systemName: name).foregroundStyle(color).frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
-                Text(result.message).font(.subheadline)
+                Text(ReportSummary.displayMessage(result.message, roomNames: roomNames)).font(.subheadline)
                 if !result.elementIds.isEmpty {
                     Text(names(result.elementIds)).font(.caption).foregroundStyle(.secondary)
                 }

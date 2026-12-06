@@ -12,6 +12,8 @@ struct ProgramView: View {
     @State private var loadingTemplate = false
     @State private var openRoom: ProgramRoom?
     @State private var showCandidates = false
+    @State private var askNewRoom = false
+    @State private var newRoomName = ""
     @Environment(\.dismiss) private var dismiss
 
     private var rooms: [ProgramRoom] { project.sortedProgramRooms }
@@ -38,8 +40,16 @@ struct ProgramView: View {
         .navigationDestination(isPresented: $showCandidates) {
             CandidatesView(project: project) {
                 showCandidates = false
-                dismiss()
+                // Erst im nächsten Durchlauf schließen, sonst werden zwei Ebenen in einer Transaktion entfernt.
+                DispatchQueue.main.async { dismiss() }
             }
+        }
+        .alert("Raum hinzufügen", isPresented: $askNewRoom) {
+            TextField("Name", text: $newRoomName)
+            Button("Hinzufügen") { addRoom(named: newRoomName) }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("Wie heißt der Raum?")
         }
         .sheet(item: $editingRelation) { ProgramRelationEditor(project: project, relation: $0) }
         .confirmationDialog("Ersetzt das aktuelle Raumprogramm.", isPresented: $confirmTemplate, titleVisibility: .visible) {
@@ -114,7 +124,10 @@ struct ProgramView: View {
                 let current = rooms
                 for index in offsets { project.deleteProgramRoom(current[index], context: context) }
             }
-            Button("Raum hinzufügen", systemImage: "plus", action: addRoom)
+            Button("Raum hinzufügen", systemImage: "plus") {
+                newRoomName = ""
+                askNewRoom = true
+            }
         } header: {
             Text("Räume")
         } footer: {
@@ -128,9 +141,11 @@ struct ProgramView: View {
         }
     }
 
-    private func addRoom() {
-        let id = PlanMapping.makeRoomID(name: "Raum", existing: Set(rooms.map(\.roomID)))
-        let room = ProgramRoom(roomID: id, name: "Neuer Raum", type: .other)
+    private func addRoom(named rawName: String) {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let id = PlanMapping.makeRoomID(name: name, existing: Set(rooms.map(\.roomID)))
+        let room = ProgramRoom(roomID: id, name: name, type: .other)
         room.sortIndex = (rooms.map(\.sortIndex).max() ?? -1) + 1
         context.insert(room)
         project.programRooms?.append(room)
@@ -205,12 +220,14 @@ struct ProgramView: View {
 
     // MARK: Berechnen
 
+    private var problems: [String] { PlanMapping.programProblems(for: project) }
+
     private var solveSection: some View {
         Section {
             Button { showCandidates = true } label: {
                 Label("Grundrisse berechnen", systemImage: "square.split.2x2")
             }
-            .disabled(AIServerConfig.current == nil || rooms.isEmpty)
+            .disabled(AIServerConfig.current == nil || rooms.isEmpty || !problems.isEmpty)
         } header: {
             Text("Grundrisse berechnen")
         } footer: {
@@ -218,6 +235,8 @@ struct ProgramView: View {
                 Text("Dafür muss der KI-Server eingerichtet sein.")
             } else if rooms.isEmpty {
                 Text("Lege zuerst Räume an oder lade die Vorlage.")
+            } else if !problems.isEmpty {
+                Text(problems.joined(separator: "\n")).foregroundStyle(.red)
             } else {
                 Text("Die Engine konstruiert gültige Grundrisse aus dem Raumprogramm und prüft sie.")
             }
@@ -236,6 +255,7 @@ struct ProgramView: View {
             do {
                 let program = try await AIServerClient(config: config).fixture(id: "referenz-eg")
                 PlanMapping.importProgram(program, into: project, context: context)
+                try? context.save()
             } catch {
                 templateError = error.localizedDescription
             }

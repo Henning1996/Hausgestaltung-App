@@ -22,6 +22,7 @@ struct VariantEditorView: View {
     @State private var flaggedIDs: Set<String> = []
     @State private var bannerReport: PlanReport?
     @State private var checkError: String?
+    @State private var checkTitle = "Prüfung fehlgeschlagen"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -103,7 +104,7 @@ struct VariantEditorView: View {
                 }
             }
         }
-        .alert("Prüfung fehlgeschlagen", isPresented: Binding(get: { checkError != nil }, set: { if !$0 { checkError = nil } })) {
+        .alert(checkTitle, isPresented: Binding(get: { checkError != nil }, set: { if !$0 { checkError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(checkError ?? "")
@@ -114,8 +115,22 @@ struct VariantEditorView: View {
     }
 
     /// Billiger Fingerabdruck der Räume: ändert sich er, sind Prüfmarkierungen veraltet.
+    /// Enthält auch einen Hash des Raumprogramms, damit Markierungen bei dessen Änderung verschwinden.
     private var roomFingerprint: [String] {
         (variant.rooms ?? []).map { "\($0.programID ?? "-")|\($0.x)|\($0.y)|\($0.width)|\($0.depth)|\($0.floor)" }.sorted()
+            + ["programm:\(programHash)"]
+    }
+
+    private var programHash: Int {
+        var hasher = Hasher()
+        for r in project.sortedProgramRooms {
+            hasher.combine(r.roomID); hasher.combine(r.targetArea); hasher.combine(r.tolerancePercent)
+            hasher.combine(r.minWidth); hasher.combine(r.isRequired); hasher.combine(r.storey)
+        }
+        for r in (project.programRelations ?? []).sorted(by: { ($0.fromID, $0.toID, $0.typeRaw) < ($1.fromID, $1.toID, $1.typeRaw) }) {
+            hasher.combine(r.fromID); hasher.combine(r.toID); hasher.combine(r.typeRaw); hasher.combine(r.isRequired)
+        }
+        return hasher.finalize()
     }
 
     private func clearCheck() {
@@ -126,11 +141,23 @@ struct VariantEditorView: View {
     private func runCheck() {
         guard !isChecking else { return }
         guard let config = AIServerConfig.current else {
+            checkTitle = "Prüfung fehlgeschlagen"
             checkError = AIServerError.notConfigured.localizedDescription
+            return
+        }
+        let problems = PlanMapping.programProblems(for: project, variant: variant)
+        guard problems.isEmpty else {
+            checkTitle = "Prüfung nicht möglich"
+            checkError = problems.joined(separator: "\n")
             return
         }
         let plan = PlanMapping.program(for: project)
         let mapped = PlanMapping.layout(for: variant)
+        guard !mapped.layout.rooms.isEmpty else {
+            checkTitle = "Prüfung nicht möglich"
+            checkError = "Diese Variante ist nicht mit dem Raumprogramm verknüpft. Übernimm einen Engine-Kandidaten, um ihn prüfen zu können."
+            return
+        }
         let names = Dictionary(plan.rooms.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         let fingerprint = roomFingerprint
         clearCheck()
@@ -150,6 +177,7 @@ struct VariantEditorView: View {
                 showReport = true
             } catch is CancellationError {
             } catch {
+                checkTitle = "Prüfung fehlgeschlagen"
                 checkError = error.localizedDescription
             }
         }

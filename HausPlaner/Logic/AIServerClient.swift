@@ -50,12 +50,14 @@ enum AIServerError: LocalizedError, Equatable {
     case notConfigured
     case server(String)
     case unreachable
+    case timeout
 
     var errorDescription: String? {
         switch self {
         case .notConfigured: "In dieser App-Version ist kein KI-Server eingerichtet."
         case .server(let message): message
         case .unreachable: "Der KI-Server ist nicht erreichbar. Bist du online?"
+        case .timeout: "Der Server hat nicht rechtzeitig geantwortet. Bitte nochmal versuchen."
         }
     }
 }
@@ -66,7 +68,11 @@ struct AIServerClient {
 
     /// Gemeinsamer Bau aller Anfragen: Adresse, Bearer-Token, JSON-Körper.
     func makeJSONRequest(path: String, method: String = "POST", body: (some Encodable)?) throws -> URLRequest {
-        var request = URLRequest(url: config.baseURL.appending(path: path))
+        try makeJSONRequest(url: config.baseURL.appending(path: path), method: method, body: body)
+    }
+
+    func makeJSONRequest(url: URL, method: String = "POST", body: (some Encodable)?) throws -> URLRequest {
+        var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
         if let body {
@@ -109,7 +115,9 @@ struct AIServerClient {
     }
 
     func makeFixtureRequest(id: String) throws -> URLRequest {
-        try makeJSONRequest(path: "v1/plan/fixtures/\(id)", method: "GET", body: Optional<String>.none)
+        // Die ID ist genau eine Pfadkomponente (Schrägstriche usw. werden maskiert).
+        let url = config.baseURL.appending(path: "v1/plan/fixtures").appending(component: id)
+        return try makeJSONRequest(url: url, method: "GET", body: Optional<String>.none)
     }
 
     /// Schickt die Anfrage ab und liefert die Antwortdaten; Fehler wie gehabt
@@ -121,6 +129,8 @@ struct AIServerClient {
             (data, response) = try await session.data(for: request)
         } catch is CancellationError {
             throw CancellationError()
+        } catch let error as URLError where error.code == .timedOut {
+            throw AIServerError.timeout
         } catch {
             throw AIServerError.unreachable
         }
@@ -133,23 +143,32 @@ struct AIServerClient {
         return data
     }
 
+    /// Antwort lesen; kaputtes JSON wird zu einem verständlichen Serverfehler.
+    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        do {
+            return try JSONDecoder().decode(type, from: data)
+        } catch is DecodingError {
+            throw AIServerError.server("Die Antwort des Servers konnte nicht gelesen werden.")
+        }
+    }
+
     func complete(task: String, prompt: String, provider: AIProviderChoice) async throws -> AIServerAnswer {
         let data = try await send(try makeRequest(task: task, prompt: prompt, provider: provider))
-        return try JSONDecoder().decode(AIServerAnswer.self, from: data)
+        return try decode(AIServerAnswer.self, from: data)
     }
 
     func solve(program: PlanProgram, candidates: Int = 3, timeLimit: Int = 20) async throws -> PlanSolveResult {
         let data = try await send(try makeSolveRequest(program: program, candidates: candidates, timeLimit: timeLimit))
-        return try JSONDecoder().decode(PlanSolveResult.self, from: data)
+        return try decode(PlanSolveResult.self, from: data)
     }
 
     func validate(program: PlanProgram, layout: PlanLayout) async throws -> PlanReport {
         let data = try await send(try makeValidateRequest(program: program, layout: layout))
-        return try JSONDecoder().decode(PlanReport.self, from: data)
+        return try decode(PlanReport.self, from: data)
     }
 
     func fixture(id: String) async throws -> PlanProgram {
         let data = try await send(try makeFixtureRequest(id: id))
-        return try JSONDecoder().decode(PlanProgram.self, from: data)
+        return try decode(PlanProgram.self, from: data)
     }
 }

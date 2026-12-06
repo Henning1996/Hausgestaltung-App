@@ -170,4 +170,87 @@ final class PlanTests: XCTestCase {
         let good = PlanReport(valid: true, results: [PlanCheckResult(ruleId: "c", status: .notChecked, elementIds: [], message: "m")], metrics: metrics)
         XCTAssertEqual(ReportSummary.bannerText(good), "Prüfung bestanden (im implementierten Umfang)")
     }
+
+    func testDisplayMessageReplacesKnownIDs() {
+        let names = ["kueche": "Küche", "speisekammer": "Speisekammer"]
+        XCTAssertEqual(
+            ReportSummary.displayMessage("'kueche' und 'speisekammer' haben 0 mm gemeinsame Wand, gefordert mindestens 1000 mm.", roomNames: names),
+            "„Küche“ und „Speisekammer“ haben 0 mm gemeinsame Wand, gefordert mindestens 1000 mm.")
+        XCTAssertEqual(
+            ReportSummary.displayMessage("Fläche von 'kueche' außerhalb der Toleranz: Soll 12 m², Ist 4 m², Toleranz ±1,2 m².", roomNames: names),
+            "Fläche von „Küche“ außerhalb der Toleranz: Soll 12 m², Ist 4 m², Toleranz ±1,2 m².")
+        XCTAssertEqual(ReportSummary.displayMessage("'unbekannt' bleibt", roomNames: names), "'unbekannt' bleibt")
+        XCTAssertEqual(ReportSummary.displayMessage("ohne Anführung", roomNames: names), "ohne Anführung")
+    }
+
+    func testRoomIDFromDecomposedUmlauts() {
+        let decomposed = "Bu\u{0308}ro"
+        XCTAssertEqual(decomposed.unicodeScalars.count, 5)
+        XCTAssertEqual(PlanMapping.makeRoomID(name: decomposed, existing: []), "buero")
+    }
+
+    func testProgramDropsSelfAndDuplicateRelations() throws {
+        let context = try makeContext()
+        let project = Project(name: "P")
+        context.insert(project)
+        _ = addRoom(project, "Wohnen", context: context)
+        _ = addRoom(project, "Küche", context: context)
+        for (a, b, t) in [("wohnen", "wohnen", "adjacent"), ("wohnen", "kueche", "adjacent"), ("kueche", "wohnen", "adjacent"), ("kueche", "wohnen", "open_connection")] {
+            let r = ProgramRelation(fromID: a, toID: b, type: t)
+            context.insert(r)
+            project.programRelations?.append(r)
+        }
+        let rels = PlanMapping.program(for: project).relationships
+        XCTAssertEqual(rels.map { "\($0.from)>\($0.to):\($0.type)" }, ["wohnen>kueche:adjacent", "kueche>wohnen:open_connection"])
+    }
+
+    func testProgramProblems() throws {
+        let context = try makeContext()
+        let project = Project(name: "P")
+        context.insert(project)
+        project.envelopeWidth = 10
+        project.envelopeDepth = 8
+        let ok = addRoom(project, "Wohnen", context: context)
+        XCTAssertEqual(PlanMapping.programProblems(for: project), [])
+        ok.targetArea = 0
+        let b = addRoom(project, "Bad", context: context)
+        b.minWidth = 0
+        let c = addRoom(project, "Test", context: context)
+        c.name = "  "
+        project.envelopeDepth = 0
+        let problems = PlanMapping.programProblems(for: project)
+        XCTAssertEqual(problems.count, 4)
+        XCTAssertTrue(problems.contains { $0.contains("„Wohnen“") && $0.contains("Zielfläche") })
+        XCTAssertTrue(problems.contains { $0.contains("„Bad“") && $0.contains("Mindestbreite") })
+        XCTAssertTrue(problems.contains { $0.contains("keinen Namen") })
+        XCTAssertTrue(problems.contains { $0.contains("Gebäudehülle") })
+
+        let fine = Project(name: "Q")
+        context.insert(fine)
+        fine.envelopeWidth = 5; fine.envelopeDepth = 5
+        let variant = Variant(name: "V")
+        context.insert(variant)
+        let flat = Room(name: "Flach", type: .other, x: 0, y: 0, width: 0, depth: 3)
+        context.insert(flat)
+        variant.rooms?.append(flat)
+        XCTAssertEqual(PlanMapping.programProblems(for: fine), [])
+        XCTAssertEqual(PlanMapping.programProblems(for: fine, variant: variant).count, 1)
+    }
+
+    func testApplyKeepsProgramIDByName() throws {
+        let context = try makeContext()
+        let variant = Variant(name: "V")
+        context.insert(variant)
+        let old = Room(name: "Wohnen", type: .living, x: 0, y: 0, width: 4, depth: 4)
+        old.programID = "wohnen"
+        context.insert(old)
+        variant.rooms?.append(old)
+        let plan = FloorPlanExchange(rooms: [
+            FloorPlanExchange.RoomDTO(name: "Wohnen", type: "living", x: 0, y: 0, width: 5, depth: 5, floor: 0),
+            FloorPlanExchange.RoomDTO(name: "Neu", type: "other", x: 5, y: 0, width: 3, depth: 3, floor: 0)], outdoor: nil, notes: nil)
+        variant.apply(plan, in: context)
+        let byName = Dictionary(uniqueKeysWithValues: (variant.rooms ?? []).map { ($0.name, $0.programID) })
+        XCTAssertEqual(byName["Wohnen"], "wohnen")
+        XCTAssertEqual(byName["Neu"] ?? nil, nil)
+    }
 }
