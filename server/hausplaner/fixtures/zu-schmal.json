@@ -1,0 +1,26 @@
+{
+  "name": "Zu schmal: Saal mit 9 m Mindestbreite und 30 m² (unlösbar)",
+  "program": {
+    "schemaVersion": "1.0",
+    "plot": {
+      "widthMm": 30000,
+      "depthMm": 30000
+    },
+    "envelope": {
+      "xMm": 0,
+      "yMm": 0,
+      "widthMm": 10000,
+      "depthMm": 8000
+    },
+    "rooms": [
+      {
+        "id": "saal",
+        "name": "Saal",
+        "type": "living",
+        "targetAreaM2": 30,
+        "minWidthMm": 9000
+      }
+    ],
+    "relationships": []
+  }
+}

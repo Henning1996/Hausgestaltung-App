@@ -1,0 +1,37 @@
+{
+  "name": "Zu groß: drei Räume à 40 m² in 80 m² Hülle (unlösbar)",
+  "program": {
+    "schemaVersion": "1.0",
+    "plot": {
+      "widthMm": 30000,
+      "depthMm": 30000
+    },
+    "envelope": {
+      "xMm": 0,
+      "yMm": 0,
+      "widthMm": 10000,
+      "depthMm": 8000
+    },
+    "rooms": [
+      {
+        "id": "raum-0",
+        "name": "Raum 0",
+        "type": "other",
+        "targetAreaM2": 40
+      },
+      {
+        "id": "raum-1",
+        "name": "Raum 1",
+        "type": "other",
+        "targetAreaM2": 40
+      },
+      {
+        "id": "raum-2",
+        "name": "Raum 2",
+        "type": "other",
+        "targetAreaM2": 40
+      }
+    ],
+    "relationships": []
+  }
+}

@@ -6,6 +6,8 @@ import sys
 import time
 from typing import Annotated
 
+from pydantic import BaseModel, Field, ValidationError
+from starlette.concurrency import run_in_threadpool
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -13,6 +15,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from hausplaner.ai.providers import Provider, ProviderError, create_providers
 from hausplaner.ai.tasks import TASKS
+from hausplaner.engine.solver import solve
+from hausplaner.engine.validate import validate
+from hausplaner.fixtures import FIXTURE_IDS, load_fixture
+from hausplaner.model.schema import ApiModel, Layout, RoomProgram
 from hausplaner.settings import Settings
 
 MAX_BODY_BYTES = 25 * 1024 * 1024
@@ -29,6 +35,44 @@ class ApiError(Exception):
 
 def _error(status: int, message: str) -> JSONResponse:
     return JSONResponse({"error": message}, status_code=status)
+
+
+class ValidateRequest(ApiModel):
+    program: RoomProgram
+    layout: Layout
+    previous_layout: Layout | None = None
+    locked_ids: list[str] = []
+
+
+class SolveRequest(ApiModel):
+    program: RoomProgram
+    candidates: int = Field(default=3, ge=1, le=5)
+    time_limit_s: float = Field(default=10.0, ge=1, le=30)
+
+
+def _german_message(exc: ValidationError) -> str:
+    err = exc.errors()[0]
+    msg = err["msg"]
+    if err["type"] == "value_error":
+        return msg.removeprefix("Value error, ")
+    loc = ".".join(str(p) for p in err["loc"])
+    return f"Ungültige Eingabe bei „{loc}“: {msg}"
+
+
+async def _parse_body[T: BaseModel](request: Request, model: type[T]) -> T:
+    raw = await request.body()
+    if len(raw) > MAX_BODY_BYTES:
+        raise ApiError("Die Anfrage ist zu groß.", 413)
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        raise ApiError("Die Anfrage ist kein gültiges JSON.") from None
+    if not isinstance(body, dict):
+        raise ApiError("Die Anfrage ist kein gültiges JSON.")
+    try:
+        return model.model_validate(body)
+    except ValidationError as exc:
+        raise ApiError(_german_message(exc), 422) from None
 
 
 def require_token(
@@ -128,6 +172,32 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
         result = await provider.complete(task["system"], prompt)
         log.info("%s via %s (%s) in %d ms", task_name, provider_id, result.model, (time.monotonic() - started) * 1000)
         return {"text": result.text, "provider": provider_id, "model": result.model}
+
+    @app.post("/v1/plan/validate", dependencies=[Depends(require_token)])
+    async def plan_validate(request: Request):
+        req = await _parse_body(request, ValidateRequest)
+        report = validate(req.program, req.layout, req.previous_layout, req.locked_ids)
+        return report.model_dump(mode="json", by_alias=True)
+
+    @app.post("/v1/plan/solve", dependencies=[Depends(require_token)])
+    async def plan_solve(request: Request):
+        req = await _parse_body(request, SolveRequest)
+        result = await run_in_threadpool(
+            solve, req.program, candidates=req.candidates, time_limit_s=req.time_limit_s
+        )
+        return result.model_dump(mode="json", by_alias=True)
+
+    @app.get("/v1/plan/fixtures", dependencies=[Depends(require_token)])
+    async def plan_fixtures():
+        return [{"id": fid, "name": load_fixture(fid)[0]} for fid in FIXTURE_IDS]
+
+    @app.get("/v1/plan/fixtures/{fixture_id}", dependencies=[Depends(require_token)])
+    async def plan_fixture(fixture_id: str):
+        try:
+            _, program = load_fixture(fixture_id)
+        except KeyError:
+            raise ApiError("Nicht gefunden.", 404) from None
+        return program.model_dump(mode="json", by_alias=True)
 
     return app
 

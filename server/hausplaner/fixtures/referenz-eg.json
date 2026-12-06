@@ -1,0 +1,94 @@
+{
+  "name": "Referenz-Erdgeschoss (illustrative Annahme, Hülle 12 × 10 m im Norden eines 17 × 28 m Grundstücks)",
+  "program": {
+    "schemaVersion": "1.0",
+    "plot": {
+      "widthMm": 17000,
+      "depthMm": 28000
+    },
+    "envelope": {
+      "xMm": 2500,
+      "yMm": 0,
+      "widthMm": 12000,
+      "depthMm": 10000
+    },
+    "rooms": [
+      {
+        "id": "wohnen",
+        "name": "Wohnen/Essen",
+        "type": "living",
+        "targetAreaM2": 35
+      },
+      {
+        "id": "kueche",
+        "name": "Küche",
+        "type": "kitchen",
+        "targetAreaM2": 12
+      },
+      {
+        "id": "speisekammer",
+        "name": "Speisekammer",
+        "type": "storage",
+        "targetAreaM2": 4,
+        "minWidthMm": 1200
+      },
+      {
+        "id": "buero-1",
+        "name": "Büro 1",
+        "type": "office",
+        "targetAreaM2": 12
+      },
+      {
+        "id": "buero-2",
+        "name": "Büro 2",
+        "type": "office",
+        "targetAreaM2": 12
+      },
+      {
+        "id": "hauswirtschaft",
+        "name": "Hauswirtschaft",
+        "type": "utility",
+        "targetAreaM2": 8
+      },
+      {
+        "id": "wc",
+        "name": "WC",
+        "type": "wc",
+        "targetAreaM2": 3,
+        "minWidthMm": 1200
+      },
+      {
+        "id": "diele",
+        "name": "Diele",
+        "type": "hallway",
+        "targetAreaM2": 10
+      }
+    ],
+    "relationships": [
+      {
+        "from": "wohnen",
+        "to": "kueche",
+        "type": "open_connection",
+        "priority": "required"
+      },
+      {
+        "from": "kueche",
+        "to": "speisekammer",
+        "type": "adjacent",
+        "priority": "required"
+      },
+      {
+        "from": "diele",
+        "to": "buero-1",
+        "type": "adjacent",
+        "priority": "preferred"
+      },
+      {
+        "from": "diele",
+        "to": "buero-2",
+        "type": "adjacent",
+        "priority": "preferred"
+      }
+    ]
+  }
+}

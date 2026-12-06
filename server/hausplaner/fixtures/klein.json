@@ -1,0 +1,45 @@
+{
+  "name": "Klein: Wohnen, Küche, Büro (10 × 8 m)",
+  "program": {
+    "schemaVersion": "1.0",
+    "plot": {
+      "widthMm": 20000,
+      "depthMm": 20000
+    },
+    "envelope": {
+      "xMm": 0,
+      "yMm": 0,
+      "widthMm": 10000,
+      "depthMm": 8000
+    },
+    "rooms": [
+      {
+        "id": "wohnen",
+        "name": "Wohnen",
+        "type": "living",
+        "targetAreaM2": 35
+      },
+      {
+        "id": "kueche",
+        "name": "Küche",
+        "type": "kitchen",
+        "targetAreaM2": 12
+      },
+      {
+        "id": "buero",
+        "name": "Büro",
+        "type": "office",
+        "targetAreaM2": 12,
+        "priority": "preferred"
+      }
+    ],
+    "relationships": [
+      {
+        "from": "wohnen",
+        "to": "kueche",
+        "type": "open_connection",
+        "priority": "required"
+      }
+    ]
+  }
+}
