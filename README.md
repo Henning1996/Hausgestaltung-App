@@ -74,14 +74,19 @@ Dasselbe Format kann später ein eigener Server (Claude Code oder `codex exec --
 
 ## KI-Server (`server/`)
 
-Kleiner Python-Dienst (FastAPI), über den die App die KI direkt anfragt (Claude und/oder ChatGPT). Läuft im Docker auf dem Strato-Server unter `/opt/hausplaner`, Port 4020 (vorerst ohne Domain und HTTPS).
+Python-Dienst (FastAPI) mit zwei Aufgaben: die KI direkt anfragen (Claude und/oder ChatGPT) und die Planungs-Engine (Konzept: `docs/konzept/ki-hausplaner-konzept.md`). Die Engine erzeugt aus einem strukturierten Raumprogramm mit OR-Tools CP-SAT mehrere Grundriss-Kandidaten und prüft jeden deterministisch (`PASS`/`FAIL`/`WARNING`/`NOT_CHECKED`); unlösbare Programme werden mit Begründung abgelehnt. Läuft im Docker auf dem Strato-Server unter `/opt/hausplaner`, Port 4020 (vorerst ohne Domain und HTTPS).
 
 - `GET /health` – Lebenszeichen
 - `GET /v1/config` – welche KI eingerichtet ist und welche je Aufgabe Standard ist
 - `POST /v1/ai/complete` – `{ "task": "floorplan", "prompt": "…", "provider": "anthropic" | "openai" (optional) }`
+- `POST /v1/plan/solve` – `{ "program": {…}, "candidates": 1–5, "timeLimitS": 1–30 }` → Status `OK`/`INFEASIBLE`/`TIMEOUT`, Kandidaten mit Prüfbericht
+- `POST /v1/plan/validate` – `{ "program": {…}, "layout": {…}, "previousLayout"?, "lockedIds"? }` → Prüfbericht
+- `GET /v1/plan/fixtures`, `GET /v1/plan/fixtures/{id}` – Test-Raumprogramme (`klein`, `referenz-eg`, `zu-gross`, `zu-schmal`)
+
+Datenmodell (`server/hausplaner/model/schema.py`): ganzzahlige Millimeter, feste Raum-IDs, Pflicht/Wunsch, Raumbeziehungen. Phase 1 platziert nur das Erdgeschoss; Wände, Türen, Treppen und Baugrenzen sind noch nicht geprüft und stehen im Bericht als `NOT_CHECKED`.
 
 Alle `/v1`-Aufrufe brauchen `Authorization: Bearer <APP_TOKEN>`. Einstellungen in `/opt/hausplaner/.env` (Vorlage: `server/.env.example`), danach `docker compose up -d` im Ordner. Tests: `cd server && uv run pytest`.
 
 Die App liest Server-Adresse und App-Schlüssel beim Bauen aus `Config/Secrets.xcconfig` (nicht eingecheckt, Vorlage: `Config/Secrets.example.xcconfig`). Ohne diese Datei baut die App trotzdem; der Knopf „Grundriss erstellen“ ist dann gesperrt.
 
-Deploy: `rsync -a --delete --exclude .venv --exclude __pycache__ --exclude .env server/ strato:/opt/hausplaner/ && ssh strato 'cd /opt/hausplaner && docker compose up -d --build'`
+Deploy: `rsync -a --delete --exclude .venv --exclude __pycache__ --exclude .pytest_cache --exclude .env server/ strato:/opt/hausplaner/ && ssh strato 'cd /opt/hausplaner && docker compose up -d --build'`
