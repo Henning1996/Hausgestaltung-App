@@ -69,6 +69,10 @@ enum PlanMapping {
             }
             if room.targetArea <= 0 { problems.append("„\(name)“: Die Größe muss größer als 0 sein.") }
             if room.minWidth <= 0 { problems.append("„\(name)“: Die Mindestbreite muss größer als 0 sein.") }
+            if variant == nil, room.targetArea > 0, room.minWidth > 0,
+               !SiteRules.roomSizeFits(area: room.targetArea, tolerancePercent: room.tolerancePercent, minWidth: room.minWidth) {
+                problems.append("„\(name)“: Mit \(PromptBuilder.format(room.targetArea)) m² und mindestens \(PromptBuilder.format(room.minWidth)) m Breite lässt sich kein Raum bauen. Tippt unter „Räume & Wünsche“ auf den Raum und macht ihn größer oder die Mindestbreite kleiner.")
+            }
         }
         if let variant {
             for room in variant.rooms ?? [] where room.programID != nil && (room.width <= 0 || room.depth <= 0) {

@@ -41,10 +41,6 @@ struct RoomsStepView: View {
         } message: {
             Text("Wie heißt der Raum?")
         }
-        .confirmationDialog("Ersetzt eure Raumliste.", isPresented: $confirmReplace, titleVisibility: .visible) {
-            Button("Vorschlag neu laden", role: .destructive) { loadStarter() }
-            Button("Abbrechen", role: .cancel) {}
-        }
     }
 
     private var roomsSection: some View {
@@ -78,6 +74,7 @@ struct RoomsStepView: View {
                         if room.storey == 1 {
                             Text("OG")
                                 .font(.caption.bold())
+                                .foregroundStyle(Color.secondary)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .background(.quaternary, in: Capsule())
@@ -99,6 +96,10 @@ struct RoomsStepView: View {
             }
             if !rooms.isEmpty {
                 Button("Vorschlag neu laden", systemImage: "arrow.counterclockwise") { confirmReplace = true }
+                    .confirmationDialog("Das ersetzt eure Raumliste.", isPresented: $confirmReplace, titleVisibility: .visible) {
+                        Button("Vorschlag neu laden", role: .destructive) { loadStarter() }
+                        Button("Abbrechen", role: .cancel) {}
+                    }
             }
         } header: {
             Text("Räume")
@@ -180,6 +181,7 @@ struct RoomsStepView: View {
             ids.insert(id)
             let room = ProgramRoom(roomID: id, name: starter.name, type: starter.type, targetArea: starter.area)
             room.storey = starter.storey
+            room.minWidth = starter.minWidth
             room.sortIndex = index
             context.insert(room)
             project.programRooms?.append(room)

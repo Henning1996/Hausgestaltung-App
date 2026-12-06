@@ -148,6 +148,26 @@ final class SiteRulesTests: XCTestCase {
         }
     }
 
+    func testRoomSizeFits() {
+        XCTAssertFalse(SiteRules.roomSizeFits(area: 2.5, tolerancePercent: 10, minWidth: 2))
+        XCTAssertTrue(SiteRules.roomSizeFits(area: 2.5, tolerancePercent: 10, minWidth: 1))
+        XCTAssertTrue(SiteRules.roomSizeFits(area: 12, tolerancePercent: 10, minWidth: 2))
+        XCTAssertFalse(SiteRules.roomSizeFits(area: 4.5, tolerancePercent: 10, minWidth: 2))
+        XCTAssertFalse(SiteRules.roomSizeFits(area: 0, tolerancePercent: 10, minWidth: 2))
+        XCTAssertFalse(SiteRules.roomSizeFits(area: .nan, tolerancePercent: 10, minWidth: .infinity))
+    }
+
+    func testStarterRoomsAreBuildable() {
+        for area in stride(from: 60.0, through: 260.0, by: 5) {
+            for storeys in [1, 2] {
+                for room in SiteRules.starterRooms(livingArea: area, storeys: storeys) {
+                    XCTAssertTrue(SiteRules.roomSizeFits(area: room.area, tolerancePercent: 10, minWidth: room.minWidth),
+                                  "\(room.name) \(room.area) m² bei \(area) m², \(storeys) Geschosse")
+                }
+            }
+        }
+    }
+
     func testBriefLinesMentionStreetAndStoreys() {
         let t = SiteRules.briefLines(input(), northDegrees: 0).joined(separator: " ")
         XCTAssertTrue(t.contains("Straße"))

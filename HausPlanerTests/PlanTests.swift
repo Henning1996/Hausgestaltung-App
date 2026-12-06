@@ -204,6 +204,22 @@ final class PlanTests: XCTestCase {
         XCTAssertEqual(rels.map { "\($0.from)>\($0.to):\($0.type)" }, ["wohnen>kueche:adjacent", "kueche>wohnen:open_connection"])
     }
 
+    func testProgramProblemsReportUnbuildableRoomSize() throws {
+        let context = try makeContext()
+        let project = Project(name: "P")
+        context.insert(project)
+        project.envelopeWidth = 10
+        project.envelopeDepth = 8
+        let wc = addRoom(project, "WC", context: context)
+        wc.targetArea = 2.5
+        wc.minWidth = 2
+        let problems = PlanMapping.programProblems(for: project)
+        XCTAssertEqual(problems.count, 1)
+        XCTAssertTrue(problems[0].contains("„WC“") && problems[0].contains("2,5 m²"))
+        wc.minWidth = 1
+        XCTAssertEqual(PlanMapping.programProblems(for: project), [])
+    }
+
     func testProgramProblems() throws {
         let context = try makeContext()
         let project = Project(name: "P")

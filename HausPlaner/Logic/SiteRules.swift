@@ -117,6 +117,8 @@ struct StarterRoom: Equatable {
     var type: RoomType
     var area: Double
     var storey: Int
+    /// Mindestbreite in Metern; kleine Räume bekommen weniger, damit sie baubar bleiben.
+    var minWidth: Double = 2
 }
 
 /// Reine Rechenlogik zu Grundstück, Bauregeln und Hausgröße.
@@ -284,9 +286,32 @@ enum SiteRules {
         let target = max(0, livingArea.isFinite ? livingArea : 0) * 0.92
         return rooms.map { name, type, weight, storey in
             // Abrunden, damit die Summe sicher unter der Wohnfläche bleibt.
-            let area = max(grid, (target * weight / weightSum / grid).rounded(.down) * grid)
-            return StarterRoom(name: name, type: type, area: area, storey: storey)
+            let area = max(1, (target * weight / weightSum / grid).rounded(.down) * grid)
+            let minWidth = [2.0, 1.5, 1.0].first { roomSizeFits(area: area, tolerancePercent: 10, minWidth: $0) } ?? 1
+            return StarterRoom(name: name, type: type, area: area, storey: storey, minWidth: minWidth)
         }
+    }
+
+    /// Größtes Seitenverhältnis eines Raums (wie auf dem Server).
+    static let maxRoomAspect = 2.5
+
+    /// Gibt es im 0,5-m-Raster ein Rechteck, das Wunschgröße (± Toleranz), Mindestbreite und
+    /// Seitenverhältnis zugleich erfüllt? Gleiche Regel wie die Planungs-Engine auf dem Server.
+    static func roomSizeFits(area: Double, tolerancePercent: Double, minWidth: Double) -> Bool {
+        guard area.isFinite, minWidth.isFinite, tolerancePercent.isFinite, area > 0, minWidth > 0 else { return false }
+        let tolerance = area * max(0, tolerancePercent) / 100 + 1e-9
+        let start = max(1, Int((minWidth / grid - 1e-9).rounded(.up)))
+        guard start <= 200 else { return false }
+        for w in start...200 {
+            let side = Double(w) * grid
+            if side * side > area + tolerance { break }
+            for d in w...Int((Double(w) * maxRoomAspect).rounded(.down)) {
+                let actual = side * Double(d) * grid
+                if actual > area + tolerance { break }
+                if abs(actual - area) <= tolerance { return true }
+            }
+        }
+        return false
     }
 
     /// Sätze für den KI-Kontext: Straße, Einfahrt, Geschosse, Dach.
