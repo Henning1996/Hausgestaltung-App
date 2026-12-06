@@ -33,9 +33,9 @@ def concept(i: int, width: int = 12000, depth: int = 10000, **over) -> dict:
 FOUR = {
     "concepts": [
         concept(1),
-        concept(2, 12500, 10000),
-        concept(3, 13000, 10000),
-        concept(4, 12000, 10500),
+        concept(2, 11000, 10000),
+        concept(3, 10500, 10000),
+        concept(4, 11500, 9500),
     ]
 }
 
@@ -89,7 +89,7 @@ def test_concepts_single_ai_call():
 
 
 def test_concepts_infeasible_concept_kept_with_reason():
-    data = {"concepts": [concept(1), concept(2, 6000, 6000), concept(3, 13000, 10000)]}
+    data = {"concepts": [concept(1), concept(2, 6000, 6000), concept(3, 10500, 10000)]}
     r = post(client(FakeAI(json.dumps(data))))
     assert r.status_code == 200
     results = r.json()["results"]
@@ -101,7 +101,7 @@ def test_concepts_infeasible_concept_kept_with_reason():
 
 
 def test_concepts_unresolvable_concept_is_dropped():
-    data = {"concepts": [concept(1), concept(2, 30000, 10000), concept(3, 13000, 10000)]}
+    data = {"concepts": [concept(1), concept(2, 30000, 10000), concept(3, 10500, 10000)]}
     r = post(client(FakeAI(json.dumps(data))))
     assert r.status_code == 200
     body = r.json()
@@ -149,7 +149,7 @@ def test_concepts_count_out_of_range():
 
 
 def test_concepts_tiny_envelope_dropped_others_kept():
-    data = {"concepts": [concept(1, 200, 10000), concept(2), concept(3, 13000, 10000)]}
+    data = {"concepts": [concept(1, 200, 10000), concept(2), concept(3, 10500, 10000)]}
     r = post(client(FakeAI(json.dumps(data))))
     assert r.status_code == 200, r.text
     body = r.json()

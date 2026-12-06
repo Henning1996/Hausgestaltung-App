@@ -3,6 +3,7 @@ nie Koordinaten – Lage und Maße der Räume bestimmt die Engine."""
 
 import json
 
+from hausplaner.engine.budget import form_limits
 from hausplaner.engine.compass import Direction
 from hausplaner.engine.concept import Concept
 from hausplaner.model.schema import RoomProgram
@@ -20,9 +21,12 @@ _ONE_CONCEPT = (
 _CONCEPT_SCHEMA = '{"concepts": [' + _ONE_CONCEPT + "]}"
 
 _RULES = (
-    "Regeln: Maße in Millimetern, Vielfache von 500. Die Hülle muss aufs Grundstück passen und "
-    "die Raumflächen aufnehmen können. Aussparungen (0 bis 2) liegen relativ zur Hülle "
-    "(links oben = 0/0) vollständig innerhalb der Hülle, z. B. für L- oder U-Formen. "
+    "Regeln: Maße in Millimetern, Vielfache von 500. Die Hülle muss aufs Grundstück passen. "
+    "Ihre Fläche (abzüglich der Aussparungen) liegt in formvorgaben.huellflaecheM2: Nur so "
+    "schließen die Räume lückenlos aneinander. Aussparungen (0 bis formvorgaben.maxAussparungen) "
+    "liegen relativ zur Hülle (links oben = 0/0) vollständig innerhalb der Hülle und je in einer "
+    "Ecke der Hülle, sodass eine L-Form entsteht; nie in der Mitte einer Kante (keine U-Form, "
+    "kein Innenhof). "
     "Himmelsrichtungen in facade.side: N, E, S oder W (echte Himmelsrichtung, nicht Bildrichtung). "
     "Räume nur mit den IDs aus dem Raumprogramm. Beziehungstypen: adjacent oder "
     "open_connection; Priorität immer preferred. Liefere niemals Koordinaten einzelner Räume. "
@@ -30,16 +34,28 @@ _RULES = (
 )
 
 
+def _num(value: float) -> float | int:
+    return int(value) if float(value).is_integer() else round(value, 1)
+
+
 def program_block(program: RoomProgram, brief: str) -> str:
     """Kompakte, für alle Aufrufe gleiche Beschreibung (Cache-Präfix)."""
     ground = [r for r in program.rooms if r.storey == 0]
     ids = {r.id for r in ground}
+    limits = form_limits(program)
+    forms: dict = {
+        "maxAussparungen": limits.max_cutouts,
+        "huellflaecheM2": [_num(limits.min_envelope_m2), _num(limits.max_envelope_m2)],
+    }
+    if limits.tier is not None:
+        forms = {"budgetStufe": limits.tier.value, "budgetEurJeM2": round(limits.euro_per_m2 or 0), **forms}
     data = {
         "grundstueck": {
             "breiteMm": program.plot.width_mm,
             "tiefeMm": program.plot.depth_mm,
             "nordenGrad": float(program.plot.north_degrees),
         },
+        "formvorgaben": forms,
         "huellmassMm": {
             "breite": program.envelope.width_mm,
             "tiefe": program.envelope.depth_mm,
@@ -70,12 +86,21 @@ def program_block(program: RoomProgram, brief: str) -> str:
 
 def concepts_prompt(count: int, wishes: str) -> str:
     text = (
-        f"Entwirf {count} verschiedene Ideen für das Erdgeschoss. Die Ideen müssen sich "
-        "deutlich unterscheiden: verschiedene Hausformen (z. B. Rechteck, L-Form, U-Form, "
-        "Winkel) und verschiedene Zonierungen (welche Räume an welche Himmelsrichtung, "
-        "Wohnen/Schlafen/Arbeiten getrennt oder zusammen). "
+        f"Entwirf {count} verschiedene Ideen für das Erdgeschoss. "
+        "Alle Räume eines Hauses müssen zu einem einzigen Block zusammenhängen: Jeder Raum teilt "
+        "mit mindestens einem anderen eine Wand von mindestens 1 m, und von der Diele aus sind alle "
+        "Räume erreichbar. Keine frei stehenden Räume, keine Flügel, die nur an einer Ecke hängen. "
+        "Halte die Hausform einfach, denn jede Ecke macht Wand, Fundament und Dach teurer: "
+        "Halte dich an formvorgaben (Budgetstufe, maxAussparungen, huellflaecheM2). Bei "
+        "maxAussparungen 0 sind alle Ideen schlichte Rechtecke; sonst ist höchstens eine "
+        "L-Form je Idee sinnvoll, und nur wenn das Grundstück oder die Himmelsrichtungen es "
+        "rechtfertigen. Die Ideen müssen sich deutlich unterscheiden in der Zonierung (welche "
+        "Räume an welche Himmelsrichtung, Wohnen/Schlafen/Arbeiten getrennt oder zusammen, Lage "
+        "der Diele) und im Seitenverhältnis der Hülle (breiter oder tiefer), nicht in "
+        "ausgefallenen Hausformen. "
         "Gib je Idee die Hüllenmaße, optionale Aussparungen, Fassadenwünsche und zusätzliche "
-        "Beziehungen an.\n"
+        "Beziehungen an (Beziehungen helfen, Räume sinnvoll nebeneinander zu legen, etwa Küche – "
+        "Essen oder Diele – Garderobe).\n"
         f"Antwortformat (JSON):\n{_CONCEPT_SCHEMA}\n{_RULES}"
     )
     wishes = wishes.strip()

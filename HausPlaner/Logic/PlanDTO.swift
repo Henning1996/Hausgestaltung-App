@@ -39,6 +39,8 @@ struct PlanProgram: Codable, Equatable {
     var envelope: PlanRect
     var rooms: [PlanRoomRequirement]
     var relationships: [PlanRelationship]
+    /// Gesamtbudget in Euro: je knapper, desto einfacher (weniger Ecken) soll das Haus sein.
+    var budgetEur: Double?
 }
 
 struct PlanPlacedRoom: Codable, Equatable {

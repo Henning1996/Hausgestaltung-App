@@ -48,9 +48,10 @@ final class PlanTests: XCTestCase {
         context.insert(rel)
         project.programRelations?.append(rel)
 
+        project.budgetTotal = 420_000
         let data = try JSONEncoder().encode(PlanMapping.program(for: project))
         let json = String(decoding: data, as: UTF8.self)
-        for expected in ["\"schemaVersion\":\"1.0\"", "\"widthMm\":17000", "\"xMm\":2500", "\"targetAreaM2\":35", "\"minWidthMm\":2400", "\"priority\":\"preferred\"", "\"from\":\"wohnen\"", "\"type\":\"open_connection\""] {
+        for expected in ["\"budgetEur\":420000", "\"schemaVersion\":\"1.0\"", "\"widthMm\":17000", "\"xMm\":2500", "\"targetAreaM2\":35", "\"minWidthMm\":2400", "\"priority\":\"preferred\"", "\"from\":\"wohnen\"", "\"type\":\"open_connection\""] {
             XCTAssertTrue(json.contains(expected), "fehlt: \(expected) in \(json)")
         }
     }

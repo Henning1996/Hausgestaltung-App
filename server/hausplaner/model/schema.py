@@ -128,6 +128,8 @@ class RoomProgram(ApiModel):
     envelope: Rect
     rooms: list[RoomRequirement] = Field(min_length=1)
     relationships: list[Relationship] = []
+    # Gesamtbudget des Projekts in Euro; bestimmt, wie viele Ecken sich das Haus leisten kann.
+    budget_eur: float | None = Field(default=None, gt=0, le=1e9)
 
     @field_validator("rooms", mode="before")
     @classmethod

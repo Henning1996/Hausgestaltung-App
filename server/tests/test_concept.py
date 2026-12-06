@@ -22,9 +22,9 @@ def make_program(north: float = 0, plot=(20000, 20000)) -> RoomProgram:
             "plot": {"widthMm": plot[0], "depthMm": plot[1], "northDegrees": north},
             "envelope": {"xMm": 4000, "yMm": 5000, "widthMm": 12000, "depthMm": 10000},
             "rooms": [
-                {"id": "wohnen", "name": "Wohnen", "type": "living", "targetAreaM2": 35},
-                {"id": "kueche", "name": "Küche", "type": "kitchen", "targetAreaM2": 12},
-                {"id": "buero", "name": "Büro", "type": "office", "targetAreaM2": 12},
+                {"id": "wohnen", "name": "Wohnen", "type": "living", "targetAreaM2": 50},
+                {"id": "kueche", "name": "Küche", "type": "kitchen", "targetAreaM2": 20},
+                {"id": "buero", "name": "Büro", "type": "office", "targetAreaM2": 20},
                 {"id": "schlafen", "name": "Schlafen", "type": "bedroom", "targetAreaM2": 14, "storey": 1},
             ],
             "relationships": [
@@ -38,7 +38,7 @@ def concept_dict(i: int = 0, **over) -> dict:
     base = {
         "title": f"Idee {i}",
         "idea": "Eine Idee.",
-        "envelope_width_mm": 12000 + 500 * i,
+        "envelope_width_mm": 9000 + 500 * i,
         "envelope_depth_mm": 10000,
         "cutouts": [],
         "facade": [],
@@ -94,7 +94,7 @@ def test_upper_floor_room_in_facade_dropped():
 
 
 def test_duplicates_dropped():
-    data = {"concepts": [concept_dict(0), concept_dict(1, envelope_width_mm=12000, title="Zwilling")]}
+    data = {"concepts": [concept_dict(0), concept_dict(1, envelope_width_mm=9000, title="Zwilling")]}
     concepts, dropped = parse_concepts(data, make_program())
     assert [c.title for c in concepts] == ["Idee 0"]
     assert "gleicht Idee „Idee 0“" in dropped[0]
@@ -119,9 +119,9 @@ ANCHOR = Rect(x_mm=4000, y_mm=5000, width_mm=12000, depth_mm=10000)
 
 
 def test_resolve_centers_and_snaps():
-    c = make_concept(envelope_width_mm=14250, envelope_depth_mm=9800)
+    c = make_concept(envelope_width_mm=9250, envelope_depth_mm=9800)
     r = resolve(c, make_program(), anchor=ANCHOR, keep_position=False)
-    assert (r.envelope.width_mm, r.envelope.depth_mm) == (14500, 10000)
+    assert (r.envelope.width_mm, r.envelope.depth_mm) == (9500, 10000)
     assert abs(r.envelope.x_mm + r.envelope.width_mm / 2 - 10000) <= 250
     assert abs(r.envelope.y_mm + r.envelope.depth_mm / 2 - 10000) <= 250
     assert r.envelope.x_mm % 500 == 0 and r.envelope.y_mm % 500 == 0
@@ -141,10 +141,10 @@ def test_resolve_keep_position():
 
 
 def test_resolve_cutouts_absolute_and_validated():
-    cut = {"x_mm": 8000, "y_mm": 0, "width_mm": 4000, "depth_mm": 3000}
+    cut = {"x_mm": 5000, "y_mm": 0, "width_mm": 4000, "depth_mm": 3000}  # Ecke oben rechts
     r = resolve(make_concept(cutouts=[cut]), make_program(), anchor=ANCHOR, keep_position=True)
-    assert r.cutouts == [Rect(x_mm=12000, y_mm=5000, width_mm=4000, depth_mm=3000)]
-    out = {"x_mm": 10000, "y_mm": 0, "width_mm": 4000, "depth_mm": 3000}
+    assert r.cutouts == [Rect(x_mm=9000, y_mm=5000, width_mm=4000, depth_mm=3000)]
+    out = {"x_mm": 7000, "y_mm": 0, "width_mm": 4000, "depth_mm": 3000}
     with pytest.raises(ConceptError, match="Aussparung"):
         resolve(make_concept(cutouts=[out]), make_program(), anchor=ANCHOR, keep_position=True)
 
@@ -207,3 +207,9 @@ def test_room_sides():
     assert sides["b"] == [Direction.S]
     assert sides["c"] == []  # Überdeckung < 1000 mm
     assert room_sides(layout, env, 90)["a"] == [Direction.S, Direction.W]
+
+
+def test_resolve_rejects_cutout_in_the_middle_of_an_edge():
+    middle = {"x_mm": 3000, "y_mm": 0, "width_mm": 3000, "depth_mm": 3000}  # U-Form
+    with pytest.raises(ConceptError, match="Ecke"):
+        resolve(make_concept(cutouts=[middle]), make_program(), anchor=ANCHOR, keep_position=True)

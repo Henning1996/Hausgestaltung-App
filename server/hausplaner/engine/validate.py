@@ -4,7 +4,14 @@ from collections.abc import Sequence
 from enum import StrEnum
 from itertools import combinations
 
-from hausplaner.engine.geometry import contains, overlap_area_mm2, shared_wall_mm
+from hausplaner.engine.budget import form_limits
+from hausplaner.engine.geometry import (
+    components,
+    contains,
+    footprint_stats,
+    overlap_area_mm2,
+    shared_wall_mm,
+)
 from hausplaner.model.schema import (
     MIN_SHARED_WALL_MM,
     ApiModel,
@@ -14,6 +21,8 @@ from hausplaner.model.schema import (
     Rect,
     RoomProgram,
 )
+
+MAX_HOLE_M2 = 1.0  # größere geschlossene Lücken zwischen den Räumen werden gemeldet
 
 NOT_IMPLEMENTED_RULES = (
     "access.doors",
@@ -42,6 +51,8 @@ class Metrics(ApiModel):
     total_room_area_m2: float
     envelope_area_m2: float
     area_deviation_m2: float
+    exterior_perimeter_m: float = 0
+    exterior_corners: int = 0
 
 
 class ValidationReport(ApiModel):
@@ -198,6 +209,45 @@ def validate(
                 f"'{ids[0]}' und '{ids[1]}' haben {wall} mm gemeinsame Wand, "
                 f"gefordert mindestens {MIN_SHARED_WALL_MM} mm.")
 
+    by_storey: dict[int, list[PlacedRoom]] = {}
+    for room in layout.rooms:
+        by_storey.setdefault(room.storey, []).append(room)
+    for storey, rooms in sorted(by_storey.items()):
+        if len(rooms) < 2:
+            continue
+        groups = components(rooms)
+        ids = sorted(r.id for r in rooms)
+        if len(groups) == 1:
+            add("layout.connected", CheckStatus.PASS, ids,
+                f"Alle Räume im Geschoss {storey} hängen über gemeinsame Wände zusammen.")
+        else:
+            loose = " | ".join(", ".join(f"'{i}'" for i in sorted(g))
+                               for g in sorted(groups, key=lambda g: (-len(g), sorted(g))))
+            add("layout.connected", CheckStatus.FAIL, ids,
+                f"Die Räume im Geschoss {storey} hängen nicht zusammen "
+                f"(mindestens {MIN_SHARED_WALL_MM} mm gemeinsame Wand nötig): {loose}.")
+
+    ground = by_storey.get(0, [])
+    stats = footprint_stats(ground)
+    if ground:
+        hole_m2 = stats.hole_area_mm2 / 1e6
+        if hole_m2 >= MAX_HOLE_M2:
+            add("layout.gaps", CheckStatus.WARNING, sorted(r.id for r in ground),
+                f"Zwischen den Räumen bleibt eine geschlossene Lücke von {_num(hole_m2)} m².")
+        else:
+            add("layout.gaps", CheckStatus.PASS, sorted(r.id for r in ground),
+                "Zwischen den Räumen bleiben keine geschlossenen Lücken.")
+        if program.budget_eur:
+            limits = form_limits(program)
+            if stats.corners > limits.max_corners:
+                add("cost.corners", CheckStatus.WARNING, [],
+                    f"Der Umriss hat {stats.corners} Ecken; bei diesem Budget "
+                    f"({limits.tier.value}) sind höchstens {limits.max_corners} sinnvoll – "
+                    "jede Ecke macht Wand, Fundament und Dach teurer.")
+            else:
+                add("cost.corners", CheckStatus.PASS, [],
+                    f"Der Umriss hat {stats.corners} Ecken und passt zum Budget.")
+
     if previous is None:
         for rid in locked_ids:
             add("lock.unchanged", CheckStatus.FAIL, [rid],
@@ -229,6 +279,8 @@ def validate(
         total_room_area_m2=round(sum(r.area_m2 for r in layout.rooms), 2),
         envelope_area_m2=round(program.envelope.area_m2, 2),
         area_deviation_m2=round(deviation, 2),
+        exterior_perimeter_m=round(stats.perimeter_mm / 1000, 2),
+        exterior_corners=stats.corners,
     )
     return ValidationReport(
         valid=not any(r.status == CheckStatus.FAIL for r in results),

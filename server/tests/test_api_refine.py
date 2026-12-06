@@ -114,7 +114,7 @@ def test_refine_with_wish_uses_ai_once():
     assert "Büro nach Osten" in call["prompt"]
     state = call["prompt"].split("Antwortformat")[0]
     assert "x_mm" not in call["prompt"] and "xMm" not in state
-    coords = {str(v) for rid, (x, y, w, d) in INPUT.items() for v in (x, y) if v not in (0, 12000, 10000)}
+    coords = {str(v) for rid, (x, y, w, d) in INPUT.items() for v in (x, y) if v not in (0, 500, 3000, 10000, 12000)}
     assert not [c for c in coords if c in call["prompt"]]
     assert body["explanation"] == "Küche nach Osten gelegt."
     assert body["concept"]["facade"] == changed["facade"]
@@ -172,10 +172,13 @@ def test_refine_non_json_answer_keeps_concept():
 
 
 def test_refine_keeps_envelope_when_pinned_room_would_fall_out():
-    smaller = {**CONCEPT, "envelopeWidthMm": 10000,
+    # Die Räume am rechten Rand des Ausgangsstands würden bei einer schmaleren Hülle herausfallen.
+    right = max(x + w for x, _, w, _ in INPUT.values())
+    narrow = (right - ENVELOPE_JSON["xMm"]) // 500 * 500 - 1000
+    smaller = {**CONCEPT, "envelopeWidthMm": narrow,
                "facade": [{"roomId": "buero-1", "side": "E", "priority": "preferred"}]}
     ai = FakeAI(json.dumps({"concept": smaller, "explanation": "Kleiner gebaut."}))
-    pinned = [rid for rid, (x, _, w, _) in INPUT.items() if x + w == ENVELOPE_JSON["xMm"] + 12000]
+    pinned = [rid for rid, (x, _, w, _) in INPUT.items() if x + w == right]
     assert pinned
     r = post(client(ai), pinned=pinned, wish="Kleiner")
     assert r.status_code == 200, r.text
@@ -239,7 +242,7 @@ def test_refine_prompt_has_wish_pins_sides_but_no_coordinates():
         assert f'"{rid}":{json.dumps([d.value for d in dirs])}'.replace(" ", "") in prompt
     for room in LAYOUT.rooms:
         for v in (room.x_mm, room.y_mm):
-            if v not in (0, 12000, 10000):
+            if v not in (0, 500, 3000, 10000, 12000):
                 assert str(v) not in prompt
     state, schema = prompt.split("Antwortformat")
     assert "xMm" not in state

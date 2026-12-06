@@ -27,14 +27,23 @@ from hausplaner.model.schema import (
     Rect,
     RoomProgram,
     RoomRequirement,
+    RoomType,
 )
 
 logger = logging.getLogger(__name__)
 
-MISSING_ROOM_COST = 1000
-MISSED_RELATION_COST = 100
-MISSED_FACADE_COST = 100
-MOVE_COST_PER_UNIT = 1
+MISSING_ROOM_COST = 3000
+MISSED_RELATION_COST = 400
+MISSED_FACADE_COST = 800
+# Nähe zum Vorlayout (Überarbeiten) gewinnt gegen kleine Kompaktheitsgewinne.
+MOVE_COST_PER_UNIT = 20
+# Außenwand kostet Geld (und Ecken entstehen aus Wandversprüngen): je Rastereinheit Umfang.
+PERIMETER_COST_PER_UNIT = 20
+# Jede Rasterfläche (0,25 m²), die der Umriss-Quader mehr einnimmt als Räume und Aussparungen,
+# kostet: Versprünge im Umriss sind Ecken und damit teuer.
+WASTE_COST_PER_UNIT = 100
+# Räume sollen eher quadratisch als schlauchartig sein: Strafe je 0,01 Seitenverhältnis über 1.
+SHAPE_COST_PER_RATIO = 100
 MIN_RUN_S = 0.05
 
 GridRect = tuple[int, int, int, int]  # x, y, w, d in Rastereinheiten relativ zur Hülle
@@ -113,7 +122,8 @@ def _size_options(
             actual = (w * grid_mm) * (d * grid_mm) / 1e6
             deviation = abs(actual - req.target_area_m2)
             if deviation <= tolerance:
-                options.append((w, d, round(deviation * 100)))
+                shape = SHAPE_COST_PER_RATIO * (max(w, d) / min(w, d) - 1)
+                options.append((w, d, round(deviation * 100 + shape)))
     return options
 
 
@@ -153,6 +163,7 @@ def _build_model(
     facade: Sequence[FacadeRule] = (),
     fixed: Mapping[str, GridRect] = _NO_FIXED,
     near: Mapping[str, GridRect] = _NO_FIXED,
+    connected: bool = True,
 ) -> tuple[cp_model.CpModel, list[_RoomVars]]:
     model = cp_model.CpModel()
     rooms: list[_RoomVars] = []
@@ -196,6 +207,10 @@ def _build_model(
             for var, value in zip((x, y, w, d), fixed[rid]):
                 model.add(var == value)
         elif rid in near:
+            # Das Vorlayout ist der Startpunkt der Suche: Es wird nur verbessert, nie unterboten.
+            model.add_hint(present, 1)
+            for var, value in zip((x, y, w, d), near[rid]):
+                model.add_hint(var, value)
             # Nähe zum Vorlayout: |Δx| + |Δy| + |Δw| + |Δd| Rasterschritte
             for var, value, axis in zip((x, y, w, d), near[rid], "xywd"):
                 move = model.new_int_var(0, max(env_w, env_d) + abs(value), f"mv_{rid}_{axis}")
@@ -212,6 +227,11 @@ def _build_model(
 
     by_id = {r.req.id: r for r in rooms}
     wall = math.ceil(MIN_SHARED_WALL_MM / grid_mm)
+    if connected:
+        cut_area = sum(cw * cd for _, _, cw, cd in cutouts)
+        # Beim Überarbeiten zählt Nähe zum Vorlayout mehr als Kompaktheit (nur ein Fünftel).
+        objective.extend(_connect_rooms(model, rooms, wall, env_w, env_d, cut_area,
+                                        weight=5 if near else 1))
     for i, rel in enumerate(program.relationships):
         a, b = by_id[rel.from_id], by_id[rel.to_id]
         cases = []
@@ -261,6 +281,118 @@ def _build_model(
 
     model.minimize(sum(objective))
     return model, rooms
+
+
+def _touch_cases(
+    model: cp_model.CpModel, a: _RoomVars, b: _RoomVars, wall: int, tag: str
+) -> list[tuple[cp_model.IntVar, cp_model.IntVar]]:
+    """Vier Fälle, in denen a und b mit mindestens `wall` gemeinsamer Kante aneinanderstoßen.
+    Liefert je Fall (Fall-Variable, Länge der gemeinsamen Kante; 0, wenn der Fall nicht gilt)."""
+    horizontal = (model.new_int_var(0, 10_000, f"{tag}_ox"), (a.x, a.x + a.w, b.x, b.x + b.w))
+    vertical = (model.new_int_var(0, 10_000, f"{tag}_oy"), (a.y, a.y + a.d, b.y, b.y + b.d))
+    out = []
+    # (Name, Kante a, Kante b, Überlappung entlang der Gegenachse)
+    for name, touch_lhs, touch_rhs, overlap in (
+        ("links", a.x + a.w, b.x, vertical),
+        ("rechts", b.x + b.w, a.x, vertical),
+        ("oben", a.y + a.d, b.y, horizontal),
+        ("unten", b.y + b.d, a.y, horizontal),
+    ):
+        length_var, (a0, a1, b0, b1) = overlap
+        case = model.new_bool_var(f"{tag}_{name}")
+        length = model.new_int_var(0, 10_000, f"{tag}_{name}_len")
+        model.add(touch_lhs == touch_rhs).only_enforce_if(case)
+        # Überlappung min(a1, b1) − max(a0, b0) ≥ wall
+        for end in (a1, b1):
+            for begin in (a0, b0):
+                model.add(end - begin >= wall).only_enforce_if(case)
+        lo = model.new_int_var(0, 10_000, f"{tag}_{name}_lo")
+        hi = model.new_int_var(0, 10_000, f"{tag}_{name}_hi")
+        model.add_max_equality(lo, [a0, b0])
+        model.add_min_equality(hi, [a1, b1])
+        model.add(length == hi - lo).only_enforce_if(case)
+        model.add(length == 0).only_enforce_if(case.Not())
+        model.add_implication(case, a.present)
+        model.add_implication(case, b.present)
+        out.append((case, length))
+    del length_var
+    return out
+
+
+def _connect_rooms(
+    model: cp_model.CpModel, rooms: list[_RoomVars], wall: int, env_w: int, env_d: int, cut_area: int,
+    weight: int = 1,
+) -> list:
+    """Alle vorhandenen Räume bilden einen zusammenhängenden Block (gemeinsame Wand ≥ wall),
+    und die Außenwand wird knapp gehalten. Liefert die Kostenterme."""
+    n = len(rooms)
+    adjacent: dict[tuple[int, int], cp_model.IntVar] = {}
+    shared_total = []
+    for i in range(n):
+        for j in range(i + 1, n):
+            cases = _touch_cases(model, rooms[i], rooms[j], wall, f"adj{i}_{j}")
+            adj = model.new_bool_var(f"adj{i}_{j}")
+            model.add_bool_or([c for c, _ in cases]).only_enforce_if(adj)
+            for c, _ in cases:
+                model.add_implication(c, adj)
+            adjacent[(i, j)] = adjacent[(j, i)] = adj
+            shared_total.extend(length for _, length in cases)
+
+    # Baum zur Wurzel: Jeder andere Raum hat einen Nachbarn mit kleinerer Stufe.
+    # Ist eine Diele (Flur) Pflicht, ist sie die Wurzel – dort kommt man ins Haus.
+    hall = [k for k, r in enumerate(rooms)
+            if r.req.type == RoomType.HALLWAY and r.req.priority == Priority.REQUIRED]
+    level = [model.new_int_var(0, n, f"level{k}") for k in range(n)]
+    root = [model.new_bool_var(f"root{k}") for k in range(n)]
+    for k in range(n):
+        model.add_implication(root[k], rooms[k].present)
+        model.add(level[k] == 0).only_enforce_if(root[k])
+        parents = []
+        for m in range(n):
+            if m == k:
+                continue
+            parent = model.new_bool_var(f"parent{k}_{m}")
+            model.add_implication(parent, adjacent[(k, m)])
+            model.add(level[m] + 1 <= level[k]).only_enforce_if(parent)
+            parents.append(parent)
+        model.add_bool_or([*parents, root[k]]).only_enforce_if(rooms[k].present)
+    model.add(sum(root) == 1)
+    if hall:
+        model.add(root[hall[0]] == 1)
+
+    # Außenumfang = Summe der Raumumfänge − 2 × gemeinsame Wandlänge (Räume überlappen nicht).
+    perimeter = []
+    for r in rooms:
+        own = model.new_int_var(0, 2 * (env_w + env_d), f"per_{r.req.id}")
+        model.add(own == 2 * (r.w + r.d)).only_enforce_if(r.present)
+        model.add(own == 0).only_enforce_if(r.present.Not())
+        perimeter.append(own)
+    exterior = model.new_int_var(0, 4 * n * (env_w + env_d), "exterior")
+    model.add(exterior == sum(perimeter) - 2 * sum(shared_total))
+
+    # Umriss-Quader aller vorhandenen Räume; was darin weder Raum noch Aussparung ist, ist Versprung.
+    min_x = model.new_int_var(0, env_w, "bbox_min_x")
+    max_x = model.new_int_var(0, env_w, "bbox_max_x")
+    min_y = model.new_int_var(0, env_d, "bbox_min_y")
+    max_y = model.new_int_var(0, env_d, "bbox_max_y")
+    area_terms = []
+    for r in rooms:
+        model.add(min_x <= r.x).only_enforce_if(r.present)
+        model.add(min_y <= r.y).only_enforce_if(r.present)
+        model.add(max_x >= r.x + r.w).only_enforce_if(r.present)
+        model.add(max_y >= r.y + r.d).only_enforce_if(r.present)
+        area = model.new_int_var(0, env_w * env_d, f"area_{r.req.id}")
+        full = model.new_int_var(0, env_w * env_d, f"full_{r.req.id}")
+        model.add_multiplication_equality(full, [r.w, r.d])
+        model.add(area == full).only_enforce_if(r.present)
+        model.add(area == 0).only_enforce_if(r.present.Not())
+        area_terms.append(area)
+    bbox = model.new_int_var(0, env_w * env_d, "bbox_area")
+    model.add_multiplication_equality(bbox, [max_x - min_x, max_y - min_y])
+    waste = model.new_int_var(0, env_w * env_d, "waste")
+    model.add_max_equality(waste, [0, bbox - sum(area_terms) - cut_area])
+    return [max(1, PERIMETER_COST_PER_UNIT // weight) * exterior,
+            max(1, WASTE_COST_PER_UNIT // weight) * waste]
 
 
 def _exclude(

@@ -38,7 +38,8 @@ enum PlanMapping {
                     targetAreaM2: $0.targetArea, areaTolerancePct: $0.tolerancePercent,
                     minWidthMm: mm($0.minWidth), priority: $0.isRequired ? "required" : "preferred")
             },
-            relationships: relationships(of: project))
+            relationships: relationships(of: project),
+            budgetEur: project.budgetTotal > 0 ? project.budgetTotal : nil)
     }
 
     /// Beziehungen ohne Selbstbezug und ohne Doppelte (gleiches ungeordnetes Paar + Art; die erste gewinnt).

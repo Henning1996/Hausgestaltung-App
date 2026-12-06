@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from pydantic import Field, ValidationError
 
+from hausplaner.engine.budget import ENVELOPE_REJECT_ABOVE, form_limits
 from hausplaner.engine.compass import Direction, EnvSide, envelope_side, facing
 from hausplaner.engine.geometry import contains, shared_wall_mm
 from hausplaner.engine.solver import FacadeRule
@@ -21,6 +22,10 @@ from hausplaner.model.schema import (
 )
 
 GRID_MM = 500
+
+
+def _fmt(value: float) -> str:
+    return f"{value:.1f}".rstrip("0").rstrip(".").replace(".", ",")
 
 
 class ConceptError(ValueError):
@@ -195,6 +200,27 @@ def resolve(
                 f"Eine Aussparung von „{concept.title}“ liegt nicht innerhalb der Hausform."
             )
         cutouts.append(rect)
+
+    limits = form_limits(program)
+    if len(cutouts) > limits.max_cutouts:
+        raise ConceptError(
+            f"Die Hausform von „{concept.title}“ ist für das Budget zu aufwendig "
+            f"({len(cutouts)} Aussparungen, möglich sind {limits.max_cutouts})."
+        )
+    for cutout in cutouts:
+        in_x = cutout.x_mm == envelope.x_mm or cutout.right == envelope.right
+        in_y = cutout.y_mm == envelope.y_mm or cutout.bottom == envelope.bottom
+        if not (in_x and in_y):
+            raise ConceptError(
+                f"Eine Aussparung von „{concept.title}“ liegt nicht in einer Ecke der Hülle "
+                "(U-Formen und Höfe sind zu teuer)."
+            )
+    net = envelope.area_m2 - sum(c.area_m2 for c in cutouts)
+    if limits.min_envelope_m2 > 0 and net > limits.min_envelope_m2 * ENVELOPE_REJECT_ABOVE:
+        raise ConceptError(
+            f"Die Hausform von „{concept.title}“ ist zu groß für das Raumprogramm "
+            f"({_fmt(net)} m² Hülle für {_fmt(limits.min_envelope_m2)} m² Räume im Erdgeschoss)."
+        )
 
     facade = [
         FacadeRule(w.room_id, envelope_side(w.side, plot.north_degrees), w.priority)
