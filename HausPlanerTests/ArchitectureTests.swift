@@ -247,4 +247,106 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertEqual(a.unreachable, b.unreachable)
         XCTAssertEqual(a.withoutWindow, b.withoutWindow)
     }
+
+    // MARK: - Möbel
+
+    private func door(x: CGFloat, y: CGFloat, width: CGFloat = 0.885, swing: Int = 1) -> OpeningSpec {
+        OpeningSpec(kind: .door, center: CGPoint(x: x, y: y), axis: .horizontal, width: width, swingSign: swing, hingeAtStart: true)
+    }
+
+    private func inner(_ r: PlanRoom) -> CGRect { r.rect.insetBy(dx: 0.06, dy: 0.06) }
+
+    private func assertValid(_ items: [FurnitureItem], in r: PlanRoom, file: StaticString = #filePath, line: UInt = #line) {
+        let box = inner(r).insetBy(dx: -0.001, dy: -0.001)
+        for (i, a) in items.enumerated() {
+            XCTAssertTrue(box.contains(a.rect), "\(a) liegt nicht im Raum", file: file, line: line)
+            for b in items[(i + 1)...] {
+                XCTAssertFalse(a.rect.insetBy(dx: 0.001, dy: 0.001).intersects(b.rect), "\(a) überschneidet \(b)", file: file, line: line)
+            }
+        }
+    }
+
+    func testBedroomGetsBedAndWardrobe() {
+        let r = room("s", 0, 0, 4, 4, type: .bedroom)
+        let items = FurnitureLayout.items(for: r, openings: [door(x: 0.6, y: 4)])
+        XCTAssertTrue(items.contains { $0.symbol == .doubleBed })
+        XCTAssertTrue(items.contains { $0.symbol == .wardrobe })
+        XCTAssertEqual(items.filter { $0.symbol == .nightstand }.count, 2)
+        assertValid(items, in: r)
+    }
+
+    func testNothingBlocksDoorSwing() {
+        // Tür in der Unterkante, Aufschlag nach oben in den Raum.
+        for type in RoomType.allCases {
+            let r = room("x", 0, 0, 3, 3, type: type)
+            let d = door(x: 1.0, y: 3, swing: -1)
+            let items = FurnitureLayout.items(for: r, openings: [d])
+            let square = CGRect(x: 1.0 - 0.885 / 2, y: 3 - 0.885, width: 0.885, height: 0.885)
+            for item in items {
+                XCTAssertFalse(item.rect.insetBy(dx: 0.001, dy: 0.001).intersects(square), "\(type): \(item)")
+            }
+            assertValid(items, in: r)
+        }
+    }
+
+    func testDoorSwingingIntoNeighbourStillKeepsDoorwayClear() {
+        let r = room("x", 0, 0, 3, 3, type: .living)
+        let items = FurnitureLayout.items(for: r, openings: [door(x: 1.0, y: 3, swing: 1)])
+        let strip = CGRect(x: 1.0 - 0.885 / 2, y: 3 - 0.6, width: 0.885, height: 0.6)
+        for item in items { XCTAssertFalse(item.rect.insetBy(dx: 0.001, dy: 0.001).intersects(strip)) }
+    }
+
+    func testTinyRoomDropsWhatDoesNotFit() {
+        let store = room("a", 0, 0, 1.0, 1.5, type: .storage)
+        let storeItems = FurnitureLayout.items(for: store, openings: [door(x: 0.5, y: 1.5, width: 0.76, swing: -1)])
+        XCTAssertTrue(storeItems.allSatisfy { $0.symbol == .shelf })
+        XCTAssertLessThanOrEqual(storeItems.count, 1)
+        assertValid(storeItems, in: store)
+
+        let bath = room("b", 0, 0, 1.5, 1.5, type: .bath)
+        let bathItems = FurnitureLayout.items(for: bath, openings: [door(x: 0.4, y: 1.5, swing: -1)])
+        XCTAssertFalse(bathItems.contains { $0.symbol == .bathtub })
+        assertValid(bathItems, in: bath)
+    }
+
+    func testItemsDoNotOverlap() {
+        let r = room("w", 0, 0, 6, 5, type: .living)
+        let items = FurnitureLayout.items(for: r, openings: [door(x: 1.0, y: 5, swing: -1)])
+        XCTAssertTrue(items.contains { $0.symbol == .sofa })
+        assertValid(items, in: r)
+    }
+
+    func testTechnicalRoomIsEmpty() {
+        XCTAssertTrue(FurnitureLayout.items(for: room("t", 0, 0, 3, 3, type: .technical), openings: []).isEmpty)
+        XCTAssertTrue(FurnitureLayout.items(for: room("o", 0, 0, 3, 3, type: .other), openings: []).isEmpty)
+    }
+
+    func testDiningHasTableAndSixChairs() {
+        let r = room("e", 0, 0, 4, 4, type: .dining)
+        let items = FurnitureLayout.items(for: r, openings: [])
+        XCTAssertEqual(items.filter { $0.symbol == .diningTable }.count, 1)
+        XCTAssertEqual(items.filter { $0.symbol == .chair }.count, 6)
+        assertValid(items, in: r)
+    }
+
+    func testKitchenHasCounterWithAppliances() {
+        let r = room("k", 0, 0, 4, 3.5, type: .kitchen)
+        let items = FurnitureLayout.items(for: r, openings: [door(x: 3.0, y: 3.5, swing: -1)])
+        for s in [FurnitureSymbol.sink, .hob, .fridge] { XCTAssertTrue(items.contains { $0.symbol == s }, "\(s)") }
+        assertValid(items, in: r)
+    }
+
+    func testTallItemsStayAwayFromWindows() {
+        let r = room("h", 0, 0, 4, 3, type: .hallway)
+        let win = OpeningSpec(kind: .window, center: CGPoint(x: 2, y: 0), axis: .horizontal, width: 3.6, swingSign: 0, hingeAtStart: true)
+        let items = FurnitureLayout.items(for: r, openings: [win])
+        let zone = CGRect(x: 0.2, y: 0, width: 3.6, height: 0.3)
+        for item in items { XCTAssertFalse(item.rect.intersects(zone)) }
+    }
+
+    func testFurnitureIsDeterministic() {
+        let r = room("w", 0, 0, 5, 4, type: .bedroom)
+        let o = [door(x: 1.0, y: 4, swing: -1)]
+        XCTAssertEqual(FurnitureLayout.items(for: r, openings: o), FurnitureLayout.items(for: r, openings: o))
+    }
 }
