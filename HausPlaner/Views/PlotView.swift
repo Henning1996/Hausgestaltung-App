@@ -77,16 +77,3 @@ struct PlotView: View {
     }
 }
 
-/// Zahlenfeld mit Titel, für Meter- und Euro-Werte.
-struct LabeledNumberField: View {
-    let title: String
-    @Binding var value: Double
-
-    var body: some View {
-        LabeledContent(title) {
-            TextField(title, value: $value, format: .number.precision(.fractionLength(0...2)))
-                .keyboardType(.decimalPad)
-                .multilineTextAlignment(.trailing)
-        }
-    }
-}

@@ -28,28 +28,36 @@ struct ProgramRoomEditor: View {
 
     var body: some View {
         Form {
-            Section("Raum") {
+            Section {
                 TextField("Name", text: $room.name)
-                Picker("Typ", selection: $room.type) {
+                Picker("Art", selection: $room.type) {
                     ForEach(RoomType.allCases) { type in
                         Label(type.label, systemImage: type.symbolName).tag(type)
                     }
                 }
-                Toggle("Pflichtraum", isOn: $room.isRequired)
+                numberRow("Größe (m²)", value: $room.targetArea)
+            } header: {
+                Text("Raum")
             }
-            Section("Maße") {
-                numberRow("Zielfläche (m²)", value: $room.targetArea)
-                numberRow("Toleranz (%)", value: $room.tolerancePercent)
-                numberRow("Mindestbreite (m)", value: $room.minWidth)
+            Section {
+                Toggle("Muss rein", isOn: $room.isRequired)
+            } footer: {
+                Text("Aus bedeutet: wäre schön, darf bei Platzmangel aber wegfallen.")
             }
             Section {
                 Picker("Geschoss", selection: $room.storey) {
-                    Text("EG").tag(0)
-                    Text("OG").tag(1)
+                    Text("Erdgeschoss").tag(0)
+                    Text("Obergeschoss").tag(1)
                 }
                 .pickerStyle(.segmented)
             } footer: {
-                Text("Obergeschoss wird noch nicht geplant.")
+                Text("Das Obergeschoss wird noch nicht automatisch geplant.")
+            }
+            Section {
+                DisclosureGroup("Erweitert") {
+                    numberRow("Erlaubte Abweichung (%)", value: $room.tolerancePercent)
+                    numberRow("Mindestbreite (m)", value: $room.minWidth)
+                }
             }
         }
         .navigationTitle(room.name)
@@ -68,7 +76,7 @@ struct ProgramRoomEditor: View {
     }
 }
 
-/// Bearbeitet eine Beziehung zwischen zwei Räumen.
+/// Bearbeitet, welche zwei Räume nebeneinander liegen sollen.
 struct ProgramRelationEditor: View {
     @Environment(\.dismiss) private var dismiss
     let project: Project
@@ -77,19 +85,19 @@ struct ProgramRelationEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Picker("Raum A", selection: $relation.fromID) { roomOptions }
-                Picker("Raum B", selection: $relation.toID) { roomOptions }
+                Picker("Erster Raum", selection: $relation.fromID) { roomOptions }
+                Picker("Zweiter Raum", selection: $relation.toID) { roomOptions }
                 Picker("Art", selection: $relation.typeRaw) {
-                    Text("benachbart").tag("adjacent")
-                    Text("offen verbunden").tag("open_connection")
+                    Text("nebeneinander").tag("adjacent")
+                    Text("offen ineinander").tag("open_connection")
                 }
-                Toggle("Pflicht", isOn: $relation.isRequired)
+                Toggle("Muss so sein", isOn: $relation.isRequired)
                 if relation.fromID == relation.toID {
                     Text("Bitte zwei verschiedene Räume wählen.")
                         .foregroundStyle(.red)
                 }
             }
-            .navigationTitle("Beziehung")
+            .navigationTitle("Nebeneinander")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

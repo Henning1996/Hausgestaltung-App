@@ -1,0 +1,33 @@
+import SwiftUI
+
+/// Schritt 3: Haus aufs Grundstück schieben, Einfahrt an der Straße setzen.
+struct PlacementStepView: View {
+    @Bindable var project: Project
+
+    private var findings: [RuleFinding] {
+        SiteRules.check(project.siteInput).filter { [.insidePlot, .boundaryDistance, .drivewayWidth].contains($0.id) }
+    }
+
+    var body: some View {
+        Form {
+            StepHeader(question: "Wo soll das Haus stehen?",
+                       explanation: "Schiebt das Haus mit dem Finger. Der schraffierte Rand muss frei bleiben. Die Einfahrt verschiebt ihr an der Straße.")
+            Section {
+                SiteSketch(project: project, showSetback: project.rulesConfirmed, interaction: .moveHouseAndDriveway)
+                    .frame(maxHeight: 380)
+                    .listRowBackground(Color.clear)
+                RuleFindingsList(findings: findings, okText: "Das Haus steht richtig.")
+            }
+            Section {
+                DisclosureGroup("Genau eingeben") {
+                    LabeledNumberField(title: "Haus: Abstand von links (m)", value: $project.envelopeX)
+                    LabeledNumberField(title: "Haus: Abstand von oben (m)", value: $project.envelopeY)
+                    LabeledNumberField(title: "Einfahrt: Mitte (m)", value: $project.drivewayOffset)
+                    LabeledNumberField(title: "Einfahrt: Breite (m)", value: $project.drivewayWidth)
+                }
+            } footer: {
+                Text("Die Einfahrt-Mitte zählt entlang der Straßenseite, von links bzw. von oben.")
+            }
+        }
+    }
+}
