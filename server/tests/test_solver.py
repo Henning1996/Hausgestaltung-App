@@ -1,0 +1,142 @@
+from itertools import combinations
+
+from hausplaner.engine.geometry import shared_wall_mm
+from hausplaner.engine.solver import SolveStatus, solve
+from hausplaner.model.schema import RoomProgram
+
+
+def program() -> RoomProgram:
+    return RoomProgram.model_validate(
+        {
+            "schemaVersion": "1.0",
+            "plot": {"widthMm": 20000, "depthMm": 20000},
+            "envelope": {"xMm": 0, "yMm": 0, "widthMm": 10000, "depthMm": 8000},
+            "rooms": [
+                {"id": "wohnen", "name": "Wohnen", "type": "living", "targetAreaM2": 35},
+                {"id": "kueche", "name": "Küche", "type": "kitchen", "targetAreaM2": 12},
+                {
+                    "id": "buero",
+                    "name": "Büro",
+                    "type": "office",
+                    "targetAreaM2": 12,
+                    "priority": "preferred",
+                },
+            ],
+            "relationships": [
+                {"from": "wohnen", "to": "kueche", "type": "open_connection", "priority": "required"}
+            ],
+        }
+    )
+
+
+def program_with(rooms, envelope=(10000, 8000), relationships=()) -> RoomProgram:
+    return RoomProgram.model_validate(
+        {
+            "schemaVersion": "1.0",
+            "plot": {"widthMm": 30000, "depthMm": 30000},
+            "envelope": {"xMm": 0, "yMm": 0, "widthMm": envelope[0], "depthMm": envelope[1]},
+            "rooms": rooms,
+            "relationships": list(relationships),
+        }
+    )
+
+
+def geometry(layout):
+    return sorted((r.id, r.x_mm, r.y_mm, r.width_mm, r.depth_mm, r.storey) for r in layout.rooms)
+
+
+def test_small_program_gives_valid_candidates():
+    result = solve(program())
+    assert result.status == SolveStatus.OK
+    assert len(result.candidates) >= 2
+    assert all(c.report.valid for c in result.candidates)
+
+
+def test_candidates_differ():
+    result = solve(program())
+    layouts = [geometry(c.layout) for c in result.candidates]
+    assert len(layouts) >= 2
+    for a, b in combinations(layouts, 2):
+        assert a != b
+
+
+def test_required_relationship_holds():
+    result = solve(program())
+    assert result.candidates
+    for c in result.candidates:
+        rooms = {r.id: r for r in c.layout.rooms}
+        assert shared_wall_mm(rooms["wohnen"], rooms["kueche"]) >= 1000
+
+
+def test_too_big_program_is_infeasible_with_reason():
+    rooms = [
+        {"id": f"raum-{i}", "name": f"Raum {i}", "type": "other", "targetAreaM2": 40}
+        for i in range(3)
+    ]
+    result = solve(program_with(rooms))
+    assert result.status == SolveStatus.INFEASIBLE
+    assert result.candidates == []
+    assert "120" in result.message
+    assert "80" in result.message
+
+
+def test_room_wider_than_envelope_reported_by_id():
+    rooms = [
+        {
+            "id": "saal",
+            "name": "Saal",
+            "type": "living",
+            "targetAreaM2": 30,
+            "minWidthMm": 9000,
+        }
+    ]
+    result = solve(program_with(rooms))
+    assert result.status == SolveStatus.INFEASIBLE
+    assert result.candidates == []
+    assert "saal" in result.message
+
+
+def big_program() -> RoomProgram:
+    rooms = [
+        {
+            "id": f"raum-{i}",
+            "name": f"Raum {i}",
+            "type": "other",
+            "targetAreaM2": 10 + (i % 5),
+        }
+        for i in range(12)
+    ]
+    relationships = [
+        {"from": f"raum-{i}", "to": f"raum-{i + 1}", "type": "adjacent", "priority": "required"}
+        for i in range(0, 11, 2)
+    ] + [
+        {"from": f"raum-{i}", "to": f"raum-{i + 3}", "type": "adjacent", "priority": "preferred"}
+        for i in range(0, 9, 3)
+    ]
+    return program_with(rooms, envelope=(16000, 12000), relationships=relationships)
+
+
+def test_timeout_is_not_infeasible():
+    result = solve(big_program(), time_limit_s=0.001)
+    assert result.status == SolveStatus.TIMEOUT
+    assert result.candidates == []
+
+
+def test_deterministic():
+    first = solve(program(), seed=7)
+    second = solve(program(), seed=7)
+    assert [geometry(c.layout) for c in first.candidates] == [
+        geometry(c.layout) for c in second.candidates
+    ]
+    assert first.candidates
+
+
+def test_upper_storey_rooms_are_skipped_and_named():
+    data = program().model_dump(by_alias=True)
+    data["rooms"][2]["storey"] = 1
+    result = solve(RoomProgram.model_validate(data))
+    assert result.status == SolveStatus.OK
+    assert "buero" in result.message
+    for c in result.candidates:
+        assert c.report.valid
+        assert "buero" not in {r.id for r in c.layout.rooms}

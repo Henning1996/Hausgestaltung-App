@@ -20,3 +20,5 @@ dev = ["pytest", "httpx"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# ortools' cp_model.py uses `~True`/`~False`; Python warns when compiling it (third-party, harmless).
+filterwarnings = ["ignore:Bitwise inversion '~' on bool is deprecated:DeprecationWarning"]
