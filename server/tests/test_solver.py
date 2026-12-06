@@ -235,3 +235,38 @@ def test_required_room_without_size_stays_infeasible():
     ]
     result = solve(program_with(rooms))
     assert result.status == SolveStatus.INFEASIBLE
+
+
+def test_dropped_preferred_room_relationship_warns_like_validate():
+    from hausplaner.engine.validate import validate
+
+    rooms = [
+        {"id": "wohnen", "name": "Wohnen", "type": "living", "targetAreaM2": 35},
+        {"id": "kueche", "name": "Küche", "type": "kitchen", "targetAreaM2": 12},
+        {"id": "buero", "name": "Büro", "type": "office", "targetAreaM2": 12,
+         "priority": "preferred", "minWidthMm": 50000},
+    ]
+    prog = program_with(rooms, relationships=[_rel("wohnen", "kueche"), _rel("kueche", "buero", "preferred")])
+    result = solve(prog)
+    for c in result.candidates:
+        rel = [r for r in c.report.results if r.rule_id == "relationship" and "buero" in r.element_ids]
+        assert len(rel) == 1 and rel[0].status == "WARNING"
+        assert c.report.valid is True
+
+
+def test_candidate_report_has_no_duplicates_and_matches_full_validate():
+    from hausplaner.engine.validate import validate
+
+    rooms = [
+        {"id": "wohnen", "name": "Wohnen", "type": "living", "targetAreaM2": 35},
+        {"id": "bad-og", "name": "Bad", "type": "bath", "targetAreaM2": 8, "storey": 1},
+    ]
+    prog = program_with(rooms, relationships=[_rel("wohnen", "bad-og")])
+    c = solve(prog).candidates[0]
+    rep = validate(prog, c.layout)
+    assert rep.valid
+    assert rep == c.report
+    keys = [(r.rule_id, tuple(r.element_ids)) for r in rep.results if r.element_ids]
+    assert len(keys) == len(set(keys))
+    og = [r for r in rep.results if "bad-og" in r.element_ids]
+    assert {r.status for r in og} == {"NOT_CHECKED"}

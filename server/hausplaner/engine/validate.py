@@ -49,6 +49,7 @@ class ValidationReport(ApiModel):
     metrics: Metrics
 
 
+UPPER_STOREY_MESSAGE = "Obergeschoss wird noch nicht geplant."
 CROSS_STOREY_MESSAGE = "Beziehung zwischen Geschossen wird noch nicht geprüft."
 
 
@@ -100,6 +101,9 @@ def validate(
         elif req.id in placed:
             add("room.present", CheckStatus.PASS, [req.id],
                 f"Raum '{req.id}' ist platziert.")
+        elif req.storey != 0:
+            add("room.present", CheckStatus.NOT_CHECKED, [req.id],
+                UPPER_STOREY_MESSAGE)
         else:
             add("room.present", _violation(req.priority), [req.id],
                 f"Raum '{req.id}' fehlt im Layout.")
@@ -163,6 +167,10 @@ def validate(
         ids = sorted([rel.from_id, rel.to_id])
         a, b = placed.get(rel.from_id), placed.get(rel.to_id)
         if a is None or b is None:
+            missing = [i for i, r in ((rel.from_id, a), (rel.to_id, b)) if r is None]
+            if any(i in requirements and requirements[i].storey != 0 for i in missing):
+                add("relationship", CheckStatus.NOT_CHECKED, ids, CROSS_STOREY_MESSAGE)
+                continue
             add("relationship", CheckStatus.WARNING, ids,
                 f"Beziehung '{ids[0]}' – '{ids[1]}' konnte nicht geprüft werden, "
                 "weil ein Raum fehlt.")

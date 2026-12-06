@@ -10,9 +10,6 @@ from enum import StrEnum
 from ortools.sat.python import cp_model
 
 from hausplaner.engine.validate import (
-    CROSS_STOREY_MESSAGE,
-    CheckResult,
-    CheckStatus,
     ValidationReport,
     validate,
 )
@@ -233,27 +230,6 @@ def solve(
         else ""
     )
     ground = _ground_program(program)
-    extra: list[CheckResult] = [
-        CheckResult(
-            rule_id="room.present",
-            status=CheckStatus.NOT_CHECKED,
-            element_ids=[rid],
-            message="Obergeschoss wird noch nicht geplant.",
-        )
-        for rid in skipped
-    ]
-    ground_ids = {r.id for r in ground.rooms}
-    for rel in program.relationships:
-        if rel.from_id not in ground_ids or rel.to_id not in ground_ids:
-            if rel.from_id in skipped or rel.to_id in skipped:
-                extra.append(
-                    CheckResult(
-                        rule_id="relationship",
-                        status=CheckStatus.NOT_CHECKED,
-                        element_ids=sorted([rel.from_id, rel.to_id]),
-                        message=CROSS_STOREY_MESSAGE,
-                    )
-                )
     if not ground.rooms:
         return SolveResult(
             status=SolveStatus.INFEASIBLE,
@@ -281,15 +257,6 @@ def solve(
             for rid in dropped
         )
         skipped_note += dropped_note
-        extra.extend(
-            CheckResult(
-                rule_id="room.present",
-                status=CheckStatus.WARNING,
-                element_ids=[rid],
-                message=f"Wunschraum '{rid}' passt in keiner zulässigen Größe und wurde weggelassen.",
-            )
-            for rid in dropped
-        )
         ground = _ground_program(program, frozenset(dropped))
         for rid in dropped:
             options.pop(rid)
@@ -387,12 +354,16 @@ def solve(
                 )
             )
         layout = Layout(rooms=placed)
-        report = validate(ground, layout)
-        if extra:
-            merged = sorted(
-                [*report.results, *extra], key=lambda r: (r.rule_id, r.element_ids)
-            )
-            report = report.model_copy(update={"results": merged})
+        report = validate(program, layout)
+        if dropped:
+            report = report.model_copy(update={"results": [
+                r.model_copy(update={"message": (
+                    f"Wunschraum '{r.element_ids[0]}' passt in keiner zulässigen "
+                    "Größe und wurde weggelassen.")})
+                if r.rule_id == "room.present" and r.element_ids[0] in dropped
+                else r
+                for r in report.results
+            ]})
         if report.valid:
             found.append(Candidate(layout=layout, report=report))
         else:

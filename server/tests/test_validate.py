@@ -203,3 +203,27 @@ def test_cross_storey_relationship_not_checked():
     assert len(rel) == 1
     assert rel[0].status == CheckStatus.NOT_CHECKED
     assert rel[0].message == "Beziehung zwischen Geschossen wird noch nicht geprüft."
+
+
+def test_missing_upper_storey_room_not_checked():
+    from hausplaner.engine.validate import validate
+    from hausplaner.model.schema import Layout, RoomProgram
+
+    prog = RoomProgram.model_validate({
+        "schemaVersion": "1.0",
+        "plot": {"widthMm": 20000, "depthMm": 20000},
+        "envelope": {"xMm": 0, "yMm": 0, "widthMm": 10000, "depthMm": 8000},
+        "rooms": [
+            {"id": "a", "name": "A", "type": "living", "targetAreaM2": 20},
+            {"id": "b", "name": "B", "type": "bath", "targetAreaM2": 8, "storey": 1},
+        ],
+        "relationships": [{"from": "a", "to": "b", "type": "open_connection", "priority": "required"}],
+    })
+    layout = Layout.model_validate({"rooms": [
+        {"id": "a", "xMm": 0, "yMm": 0, "widthMm": 5000, "depthMm": 4000, "storey": 0}]})
+    rep = validate(prog, layout)
+    assert rep.valid
+    by = {(r.rule_id, tuple(r.element_ids)): r for r in rep.results}
+    assert by[("room.present", ("b",))].status == "NOT_CHECKED"
+    assert by[("room.present", ("b",))].message == "Obergeschoss wird noch nicht geplant."
+    assert by[("relationship", ("a", "b"))].status == "NOT_CHECKED"
