@@ -8,7 +8,11 @@ struct OpeningInspector: View {
     /// Wände des Geschosses, damit die Öffnung beim Verbreitern auf ihrem Wandstück bleibt.
     let walls: [WallSegment]
 
+    /// Wandstück der Öffnung; begrenzt die Breite, damit sie nicht über die Wand hinausragt.
+    private var wall: WallSegment? { OpeningEditing.wall(for: opening.spec, in: walls) }
+
     var body: some View {
+        let upper = max(Double(OpeningEditing.minWidth), Double(OpeningEditing.widthLimit(on: wall)))
         NavigationStack {
             Form {
                 Picker("Art", selection: Binding(get: { opening.kind }, set: setKind)) {
@@ -16,7 +20,7 @@ struct OpeningInspector: View {
                 }
                 Section("Maße") {
                     Stepper(value: Binding(get: { opening.width }, set: setWidth),
-                            in: Double(OpeningEditing.minWidth)...Double(OpeningEditing.maxWidth),
+                            in: Double(OpeningEditing.minWidth)...upper,
                             step: Double(OpeningEditing.grid)) {
                         LabeledContent("Breite", value: "\(opening.width.formatted(.number.precision(.fractionLength(2)))) m")
                     }
@@ -59,12 +63,10 @@ struct OpeningInspector: View {
     }
 
     private func setWidth(_ width: Double) {
-        let clamped = min(max(width, Double(OpeningEditing.minWidth)), Double(OpeningEditing.maxWidth))
-        let wall = OpeningEditing.wall(for: opening.spec, in: walls)
-        opening.width = Double(OpeningEditing.snap(CGFloat(clamped)))
-        // Mittelpunkt nachführen, damit die Öffnung im Wandstück bleibt.
-        let moved = OpeningEditing.moved(opening.spec, by: 0, on: wall)
-        opening.x = Double(moved.center.x)
-        opening.y = Double(moved.center.y)
+        // Breite auf die Wandlänge begrenzen und Mittelpunkt nachführen, damit die Öffnung im Wandstück bleibt.
+        let resized = OpeningEditing.resized(opening.spec, to: CGFloat(width), on: wall)
+        opening.width = Double(resized.width)
+        opening.x = Double(resized.center.x)
+        opening.y = Double(resized.center.y)
     }
 }

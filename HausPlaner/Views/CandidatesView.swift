@@ -20,6 +20,8 @@ struct CandidatesView: View {
     @State private var page = 0
     @State private var adoptedMessage: String?
     @State private var adopted = false
+    /// „Zum Projekt“ gewählt: Rücksprung erst, wenn der Hinweis geschlossen ist.
+    @State private var returnRequested = false
     @State private var solveTask: Task<Void, Never>?
     @AppStorage("showFurniture") private var showFurniture = true
 
@@ -69,9 +71,16 @@ struct CandidatesView: View {
             }
         }
         .alert("Variante übernommen", isPresented: $adopted) {
-            Button("Zum Projekt") { onAdopted() }
+            Button("Zum Projekt") { returnRequested = true }
         } message: {
             Text(adoptedMessage ?? "")
+        }
+        .onChange(of: adopted) { _, shown in
+            // Aus der Schließen-Transaktion des Hinweises heraus würde der Rücksprung verworfen.
+            if !shown && returnRequested {
+                returnRequested = false
+                onAdopted()
+            }
         }
     }
 

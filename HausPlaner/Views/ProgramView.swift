@@ -12,6 +12,7 @@ struct ProgramView: View {
     @State private var loadingTemplate = false
     @State private var openRoom: ProgramRoom?
     @State private var showCandidates = false
+    @State private var returnToProject = false
     @State private var askNewRoom = false
     @State private var newRoomName = ""
     @Environment(\.dismiss) private var dismiss
@@ -39,9 +40,15 @@ struct ProgramView: View {
         .navigationDestination(item: $openRoom) { ProgramRoomEditor(room: $0) }
         .navigationDestination(isPresented: $showCandidates) {
             CandidatesView(project: project) {
+                returnToProject = true
                 showCandidates = false
-                // Erst im nächsten Durchlauf schließen, sonst werden zwei Ebenen in einer Transaktion entfernt.
-                DispatchQueue.main.async { dismiss() }
+            }
+        }
+        .onAppear {
+            // Erst wenn die Kandidaten-Ansicht ganz zurückgenommen ist, weiter zum Projekt.
+            if returnToProject {
+                returnToProject = false
+                dismiss()
             }
         }
         .alert("Raum hinzufügen", isPresented: $askNewRoom) {

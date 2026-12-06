@@ -60,8 +60,10 @@ struct VariantEditorView: View {
                     onSelectOpening: { editingOpening = $0 },
                     onTapWall: addOpening
                 )
-                .padding(24)
+                .padding(max(24, FloorPlanCanvas.wallOutset * pointsPerMeter + 8))
             }
+            // Oben links beginnen, auch wenn die Hinweisleiste nach dem ersten Layout erscheint.
+            .defaultScrollAnchor(.topLeading)
             .background(Color(.secondarySystemBackground))
             .simultaneousGesture(
                 MagnifyGesture()
@@ -120,9 +122,7 @@ struct VariantEditorView: View {
             OpeningInspector(opening: opening, walls: WallBuilder.walls(rooms: variant.planRooms(floor: opening.floor)))
         }
         .onAppear {
-            if !(variant.rooms ?? []).isEmpty && !variant.openingsGenerated {
-                regenerateOpenings()
-            }
+            generateOpeningsIfNeeded()
             updateHints()
         }
         .onChange(of: floor) { _, _ in updateHints() }
@@ -149,7 +149,11 @@ struct VariantEditorView: View {
         } message: {
             Text(checkError ?? "")
         }
-        .sheet(isPresented: $showAI) {
+        // Ein übernommener KI-Entwurf löscht die Öffnungen; nach dem Schließen neu setzen.
+        .sheet(isPresented: $showAI, onDismiss: {
+            generateOpeningsIfNeeded()
+            updateHints()
+        }) {
             AIExchangeView(project: project, variant: variant)
         }
     }
@@ -197,6 +201,12 @@ struct VariantEditorView: View {
 
     private func updateHints() {
         plannerHints = variant.openingHints(project: project, floor: floor)
+    }
+
+    private func generateOpeningsIfNeeded() {
+        if !(variant.rooms ?? []).isEmpty && !variant.openingsGenerated {
+            regenerateOpenings()
+        }
     }
 
     private func regenerateOpenings() {

@@ -516,13 +516,13 @@ final class ArchitectureTests: XCTestCase {
         let image = try XCTUnwrap(renderer.uiImage)
         XCTAssertEqual(image.size, size)
         let data = try XCTUnwrap(image.pngData())
-        let path = (NSTemporaryDirectory() as NSString).appendingPathComponent(file)
-        try data.write(to: URL(fileURLWithPath: path))
-        print("RENDER:", path)
-        let hostDir = "/private/tmp/claude-501/s/318610125547/scratchpad/render"
-        if (try? FileManager.default.createDirectory(atPath: hostDir, withIntermediateDirectories: true)) != nil {
-            let hostPath = (hostDir as NSString).appendingPathComponent(file)
-            if (try? data.write(to: URL(fileURLWithPath: hostPath))) != nil { print("RENDER:", hostPath) }
+        // PNG nur zur Sichtprüfung ablegen, wenn ein Zielordner gesetzt ist
+        // (xcodebuild: TEST_RUNNER_HAUSPLANER_RENDER_DIR=/pfad).
+        if let dir = ProcessInfo.processInfo.environment["HAUSPLANER_RENDER_DIR"], !dir.isEmpty {
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            let path = (dir as NSString).appendingPathComponent(file)
+            try data.write(to: URL(fileURLWithPath: path))
+            print("RENDER:", path)
         }
         return image
     }
@@ -534,6 +534,10 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertTrue(drawing.openings.contains { $0.kind == .passage })
         _ = try render(drawing, file: "hausplaner-render.png", flagged: ["wc"])
         _ = try render(referenceDrawing(showFurniture: false), file: "hausplaner-render-nofurniture.png")
+        let rooms = enclosedGapRooms()
+        let gap = PlanDrawing.make(rooms: rooms, openings: OpeningPlanner.plan(rooms: rooms, links: [], northDegrees: 0).openings,
+                                   showFurniture: true)
+        _ = try render(gap, file: "hausplaner-render-gap.png")
     }
 
     func testFitTransformKeepsWallsInside() {
@@ -544,5 +548,121 @@ final class ArchitectureTests: XCTestCase {
         XCTAssertLessThanOrEqual(outer.maxX, 800.001)
         XCTAssertLessThanOrEqual(outer.maxY, 600.001)
         XCTAssertEqual(t.a, t.d, accuracy: 0.0001)
+    }
+
+    // MARK: - Gesamtprüfung: Lücken, Obergeschoss, Beschriftung
+
+    /// Diele (oben) und Wohnen (unten) mit 0,5 m Lücke, links und rechts von WC und Kammer geschlossen,
+    /// die Diele oben halb von einem Abstellraum verdeckt: Die längste „Außenwand“ der Diele grenzt an die Lücke.
+    private func enclosedGapRooms() -> [PlanRoom] {
+        [
+            room("diele", 0, 0, 6, 2, type: .hallway),
+            room("abstell", 0, -2, 4, 2, type: .storage),
+            room("wohnen", 0, 2.5, 6, 4, type: .living),
+            room("wc", -1.5, 0, 1.5, 6.5, type: .wc),
+            room("kammer", 6, 0, 1.5, 6.5, type: .storage),
+        ]
+    }
+
+    func testWallsFacingEnclosedGapAreMarkedVoid() {
+        let walls = WallBuilder.walls(rooms: enclosedGapRooms())
+        let void = walls.filter(\.facesVoid)
+        // Unterkante Diele, Oberkante Wohnen, je ein Stück von WC und Kammer an den Enden der Lücke.
+        XCTAssertTrue(void.contains { $0.roomKeys == ["diele"] && $0.axis == .horizontal && abs($0.start.y - 2) < 0.001 && abs($0.length - 6) < 0.001 })
+        XCTAssertTrue(void.contains { $0.roomKeys == ["wohnen"] && $0.axis == .horizontal && abs($0.start.y - 2.5) < 0.001 })
+        XCTAssertTrue(void.contains { $0.roomKeys == ["wc"] && $0.axis == .vertical && abs($0.length - 0.5) < 0.001 })
+        XCTAssertTrue(void.contains { $0.roomKeys == ["kammer"] && $0.axis == .vertical && abs($0.length - 0.5) < 0.001 })
+        XCTAssertTrue(void.allSatisfy { $0.kind == .exterior })
+        // Echte Fassaden bleiben normale Außenwände.
+        XCTAssertTrue(walls.contains { $0.roomKeys == ["wohnen"] && $0.kind == .exterior && !$0.facesVoid && abs($0.start.y - 6.5) < 0.001 })
+        XCTAssertEqual(WallBuilder.voids(rooms: enclosedGapRooms()), [CGRect(x: 0, y: 2, width: 6, height: 0.5)])
+    }
+
+    func testNoWindowOrEntranceOnGapWalls() {
+        let rooms = enclosedGapRooms()
+        let walls = WallBuilder.walls(rooms: rooms)
+        let plan = OpeningPlanner.plan(rooms: rooms, links: [], northDegrees: 0)
+        let facade = plan.openings.filter { $0.kind == .window || $0.kind == .entrance }
+        XCTAssertFalse(facade.isEmpty)
+        for o in facade {
+            XCTAssertFalse(walls.filter(\.facesVoid).contains { onLine(o, $0) }, "\(o.kind) liegt an der Lücke: \(o.center)")
+        }
+        let entrance = plan.openings.first { $0.kind == .entrance }
+        XCTAssertNotNil(entrance)
+        XCTAssertEqual(entrance?.center.y ?? -1, 0, accuracy: 0.001)   // Oberkante der Diele (echte Fassade)
+    }
+
+    func testGapWallTapAddsNoWindow() {
+        let walls = WallBuilder.walls(rooms: enclosedGapRooms())
+        XCTAssertNil(OpeningEditing.newOpening(at: CGPoint(x: 3, y: 2.05), walls: walls, existing: []))
+    }
+
+    func testUpperFloorGetsNoEntrance() throws {
+        let rooms = [room("flur", 0, 0, 3, 4, type: .hallway), room("schlafen", 3, 0, 5, 4, type: .bedroom)]
+        let og = OpeningPlanner.plan(rooms: rooms, links: [], northDegrees: 0, includeEntrance: false)
+        XCTAssertFalse(og.openings.contains { $0.kind == .entrance })
+        XCTAssertEqual(og.unreachable, [])
+        XCTAssertTrue(og.openings.contains { $0.kind == .door })
+
+        let context = try makeContext()
+        let (project, variant) = houseVariant(context)
+        for (name, type, x, w) in [("Flur", RoomType.hallway, 0.0, 3.0), ("Schlafen", RoomType.bedroom, 3.0, 5.0)] {
+            let r = Room(name: name, type: type, x: x, y: 0, width: w, depth: 4, floor: 1)
+            context.insert(r)
+            variant.rooms?.append(r)
+        }
+        _ = variant.regenerateOpenings(project: project, context: context)
+        let openings = variant.openings ?? []
+        XCTAssertEqual(openings.filter { $0.floor == 0 && $0.kind == .entrance }.count, 1)
+        XCTAssertTrue(openings.filter { $0.floor == 1 }.contains { $0.kind == .door })
+        XCTAssertFalse(openings.contains { $0.floor == 1 && $0.kind == .entrance })
+    }
+
+    /// Unabhängiges Textmaß: feste Zeichenbreite, Zeilenhöhe 1,2 × Schriftgröße.
+    private func fakeMeasure(_ text: String, _ size: CGFloat, _ bold: Bool) -> CGSize {
+        CGSize(width: CGFloat(text.count) * size * (bold ? 0.57 : 0.5), height: size * 1.2)
+    }
+
+    func testNarrowTallRoomLabelIsRotated() {
+        // Speisekammer 1,5 × 4 m bei 28 pt/m: Platz ≈ 27,6 × 97,6 pt.
+        let layout = ArchitecturalRenderer.labelLayout(name: "Speisekammer", area: "6 m²", avail: CGSize(width: 27.6, height: 97.6),
+                                                       measure: fakeMeasure)
+        XCTAssertEqual(layout?.rotate, true)
+        XCTAssertEqual(layout?.lines, ["Speisekammer"])
+        XCTAssertEqual(layout?.size ?? 0, 8, accuracy: 0.001)
+        // Breiter Raum bleibt waagerecht und größer.
+        let wide = ArchitecturalRenderer.labelLayout(name: "Wohnen", area: "30 m²", avail: CGSize(width: 150, height: 120), measure: fakeMeasure)
+        XCTAssertEqual(wide?.rotate, false)
+        XCTAssertEqual(wide?.lines, ["Wohnen"])
+        XCTAssertGreaterThan(wide?.size ?? 0, 8)
+        XCTAssertEqual(wide?.showArea, true)
+    }
+
+    func testLabelsNeverExceedTheirBox() {
+        let names = ["Speisekammer", "Hauswirtschaft", "Gäste-WC", "Schlafen Eltern", "Abstellraum", "Bad"]
+        let boxes = [CGSize(width: 27.6, height: 97.6), CGSize(width: 18, height: 40), CGSize(width: 40, height: 18),
+                     CGSize(width: 30, height: 30), CGSize(width: 12, height: 60), CGSize(width: 60, height: 60)]
+        for name in names {
+            for avail in boxes {
+                guard let l = ArchitecturalRenderer.labelLayout(name: name, area: "4,5 m²", avail: avail, measure: fakeMeasure) else { continue }
+                let boxW = l.rotate ? avail.height : avail.width
+                let boxH = l.rotate ? avail.width : avail.height
+                let heights = l.lines.map { fakeMeasure($0, l.size, true).height }
+                    + (l.showArea ? [fakeMeasure("4,5 m²", l.size * 0.85, false).height] : [])
+                let total = heights.reduce(0, +) + CGFloat(heights.count - 1)
+                XCTAssertLessThanOrEqual(total, boxH + 0.001, "\(name) in \(avail)")
+                for line in l.lines {
+                    XCTAssertLessThanOrEqual(fakeMeasure(line, l.size, true).width, boxW + 0.001, "\(name) in \(avail): \(line)")
+                }
+                XCTAssertGreaterThanOrEqual(l.size, 6)
+                func letters(_ s: String) -> String { s.replacingOccurrences(of: "-", with: "").replacingOccurrences(of: " ", with: "") }
+                XCTAssertTrue(letters(l.lines.joined()) == letters(name) || l.lines.last?.hasSuffix(".") == true,
+                              "\(name) → \(l.lines)")
+            }
+        }
+        // Hauswirtschaft passt im schmalen Raum nicht in eine Zeile: wird umbrochen statt abgeschnitten.
+        let hw = ArchitecturalRenderer.labelLayout(name: "Hauswirtschaft", area: "5 m²", avail: CGSize(width: 30, height: 55), measure: fakeMeasure)
+        XCTAssertNotNil(hw)
+        XCTAssertGreaterThan(hw?.lines.count ?? 0, 1)
     }
 }

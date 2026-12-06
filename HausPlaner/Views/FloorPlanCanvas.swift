@@ -93,18 +93,24 @@ struct FloorPlanCanvas: View {
     }
 
     static let space = "floorPlan"
+    /// Überstand der Architektur-Zeichnung über das Grundstück in Metern (≥ halbe Außenwanddicke).
+    static let wallOutset: CGFloat = 0.25
 
     /// Wände, Öffnungen und Möbel des Geschosses in Lagekoordinaten (keine Einpassung).
     private func architecture(rooms: [PlanRoom], openings: [OpeningSpec]) -> some View {
         let drawing = PlanDrawing.make(rooms: rooms, openings: openings, showFurniture: showFurniture)
         let flaggedKeys = Set(rooms.map(\.key).filter { flaggedRoomIDs.contains($0) })
         let scale = pointsPerMeter
+        // Rand um die Zeichenfläche, damit Außenwände an x/y = 0 nicht abgeschnitten werden.
+        let outset = Self.wallOutset * scale
         return Canvas { context, _ in
             var ctx = context
-            ArchitecturalRenderer.draw(drawing, in: &ctx, transform: CGAffineTransform(scaleX: scale, y: scale),
+            let transform = CGAffineTransform(scaleX: scale, y: scale).concatenating(CGAffineTransform(translationX: outset, y: outset))
+            ArchitecturalRenderer.draw(drawing, in: &ctx, transform: transform,
                                        flaggedKeys: flaggedKeys, showLabels: false)
         }
-        .frame(width: size.width, height: size.height)
+        .frame(width: size.width + 2 * outset, height: size.height + 2 * outset)
+        .offset(x: -outset, y: -outset)
         .allowsHitTesting(false)
     }
 

@@ -64,19 +64,21 @@ enum OpeningPlanner {
         }
     }
 
-    static func plan(rooms input: [PlanRoom], links: [RoomLink], northDegrees: Double) -> OpeningPlan {
+    /// `includeEntrance`: nur im Erdgeschoss eine Haustür setzen; der Eingangsraum bleibt Startpunkt der Erreichbarkeit.
+    static func plan(rooms input: [PlanRoom], links: [RoomLink], northDegrees: Double, includeEntrance: Bool = true) -> OpeningPlan {
         let rooms = input.sorted { $0.key < $1.key }
         guard !rooms.isEmpty else { return OpeningPlan(openings: [], unreachable: [], withoutWindow: []) }
         let byKey = Dictionary(rooms.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         let walls = WallBuilder.walls(rooms: rooms)
-        let exterior = walls.filter { $0.kind == .exterior }
+        // Nur echte Fassaden: Wände an Lücken zwischen Räumen bekommen weder Fenster noch Haustür.
+        let exterior = walls.filter { $0.kind == .exterior && !$0.facesVoid }
 
         var openings: [OpeningSpec] = []
         var edges: Set<Pair> = []
 
         // 1. Haustür
         let entranceRoom = pickEntranceRoom(rooms, exterior: exterior)
-        if let wall = longest(exterior.filter { $0.roomKeys == [entranceRoom.key] }) {
+        if includeEntrance, let wall = longest(exterior.filter { $0.roomKeys == [entranceRoom.key] }) {
             openings.append(entrance(on: wall))
         }
 

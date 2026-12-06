@@ -56,7 +56,7 @@ extension Variant {
         for floor in Set((rooms ?? []).map(\.floor)).sorted() {
             let planRooms = planRooms(floor: floor)
             guard !planRooms.isEmpty else { continue }
-            let plan = OpeningPlanner.plan(rooms: planRooms, links: links, northDegrees: project.northDegrees)
+            let plan = OpeningPlanner.plan(rooms: planRooms, links: links, northDegrees: project.northDegrees, includeEntrance: floor == 0)
             for spec in plan.openings {
                 let opening = Opening(spec: spec, floor: floor)
                 context.insert(opening)

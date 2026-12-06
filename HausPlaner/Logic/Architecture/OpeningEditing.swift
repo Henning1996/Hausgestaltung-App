@@ -76,6 +76,19 @@ enum OpeningEditing {
         return result
     }
 
+    /// Größte Breite einer Öffnung auf `wall`: Wandlänge (auf 5 cm abgerundet), höchstens `maxWidth`.
+    static func widthLimit(on wall: WallSegment?) -> CGFloat {
+        guard let wall else { return maxWidth }
+        return min(maxWidth, snapDown(wall.length))
+    }
+
+    /// Öffnung auf `width` gebracht: gerastert, zwischen `minWidth` und Wandlänge, Mittelpunkt im Wandstück.
+    static func resized(_ spec: OpeningSpec, to width: CGFloat, on wall: WallSegment?) -> OpeningSpec {
+        var result = spec
+        result.width = min(max(snap(width), minWidth), widthLimit(on: wall))
+        return moved(result, by: 0, on: wall)
+    }
+
     /// Nächstes Wandstück innerhalb von `tapDistance`, dessen Ausdehnung den Punkt enthält.
     static func nearestWall(to p: CGPoint, in walls: [WallSegment]) -> WallSegment? {
         walls
@@ -92,7 +105,7 @@ enum OpeningEditing {
     /// Neue Öffnung an der getippten Stelle: Außenwand → Fenster 1,2 m, Innenwand → Tür 0,885 m.
     /// `nil`, wenn keine Wand in der Nähe ist, dort schon eine Öffnung sitzt oder die Wand zu kurz ist.
     static func newOpening(at p: CGPoint, walls: [WallSegment], existing: [OpeningSpec]) -> OpeningSpec? {
-        guard let wall = nearestWall(to: p, in: walls) else { return nil }
+        guard let wall = nearestWall(to: p, in: walls), !wall.facesVoid else { return nil }
         let s = span(wall)
         let along = components(p, axis: wall.axis).along
         let occupied = existing.contains { o in
@@ -148,7 +161,8 @@ extension Variant {
         let rooms = planRooms(floor: floor)
         guard !rooms.isEmpty else { return ([], []) }
         let names = Dictionary(rooms.map { ($0.key, $0.name) }, uniquingKeysWith: { a, _ in a })
-        let plan = OpeningPlanner.plan(rooms: rooms, links: project.roomLinks, northDegrees: project.northDegrees)
+        let plan = OpeningPlanner.plan(rooms: rooms, links: project.roomLinks, northDegrees: project.northDegrees,
+                                       includeEntrance: floor == 0)
         return (plan.unreachable.map { names[$0] ?? $0 }, plan.withoutWindow.map { names[$0] ?? $0 })
     }
 }
