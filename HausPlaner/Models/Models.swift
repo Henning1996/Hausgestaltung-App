@@ -26,6 +26,8 @@ final class Project {
     var sitePlanOffsetX: Double = 0
     var sitePlanOffsetY: Double = 0
     var sitePlanOpacity: Double = 0.5
+    /// Nummer oder Beschriftung des eigenen Grundstücks auf dem Plan (fürs Einlesen).
+    var sitePlanLabel: String = ""
 
     // Budget
     var budgetTotal: Double = 500_000

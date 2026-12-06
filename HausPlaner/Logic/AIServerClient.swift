@@ -204,6 +204,22 @@ struct AIServerClient {
         }
     }
 
+    func makeSitePlanRequest(jpeg: Data, plotLabel: String) throws -> URLRequest {
+        var body = ["imageBase64": jpeg.base64EncodedString(), "mediaType": "image/jpeg"]
+        let label = plotLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !label.isEmpty { body["plotLabel"] = label }
+        var request = try makeJSONRequest(path: "v1/site/read", body: body)
+        // Über das Abo braucht die KI für ein Bild bis zu zweieinhalb Minuten.
+        request.timeoutInterval = 180
+        return request
+    }
+
+    /// Liest aus einem Planbild einen Vorschlag für Grundstücksmaße und Straßenseite.
+    func readSitePlan(jpeg: Data, plotLabel: String) async throws -> SitePlanReading {
+        let data = try await send(try makeSitePlanRequest(jpeg: jpeg, plotLabel: plotLabel))
+        return try decode(SitePlanReading.self, from: data)
+    }
+
     func complete(task: String, prompt: String, provider: AIProviderChoice) async throws -> AIServerAnswer {
         let data = try await send(try makeRequest(task: task, prompt: prompt, provider: provider))
         return try decode(AIServerAnswer.self, from: data)
