@@ -70,3 +70,17 @@ def test_openai_prefix_is_prepended_and_usage_read():
     result = anyio.run(lambda: provider.complete("sys", PROMPT, PREFIX))
     assert calls[0]["messages"][-1] == {"role": "user", "content": PREFIX + "\n\n" + PROMPT}
     assert (result.input_tokens, result.output_tokens) == (11, 5)
+
+
+def test_openai_missing_usage_gives_zero_tokens():
+    async def create(**kwargs):
+        return SimpleNamespace(
+            model="gpt-x",
+            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content="ok"))],
+            usage=None,
+        )
+
+    provider = OpenAIProvider("key", "gpt-x")
+    provider.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    result = anyio.run(lambda: provider.complete("sys", PROMPT))
+    assert (result.input_tokens, result.output_tokens) == (0, 0)

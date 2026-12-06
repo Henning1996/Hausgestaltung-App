@@ -217,7 +217,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             "text": result.text,
             "provider": provider_id,
             "model": result.model,
-            "usage": usage.model_dump(),
+            "usage": usage.model_dump(mode="json", by_alias=True),
         }
 
     @app.post("/v1/plan/validate", dependencies=[Depends(require_token)])

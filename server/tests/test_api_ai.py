@@ -73,7 +73,7 @@ def test_default_provider_from_task_setting():
         "text": "antwort von openai",
         "provider": "openai",
         "model": "openai-model",
-        "usage": {"input_tokens": 0, "output_tokens": 0, "provider": "openai", "model": "openai-model"},
+        "usage": {"inputTokens": 0, "outputTokens": 0, "provider": "openai", "model": "openai-model"},
     }
 
 
@@ -85,8 +85,8 @@ def test_complete_returns_usage():
     c = client(providers={"openai": UsageProvider("openai")})
     r = post(c, {"task": "floorplan", "prompt": "Hallo"})
     assert r.json()["usage"] == {
-        "input_tokens": 12,
-        "output_tokens": 34,
+        "inputTokens": 12,
+        "outputTokens": 34,
         "provider": "openai",
         "model": "openai-model",
     }
