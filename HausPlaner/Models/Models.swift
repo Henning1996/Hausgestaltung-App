@@ -126,7 +126,7 @@ final class Variant {
         outdoorAreas = []
         for dto in plan.rooms {
             let room = Room(name: dto.name, type: RoomType(lenient: dto.type), x: dto.x, y: dto.y, width: dto.width, depth: dto.depth, floor: dto.floor ?? 0)
-            room.programID = linked[dto.name]
+            room.programID = linked.removeValue(forKey: dto.name)
             context.insert(room)
             rooms?.append(room)
         }

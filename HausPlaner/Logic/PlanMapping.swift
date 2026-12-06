@@ -71,7 +71,7 @@ enum PlanMapping {
             if room.minWidth <= 0 { problems.append("„\(name)“: Die Mindestbreite muss größer als 0 sein.") }
         }
         if let variant {
-            for room in variant.rooms ?? [] where room.width <= 0 || room.depth <= 0 {
+            for room in variant.rooms ?? [] where room.programID != nil && (room.width <= 0 || room.depth <= 0) {
                 problems.append("„\(room.name)“ in der Variante: Breite und Tiefe müssen größer als 0 sein.")
             }
         }

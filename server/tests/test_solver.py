@@ -262,7 +262,9 @@ def test_candidate_report_has_no_duplicates_and_matches_full_validate():
         {"id": "bad-og", "name": "Bad", "type": "bath", "targetAreaM2": 8, "storey": 1},
     ]
     prog = program_with(rooms, relationships=[_rel("wohnen", "bad-og")])
-    c = solve(prog).candidates[0]
+    result = solve(prog)
+    assert result.candidates
+    c = result.candidates[0]
     rep = validate(prog, c.layout)
     assert rep.valid
     assert rep == c.report

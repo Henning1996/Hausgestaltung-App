@@ -234,6 +234,9 @@ final class PlanTests: XCTestCase {
         context.insert(flat)
         variant.rooms?.append(flat)
         XCTAssertEqual(PlanMapping.programProblems(for: fine), [])
+        // Unverknüpfte Räume werden nicht gesendet und blockieren die Prüfung nicht.
+        XCTAssertEqual(PlanMapping.programProblems(for: fine, variant: variant), [])
+        flat.programID = "flach"
         XCTAssertEqual(PlanMapping.programProblems(for: fine, variant: variant).count, 1)
     }
 

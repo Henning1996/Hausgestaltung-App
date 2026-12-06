@@ -225,7 +225,7 @@ def solve(
 ) -> SolveResult:
     skipped = [r.id for r in program.rooms if r.storey != 0]
     skipped_note = (
-        " Nicht platziert (Phase 1 plant nur Geschoss 0): " + ", ".join(skipped) + "."
+        " Nicht platziert (Phase 1 plant nur Geschoss 0): " + ", ".join(f"'{rid}'" for rid in skipped) + "."
         if skipped
         else ""
     )
@@ -253,7 +253,7 @@ def solve(
     dropped_note = ""
     if dropped:
         dropped_note = "".join(
-            f" Wunschraum „{rid}“ passt in keiner zulässigen Größe und wurde weggelassen."
+            f" Wunschraum '{rid}' passt in keiner zulässigen Größe und wurde weggelassen."
             for rid in dropped
         )
         skipped_note += dropped_note

@@ -51,7 +51,13 @@ struct CandidatesView: View {
         .navigationTitle("Grundriss-Kandidaten")
         .navigationBarTitleDisplayMode(.inline)
         .task { if program == nil { start() } }
-        .onDisappear { solveTask?.cancel() }
+        .onDisappear {
+            // Nur eine laufende Berechnung abbrechen; beim Wiedererscheinen startet .task sie neu.
+            if case .loading = phase {
+                solveTask?.cancel()
+                program = nil
+            }
+        }
         .alert("Variante übernommen", isPresented: $adopted) {
             Button("Zum Projekt") { onAdopted() }
         } message: {
