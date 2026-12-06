@@ -1,0 +1,243 @@
+import Foundation
+import SwiftData
+
+// Hinweis zu iCloud: Alle Attribute haben Standardwerte und alle Beziehungen sind
+// optional. Das verlangt CloudKit, damit der Sync später ohne Umbau aktiviert werden kann.
+
+@Model
+final class Project {
+    var name: String = "Neues Projekt"
+    var createdAt: Date = Date()
+
+    // Projektbrief: das Gedächtnis, das jede KI-Anfrage mitbekommt.
+    var roomProgram: String = ""
+    var wishes: String = ""
+    var decisions: String = ""
+
+    // Grundstück
+    var plotWidth: Double = 20
+    var plotDepth: Double = 30
+    /// Lage von Norden in Grad, im Uhrzeigersinn von „oben“ auf dem Plan.
+    var northDegrees: Double = 0
+    @Attribute(.externalStorage) var sitePlanImage: Data?
+    /// Wie viele Meter die Breite des Lageplan-Bildes abdeckt (zum maßstäblichen Einpassen).
+    var sitePlanWidthMeters: Double = 20
+    var sitePlanOffsetX: Double = 0
+    var sitePlanOffsetY: Double = 0
+    var sitePlanOpacity: Double = 0.5
+
+    // Budget
+    var budgetTotal: Double = 500_000
+    var bufferPercent: Double = 10
+    /// Baukosten-Kennwert in € pro m² Raumfläche (Platzhalter, bitte ersetzen).
+    var houseCostPerSquareMeter: Double = 2_500
+    /// rawValues von `BudgetCategory`, die ins Budget zählen.
+    var enabledCategoryRaws: [String] = [BudgetCategory.house.rawValue, BudgetCategory.outdoor.rawValue, BudgetCategory.sideCosts.rawValue]
+
+    @Relationship(deleteRule: .cascade, inverse: \Variant.project)
+    var variants: [Variant]? = []
+
+    @Relationship(deleteRule: .cascade, inverse: \CostItem.project)
+    var costItems: [CostItem]? = []
+
+    init(name: String) {
+        self.name = name
+    }
+
+    var enabledCategories: Set<BudgetCategory> {
+        get { Set(enabledCategoryRaws.compactMap(BudgetCategory.init(rawValue:))) }
+        set { enabledCategoryRaws = BudgetCategory.allCases.filter(newValue.contains).map(\.rawValue) }
+    }
+
+    var sortedVariants: [Variant] {
+        (variants ?? []).sorted { $0.createdAt < $1.createdAt }
+    }
+}
+
+@Model
+final class Variant {
+    var name: String = "Variante"
+    var createdAt: Date = Date()
+    var isFavorite: Bool = false
+    /// Notizen der KI oder eigene Begründung zu dieser Variante.
+    var notes: String = ""
+    var project: Project?
+
+    @Relationship(deleteRule: .cascade, inverse: \Room.variant)
+    var rooms: [Room]? = []
+
+    @Relationship(deleteRule: .cascade, inverse: \OutdoorArea.variant)
+    var outdoorAreas: [OutdoorArea]? = []
+
+    init(name: String) {
+        self.name = name
+    }
+
+    /// Momentaufnahme im KI-Austauschformat.
+    var exchange: FloorPlanExchange {
+        FloorPlanExchange(
+            rooms: (rooms ?? []).map {
+                .init(name: $0.name, type: $0.typeRaw, x: $0.x, y: $0.y, width: $0.width, depth: $0.depth, floor: $0.floor)
+            },
+            outdoor: (outdoorAreas ?? []).map {
+                .init(name: $0.name, kind: $0.kindRaw, x: $0.x, y: $0.y, width: $0.width, depth: $0.depth)
+            },
+            notes: notes.isEmpty ? nil : notes
+        )
+    }
+
+    /// Ersetzt Räume und Außenflächen durch einen importierten Plan.
+    func apply(_ plan: FloorPlanExchange, in context: ModelContext) {
+        for room in rooms ?? [] { context.delete(room) }
+        for area in outdoorAreas ?? [] { context.delete(area) }
+        rooms = []
+        outdoorAreas = []
+        for dto in plan.rooms {
+            let room = Room(name: dto.name, type: RoomType(lenient: dto.type), x: dto.x, y: dto.y, width: dto.width, depth: dto.depth, floor: dto.floor ?? 0)
+            context.insert(room)
+            rooms?.append(room)
+        }
+        for dto in plan.outdoor ?? [] {
+            let kind = OutdoorKind(lenient: dto.kind)
+            let area = OutdoorArea(name: dto.name ?? kind.label, kind: kind, x: dto.x, y: dto.y, width: dto.width, depth: dto.depth)
+            context.insert(area)
+            outdoorAreas?.append(area)
+        }
+        if let notes = plan.notes { self.notes = notes }
+    }
+
+    /// Kopie für „Variante duplizieren“.
+    func duplicate(named newName: String, in context: ModelContext) -> Variant {
+        let copy = Variant(name: newName)
+        context.insert(copy)
+        copy.project = project
+        copy.notes = notes
+        for source in rooms ?? [] {
+            let room = Room(name: source.name, type: source.type, x: source.x, y: source.y, width: source.width, depth: source.depth, floor: source.floor)
+            context.insert(room)
+            copy.rooms?.append(room)
+        }
+        for source in outdoorAreas ?? [] {
+            let area = OutdoorArea(name: source.name, kind: source.kind, x: source.x, y: source.y, width: source.width, depth: source.depth)
+            area.costPerSquareMeter = source.costPerSquareMeter
+            context.insert(area)
+            copy.outdoorAreas?.append(area)
+        }
+        return copy
+    }
+}
+
+@Model
+final class Room {
+    var name: String = "Raum"
+    var typeRaw: String = RoomType.other.rawValue
+    var x: Double = 0
+    var y: Double = 0
+    var width: Double = 4
+    var depth: Double = 4
+    var floor: Int = 0
+    var variant: Variant?
+
+    init(name: String, type: RoomType, x: Double, y: Double, width: Double, depth: Double, floor: Int = 0) {
+        self.name = name
+        self.typeRaw = type.rawValue
+        self.x = x
+        self.y = y
+        self.width = width
+        self.depth = depth
+        self.floor = floor
+    }
+
+    var type: RoomType {
+        get { RoomType(lenient: typeRaw) }
+        set { typeRaw = newValue.rawValue }
+    }
+
+    var area: Double { width * depth }
+}
+
+@Model
+final class OutdoorArea {
+    var name: String = "Fläche"
+    var kindRaw: String = OutdoorKind.lawn.rawValue
+    var x: Double = 0
+    var y: Double = 0
+    var width: Double = 5
+    var depth: Double = 5
+    /// Eigener Preis; `nil` = Platzhalter-Richtwert der Art.
+    var costPerSquareMeter: Double?
+    var variant: Variant?
+
+    init(name: String, kind: OutdoorKind, x: Double, y: Double, width: Double, depth: Double) {
+        self.name = name
+        self.kindRaw = kind.rawValue
+        self.x = x
+        self.y = y
+        self.width = width
+        self.depth = depth
+    }
+
+    var kind: OutdoorKind {
+        get { OutdoorKind(lenient: kindRaw) }
+        set { kindRaw = newValue.rawValue }
+    }
+
+    var area: Double { width * depth }
+}
+
+/// Manuelle Kostenposition (z. B. Notar, Grundstück, Angebot Carport).
+@Model
+final class CostItem {
+    var title: String = ""
+    var amount: Double = 0
+    var categoryRaw: String = BudgetCategory.other.rawValue
+    var statusRaw: String = CostStatus.estimate.rawValue
+    var note: String = ""
+    var project: Project?
+
+    init(title: String, amount: Double, category: BudgetCategory, status: CostStatus = .estimate) {
+        self.title = title
+        self.amount = amount
+        self.categoryRaw = category.rawValue
+        self.statusRaw = status.rawValue
+    }
+
+    var category: BudgetCategory {
+        get { BudgetCategory(rawValue: categoryRaw) ?? .other }
+        set { categoryRaw = newValue.rawValue }
+    }
+
+    var status: CostStatus {
+        get { CostStatus(rawValue: statusRaw) ?? .estimate }
+        set { statusRaw = newValue.rawValue }
+    }
+}
+
+extension Project {
+    /// Kontext für KI-Anfragen.
+    func context(currentPlan: FloorPlanExchange?) -> ProjectContext {
+        ProjectContext(
+            projectName: name,
+            roomProgram: roomProgram,
+            wishes: wishes,
+            decisions: decisions,
+            plotWidth: plotWidth,
+            plotDepth: plotDepth,
+            northDegrees: northDegrees,
+            budgetTotal: budgetTotal,
+            currentPlan: currentPlan
+        )
+    }
+
+    func costs(for variant: Variant) -> CostCalculator.Result {
+        CostCalculator.calculate(
+            rooms: (variant.rooms ?? []).map { .init(width: $0.width, depth: $0.depth) },
+            outdoor: (variant.outdoorAreas ?? []).map {
+                .init(kind: $0.kind, width: $0.width, depth: $0.depth, costPerSquareMeter: $0.costPerSquareMeter)
+            },
+            manualItems: (costItems ?? []).map { .init(category: $0.category, amount: $0.amount) },
+            houseCostPerSquareMeter: houseCostPerSquareMeter,
+            enabledCategories: enabledCategories
+        )
+    }
+}
