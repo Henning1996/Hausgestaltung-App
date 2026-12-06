@@ -5,7 +5,7 @@ Statt eines API-Schlüssels nutzt der Server den Login, der einmalig im Containe
 - Start ohne Shell (`create_subprocess_exec`) mit festem argv; der Prompt geht nur über stdin.
 - Arbeitsordner ist ein frischer, leerer Temp-Ordner; Claude läuft ohne Werkzeuge im
   Safe-Mode, Codex ohne Shell-Werkzeug in der read-only-Sandbox.
-- Der Kindprozess bekommt nur eine minimale Umgebung (PATH, HOME, Sprache); APP_TOKEN und
+- Der Kindprozess bekommt nur eine minimale Umgebung (PATH, HOME, Benutzername, Sprache); APP_TOKEN und
   API-Schlüssel werden nie weitergereicht (zusätzlich ist der Server-Prozess unter Linux
   nicht „dumpable“, siehe hausplaner/hardening.py).
 - Harte Zeitgrenze, Abbruch tötet die ganze Prozessgruppe, Ausgabe auf 1 MB begrenzt,
@@ -33,7 +33,7 @@ MAX_STDERR_BYTES = 64_000
 _READ_CHUNK = 65_536
 
 # Nur diese Variablen der Server-Umgebung erreichen das Programm.
-_BASE_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "TZ")
+_BASE_ENV_KEYS = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TZ")
 
 LIMIT_MESSAGE = "Das Abo-Limit ist erreicht. Bitte später nochmal versuchen."
 TIMEOUT_MESSAGE = "Die KI hat nicht rechtzeitig geantwortet. Bitte nochmal versuchen."

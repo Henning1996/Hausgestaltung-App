@@ -131,6 +131,16 @@ def test_child_runs_in_empty_temp_dir_with_minimal_env(fake_bin):
     assert env["DISABLE_AUTOUPDATER"] == "1"
 
 
+def test_child_env_keeps_user_name_for_macos_keychain(fake_bin, monkeypatch):
+    # Auf dem Mac liegt der Abo-Login im Schlüsselbund; ohne USER meldet Claude „Not logged in“.
+    monkeypatch.setenv("USER", "henning")
+    monkeypatch.setenv("LOGNAME", "henning")
+    make_fake(fake_bin, "claude", CLAUDE_OK)
+    anyio.run(lambda: claude().complete("s", "p"))
+    env = read_record(fake_bin, "claude")["env"]
+    assert env["USER"] == "henning" and env["LOGNAME"] == "henning"
+
+
 def test_codex_normal_answer_reads_last_message_file_and_usage(fake_bin):
     make_fake(fake_bin, "codex", CODEX_OK)
     result = anyio.run(lambda: codex(model="gpt-5-codex").complete("Systemtext", TRICKY, "Projektdaten"))
