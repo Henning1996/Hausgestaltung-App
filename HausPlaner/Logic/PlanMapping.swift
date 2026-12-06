@@ -119,8 +119,9 @@ enum PlanMapping {
         }
     }
 
-    static func makeVariant(from layout: PlanLayout, project: Project, name: String, context: ModelContext) -> Variant {
+    static func makeVariant(from layout: PlanLayout, project: Project, name: String, notes: String = "", context: ModelContext) -> Variant {
         let variant = Variant(name: name)
+        variant.notes = notes
         context.insert(variant)
         variant.project = project
         let byID = Dictionary((project.programRooms ?? []).map { ($0.roomID, $0) }, uniquingKeysWith: { first, _ in first })

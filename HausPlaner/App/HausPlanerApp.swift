@@ -7,6 +7,6 @@ struct HausPlanerApp: App {
         WindowGroup {
             ProjectListView()
         }
-        .modelContainer(for: [Project.self, Variant.self, Room.self, OutdoorArea.self, CostItem.self, ProgramRoom.self, ProgramRelation.self, Opening.self])
+        .modelContainer(for: [Project.self, Variant.self, Room.self, OutdoorArea.self, CostItem.self, ProgramRoom.self, ProgramRelation.self, Opening.self, IdeaRecord.self, IdeaStep.self])
     }
 }

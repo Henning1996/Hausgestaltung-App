@@ -96,3 +96,73 @@ struct PlanSolveResult: Codable, Equatable {
     var candidates: [PlanCandidate]
     var message: String?
 }
+
+// MARK: - Ideen & Varianten (/v1/plan/concepts, /v1/plan/refine)
+
+struct PlanUsage: Codable, Equatable {
+    var inputTokens: Int
+    var outputTokens: Int
+    var provider: String
+    var model: String
+
+    /// „Verbrauch: 1.234 Tokens“ (Summe aus Ein- und Ausgabe).
+    var displayText: String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.locale = Locale(identifier: "de_DE")
+        let total = formatter.string(from: NSNumber(value: inputTokens + outputTokens)) ?? "\(inputTokens + outputTokens)"
+        return "Verbrauch: \(total) Tokens"
+    }
+}
+
+struct PlanFacadeWish: Codable, Equatable {
+    var roomId: String
+    /// "N", "E", "S" oder "W".
+    var side: String
+    var priority: String
+}
+
+/// Aussparung relativ zur Hülle (links oben der Hülle = 0/0).
+struct PlanConceptRect: Codable, Equatable {
+    var xMm: Int
+    var yMm: Int
+    var widthMm: Int
+    var depthMm: Int
+}
+
+struct PlanConcept: Codable, Equatable {
+    var title: String
+    var idea: String
+    var envelopeWidthMm: Int
+    var envelopeDepthMm: Int
+    var cutouts: [PlanConceptRect]
+    var facade: [PlanFacadeWish]
+    var relationships: [PlanRelationship]
+}
+
+struct PlanConceptResult: Codable, Equatable {
+    var concept: PlanConcept
+    var status: PlanSolveStatus
+    var candidate: PlanCandidate?
+    var message: String
+    var envelope: PlanRect
+    var cutouts: [PlanRect]
+}
+
+struct PlanConceptsResponse: Codable, Equatable {
+    var results: [PlanConceptResult]
+    var dropped: [String]
+    var usage: PlanUsage
+}
+
+struct PlanRefineResponse: Codable, Equatable {
+    var concept: PlanConcept
+    var explanation: String
+    var envelope: PlanRect
+    var cutouts: [PlanRect]
+    var status: PlanSolveStatus
+    var candidates: [PlanCandidate]
+    var message: String
+    var notes: [String]
+    var usage: PlanUsage?
+}

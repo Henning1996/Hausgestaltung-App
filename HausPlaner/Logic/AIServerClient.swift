@@ -110,6 +110,51 @@ struct AIServerClient {
         return request
     }
 
+    private struct ConceptsBody: Encodable {
+        var program: PlanProgram
+        var count: Int
+        var wishes: String
+        var brief: String
+        var provider: String?
+    }
+
+    private struct RefineBody: Encodable {
+        var program: PlanProgram
+        var concept: PlanConcept
+        var envelope: PlanRect
+        var layout: PlanLayout
+        var pinned: [String]
+        var wish: String
+        var brief: String
+        var provider: String?
+    }
+
+    func makeConceptsRequest(
+        program: PlanProgram, count: Int, wishes: String, brief: String, provider: AIProviderChoice
+    ) throws -> URLRequest {
+        var request = try makeJSONRequest(
+            path: "v1/plan/concepts",
+            body: ConceptsBody(
+                program: program, count: count, wishes: wishes, brief: brief,
+                provider: provider == .standard ? nil : provider.rawValue))
+        request.timeoutInterval = 75
+        return request
+    }
+
+    func makeRefineRequest(
+        program: PlanProgram, concept: PlanConcept, envelope: PlanRect, layout: PlanLayout,
+        pinned: [String], wish: String, brief: String, provider: AIProviderChoice
+    ) throws -> URLRequest {
+        var request = try makeJSONRequest(
+            path: "v1/plan/refine",
+            body: RefineBody(
+                program: program, concept: concept, envelope: envelope, layout: layout,
+                pinned: pinned, wish: wish, brief: brief,
+                provider: provider == .standard ? nil : provider.rawValue))
+        request.timeoutInterval = 50
+        return request
+    }
+
     func makeValidateRequest(program: PlanProgram, layout: PlanLayout) throws -> URLRequest {
         try makeJSONRequest(path: "v1/plan/validate", body: ValidateBody(program: program, layout: layout))
     }
@@ -160,6 +205,24 @@ struct AIServerClient {
     func solve(program: PlanProgram, candidates: Int = 3, timeLimit: Int = 20) async throws -> PlanSolveResult {
         let data = try await send(try makeSolveRequest(program: program, candidates: candidates, timeLimit: timeLimit))
         return try decode(PlanSolveResult.self, from: data)
+    }
+
+    func concepts(
+        program: PlanProgram, count: Int = 4, wishes: String, brief: String, provider: AIProviderChoice
+    ) async throws -> PlanConceptsResponse {
+        let data = try await send(try makeConceptsRequest(
+            program: program, count: count, wishes: wishes, brief: brief, provider: provider))
+        return try decode(PlanConceptsResponse.self, from: data)
+    }
+
+    func refine(
+        program: PlanProgram, concept: PlanConcept, envelope: PlanRect, layout: PlanLayout,
+        pinned: [String], wish: String, brief: String, provider: AIProviderChoice
+    ) async throws -> PlanRefineResponse {
+        let data = try await send(try makeRefineRequest(
+            program: program, concept: concept, envelope: envelope, layout: layout,
+            pinned: pinned, wish: wish, brief: brief, provider: provider))
+        return try decode(PlanRefineResponse.self, from: data)
     }
 
     func validate(program: PlanProgram, layout: PlanLayout) async throws -> PlanReport {

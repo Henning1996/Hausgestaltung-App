@@ -1,0 +1,214 @@
+import XCTest
+import SwiftData
+@testable import HausPlaner
+
+@MainActor
+final class IdeaTests: XCTestCase {
+    private func makeContext() throws -> ModelContext {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(
+            for: Project.self, Variant.self, Room.self, OutdoorArea.self, CostItem.self, ProgramRoom.self, ProgramRelation.self, Opening.self, IdeaRecord.self, IdeaStep.self,
+            configurations: config)
+        return ModelContext(container)
+    }
+
+    private let envelope = PlanRect(xMm: 1000, yMm: 2000, widthMm: 12000, depthMm: 10000)
+
+    private func layout(_ x: Int) -> PlanLayout {
+        PlanLayout(rooms: [PlanPlacedRoom(id: "wohnen", xMm: x, yMm: 0, widthMm: 5000, depthMm: 4000, storey: 0)])
+    }
+
+    private func candidate(_ x: Int) -> PlanCandidate {
+        PlanCandidate(
+            layout: layout(x),
+            report: PlanReport(valid: true, results: [], metrics: PlanMetrics(totalRoomAreaM2: 20, envelopeAreaM2: 120, areaDeviationM2: 0)))
+    }
+
+    private func concept(_ title: String) -> PlanConcept {
+        PlanConcept(title: title, idea: "Idee", envelopeWidthMm: 12000, envelopeDepthMm: 10000, cutouts: [], facade: [], relationships: [])
+    }
+
+    private func result(_ title: String, candidate: PlanCandidate? = nil) -> PlanConceptResult {
+        PlanConceptResult(
+            concept: concept(title), status: candidate == nil ? .infeasible : .ok, candidate: candidate,
+            message: "", envelope: envelope, cutouts: [])
+    }
+
+    private func usage() -> PlanUsage { PlanUsage(inputTokens: 100, outputTokens: 50, provider: "fake", model: "m") }
+
+    private func conceptsResponse(_ titles: [String]) -> PlanConceptsResponse {
+        PlanConceptsResponse(results: titles.map { result($0, candidate: candidate(0)) }, dropped: [], usage: usage())
+    }
+
+    private func refineResponse(candidates: [PlanCandidate]) -> PlanRefineResponse {
+        PlanRefineResponse(
+            concept: concept("Neu"), explanation: "x", envelope: envelope, cutouts: [],
+            status: candidates.isEmpty ? .infeasible : .ok, candidates: candidates, message: "", notes: [], usage: nil)
+    }
+
+    // MARK: Dekodierung
+
+    func testDecodesConceptsResponseWithNullCandidate() throws {
+        let json = """
+        {"results":[
+          {"concept":{"title":"Idee 1","idea":"Eine Idee.","envelopeWidthMm":12000,"envelopeDepthMm":10000,
+            "cutouts":[{"xMm":0,"yMm":0,"widthMm":3000,"depthMm":3000}],
+            "facade":[{"roomId":"wohnen","side":"S","priority":"preferred"}],
+            "relationships":[{"from":"kueche","to":"essen","type":"adjacent","priority":"preferred"}]},
+           "status":"OK",
+           "candidate":{"layout":{"rooms":[{"id":"wohnen","xMm":0,"yMm":0,"widthMm":5000,"depthMm":4000,"storey":0}]},
+             "report":{"valid":true,"results":[],"metrics":{"totalRoomAreaM2":20.0,"envelopeAreaM2":120.0,"areaDeviationM2":0.0}}},
+           "message":"","envelope":{"xMm":0,"yMm":0,"widthMm":12000,"depthMm":10000},
+           "cutouts":[{"xMm":0,"yMm":0,"widthMm":3000,"depthMm":3000}]},
+          {"concept":{"title":"Idee 2","idea":"Zwei.","envelopeWidthMm":9000,"envelopeDepthMm":8000,"cutouts":[],"facade":[],"relationships":[]},
+           "status":"INFEASIBLE","candidate":null,"message":"Passt nicht.",
+           "envelope":{"xMm":0,"yMm":0,"widthMm":9000,"depthMm":8000},"cutouts":[]}],
+         "dropped":["Idee 3"],
+         "usage":{"inputTokens":100,"outputTokens":50,"provider":"fake","model":"fake-model"}}
+        """
+        let response = try JSONDecoder().decode(PlanConceptsResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(response.results.count, 2)
+        XCTAssertEqual(response.results[0].status, .ok)
+        XCTAssertNotNil(response.results[0].candidate)
+        XCTAssertEqual(response.results[0].concept.facade.first?.side, "S")
+        XCTAssertEqual(response.results[0].concept.cutouts.first?.widthMm, 3000)
+        XCTAssertNil(response.results[1].candidate)
+        XCTAssertEqual(response.results[1].status, .infeasible)
+        XCTAssertEqual(response.dropped, ["Idee 3"])
+        XCTAssertEqual(response.usage.outputTokens, 50)
+    }
+
+    func testDecodesRefineResponseWithNullUsage() throws {
+        let json = """
+        {"concept":{"title":"Kompakt","idea":"Rechteck.","envelopeWidthMm":12000,"envelopeDepthMm":10000,"cutouts":[],"facade":[],"relationships":[]},
+         "explanation":"","envelope":{"xMm":0,"yMm":0,"widthMm":12000,"depthMm":10000},"cutouts":[],
+         "status":"TIMEOUT","candidates":[],"message":"Zu langsam.","notes":["Hinweis"],"usage":null}
+        """
+        let response = try JSONDecoder().decode(PlanRefineResponse.self, from: Data(json.utf8))
+        XCTAssertNil(response.usage)
+        XCTAssertEqual(response.status, .timeout)
+        XCTAssertEqual(response.notes, ["Hinweis"])
+        XCTAssertTrue(response.candidates.isEmpty)
+    }
+
+    func testClientRequests() throws {
+        let client = AIServerClient(config: AIServerConfig(info: ["HausPlanerServerURL": "https://x.test", "HausPlanerAppToken": "t"])!)
+        let program = PlanProgram(
+            plot: PlanPlot(widthMm: 20000, depthMm: 30000, northDegrees: 0), envelope: envelope, rooms: [], relationships: [])
+        let c = try client.makeConceptsRequest(program: program, count: 4, wishes: "w", brief: "b", provider: .standard)
+        XCTAssertEqual(c.timeoutInterval, 75)
+        XCTAssertEqual(c.url?.path, "/v1/plan/concepts")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(c.httpBody)) as? [String: Any])
+        XCTAssertNil(body["provider"])
+        XCTAssertEqual(body["count"] as? Int, 4)
+        let r = try client.makeRefineRequest(
+            program: program, concept: concept("A"), envelope: envelope, layout: layout(0),
+            pinned: ["wohnen"], wish: "", brief: "", provider: .openai)
+        XCTAssertEqual(r.timeoutInterval, 50)
+        XCTAssertEqual(r.url?.path, "/v1/plan/refine")
+        let rb = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(r.httpBody)) as? [String: Any])
+        XCTAssertEqual(rb["provider"] as? String, "openai")
+        XCTAssertEqual(rb["pinned"] as? [String], ["wohnen"])
+    }
+
+    func testUsageDisplayText() {
+        XCTAssertEqual(PlanUsage(inputTokens: 1000, outputTokens: 234, provider: "p", model: "m").displayText, "Verbrauch: 1.234 Tokens")
+        XCTAssertEqual(PlanUsage(inputTokens: 5, outputTokens: 7, provider: "p", model: "m").displayText, "Verbrauch: 12 Tokens")
+    }
+
+    // MARK: IdeaStore
+
+    func testSaveWithNoResultsStoresNothing() throws {
+        let context = try makeContext()
+        let project = Project(name: "P")
+        context.insert(project)
+        let saved = IdeaStore.save(PlanConceptsResponse(results: [], dropped: ["x"], usage: usage()), to: project, context: context)
+        XCTAssertTrue(saved.isEmpty)
+        XCTAssertTrue((project.ideas ?? []).isEmpty)
+        XCTAssertTrue(IdeaStore.latestBatch(of: project).isEmpty)
+    }
+
+    func testLatestAndEarlierBatches() throws {
+        let context = try makeContext()
+        let project = Project(name: "P")
+        context.insert(project)
+        _ = IdeaStore.save(conceptsResponse(["A1", "A2"]), to: project, context: context)
+        _ = IdeaStore.save(conceptsResponse(["B1", "B2", "B3"]), to: project, context: context)
+        _ = IdeaStore.save(conceptsResponse(["C1"]), to: project, context: context)
+        XCTAssertEqual(IdeaStore.latestBatch(of: project).map(\.title), ["C1"])
+        let earlier = IdeaStore.earlierBatches(of: project)
+        XCTAssertEqual(earlier.map { $0.map(\.title) }, [["B1", "B2", "B3"], ["A1", "A2"]])
+    }
+
+    func testSavedRecordRoundTrips() throws {
+        let context = try makeContext()
+        let project = Project(name: "P")
+        context.insert(project)
+        let saved = IdeaStore.save(
+            PlanConceptsResponse(results: [result("X", candidate: candidate(0)), result("Y")], dropped: [], usage: usage()),
+            to: project, context: context)
+        XCTAssertEqual(saved.count, 2)
+        XCTAssertEqual(saved[0].statusRaw, "OK")
+        XCTAssertEqual(saved[1].statusRaw, "INFEASIBLE")
+        XCTAssertEqual(saved[0].project, project)
+        XCTAssertNotNil(IdeaStore.current(of: saved[0]))
+        XCTAssertNil(IdeaStore.current(of: saved[1]))
+    }
+
+    func testCurrentFollowsLastStepsChosenCandidate() throws {
+        let context = try makeContext()
+        let project = Project(name: "P")
+        context.insert(project)
+        let idea = IdeaStore.save(conceptsResponse(["A"]), to: project, context: context)[0]
+        XCTAssertEqual(IdeaStore.current(of: idea)?.layout, layout(0))
+
+        let first = try XCTUnwrap(IdeaStore.addStep(refineResponse(candidates: [candidate(100), candidate(200)]), wish: "w1", pinned: ["wohnen"], to: idea, context: context))
+        first.chosenIndex = 1
+        XCTAssertEqual(IdeaStore.current(of: idea)?.layout, layout(200))
+
+        let second = try XCTUnwrap(IdeaStore.addStep(refineResponse(candidates: [candidate(300), candidate(400)]), wish: "w2", pinned: [], to: idea, context: context))
+        second.chosenIndex = 0
+        let current = try XCTUnwrap(IdeaStore.current(of: idea))
+        XCTAssertEqual(current.layout, layout(300))
+        XCTAssertEqual(current.concept.title, "Neu")
+        XCTAssertEqual(current.envelope, envelope)
+        XCTAssertEqual(idea.steps?.count, 2)
+        XCTAssertEqual(first.pinnedIDs, ["wohnen"])
+    }
+
+    func testAddStepWithoutCandidatesReturnsNil() throws {
+        let context = try makeContext()
+        let project = Project(name: "P")
+        context.insert(project)
+        let idea = IdeaStore.save(conceptsResponse(["A"]), to: project, context: context)[0]
+        XCTAssertNil(IdeaStore.addStep(refineResponse(candidates: []), wish: "w", pinned: [], to: idea, context: context))
+        XCTAssertTrue((idea.steps ?? []).isEmpty)
+    }
+
+    func testBriefTextIsCapped() throws {
+        let project = Project(name: "P")
+        project.roomProgram = String(repeating: "R", count: 1000)
+        project.wishes = String(repeating: "W", count: 1000)
+        project.decisions = String(repeating: "D", count: 1000)
+        XCTAssertLessThanOrEqual(IdeaStore.briefText(for: project).count, 1500)
+        let small = Project(name: "Q")
+        small.wishes = "Garten"
+        XCTAssertTrue(IdeaStore.briefText(for: small).contains("Garten"))
+        XCTAssertEqual(IdeaStore.briefText(for: Project(name: "Leer")), "")
+    }
+
+    func testDeletingProjectCascadesToIdeasAndSteps() throws {
+        let context = try makeContext()
+        let project = Project(name: "P")
+        context.insert(project)
+        let idea = IdeaStore.save(conceptsResponse(["A", "B"]), to: project, context: context)[0]
+        _ = IdeaStore.addStep(refineResponse(candidates: [candidate(1)]), wish: "w", pinned: [], to: idea, context: context)
+        try context.save()
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<IdeaRecord>()), 2)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<IdeaStep>()), 1)
+        context.delete(project)
+        try context.save()
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<IdeaRecord>()), 0)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<IdeaStep>()), 0)
+    }
+}

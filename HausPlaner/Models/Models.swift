@@ -53,6 +53,10 @@ final class Project {
     var envelopeWidth: Double = 12
     var envelopeDepth: Double = 10
 
+    /// Gespeicherte KI-Ideen (Phase 2b).
+    @Relationship(deleteRule: .cascade, inverse: \IdeaRecord.project)
+    var ideas: [IdeaRecord]? = []
+
     init(name: String) {
         self.name = name
     }
@@ -378,4 +382,42 @@ final class ProgramRelation {
         self.toID = toID
         self.typeRaw = type
     }
+}
+
+
+/// Eine Idee (Konzept samt berechnetem Ergebnis) aus einer Ideen-Runde.
+@Model
+final class IdeaRecord {
+    var createdAt: Date = Date()
+    var batchID: UUID = UUID()
+    var title: String = ""
+    var idea: String = ""
+    var statusRaw: String = ""
+    var message: String = ""
+    /// JSON von `PlanConcept`.
+    var conceptData: Data = Data()
+    /// JSON von `PlanConceptResult`.
+    var resultData: Data = Data()
+    var project: Project?
+
+    @Relationship(deleteRule: .cascade, inverse: \IdeaStep.idea)
+    var steps: [IdeaStep]? = []
+
+    init() {}
+}
+
+/// Ein Weiterentwickeln-Schritt einer Idee.
+@Model
+final class IdeaStep {
+    var createdAt: Date = Date()
+    var wish: String = ""
+    var pinnedIDs: [String] = []
+    /// JSON des Konzepts nach diesem Schritt (`PlanConcept`).
+    var conceptData: Data = Data()
+    /// JSON von `PlanRefineResponse`.
+    var responseData: Data = Data()
+    var chosenIndex: Int = 0
+    var idea: IdeaRecord?
+
+    init() {}
 }
