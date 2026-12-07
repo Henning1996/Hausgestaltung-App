@@ -67,6 +67,16 @@ def root_id(program: RoomProgram, storey: int) -> str | None:
     return None
 
 
+def access_text(room_type: RoomType) -> str:
+    """Woran ein Raum dieser Art hängen darf, in Alltagssprache (für Meldungen)."""
+    allowed = ALLOWED_PARENTS[room_type]
+    if allowed & LIVING_AREA:
+        return "Diele, Flur oder Wohnbereich"
+    if RoomType.UTILITY in allowed:
+        return "Diele, Flur oder Hauswirtschaft"
+    return "Diele oder Flur"
+
+
 def may_hang_on(child: RoomType, parent: RoomType, parent_is_root: bool) -> bool:
     allowed = ALLOWED_PARENTS[child]
     return parent in allowed or (parent_is_root and RoomType.HALLWAY in allowed)

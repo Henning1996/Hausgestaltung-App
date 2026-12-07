@@ -55,7 +55,7 @@ MIN_RUN_S = 0.05
 DEFAULT_TIME_LIMIT_S = 10.0
 # Unlösbar mit Laufwegen: so lange darf der Gegenversuch ohne sie höchstens dauern.
 DIAGNOSE_S = 2.0
-WALKWAY_NOTE = " Die Laufwege gehen so nicht auf: Nicht jeder Raum bekommt eine Wand zu Diele oder Flur."
+WALKWAY_NOTE = " Die Laufwege gehen so nicht auf: Nicht jeder Raum bekommt eine Wand zu Diele, Flur oder Wohnbereich."
 _CIRCULATION_RULES = ("circulation.reachable", "circulation.living")
 # Raumarten, an denen andere Räume hängen dürfen (neben dem Eingangsraum des Geschosses).
 _PARENT_TYPES = frozenset().union(*ALLOWED_PARENTS.values())
@@ -340,10 +340,12 @@ def _build_model(
 
 
 def _touch_cases(
-    model: cp_model.CpModel, a: _RoomVars, b: _RoomVars, wall: int, tag: str
-) -> list[tuple[cp_model.IntVar, cp_model.IntVar]]:
+    model: cp_model.CpModel, a: _RoomVars, b: _RoomVars, wall: int, tag: str,
+    lengths: bool = True,
+) -> list[tuple[cp_model.IntVar, cp_model.IntVar | None]]:
     """Vier Fälle, in denen a und b mit mindestens `wall` gemeinsamer Kante aneinanderstoßen.
-    Liefert je Fall (Fall-Variable, Länge der gemeinsamen Kante; 0, wenn der Fall nicht gilt)."""
+    Liefert je Fall (Fall-Variable, Länge der gemeinsamen Kante; 0, wenn der Fall nicht gilt;
+    None ohne `lengths`)."""
     horizontal = (model.new_int_var(0, 10_000, f"{tag}_ox"), (a.x, a.x + a.w, b.x, b.x + b.w))
     vertical = (model.new_int_var(0, 10_000, f"{tag}_oy"), (a.y, a.y + a.d, b.y, b.y + b.d))
     out = []
@@ -356,20 +358,23 @@ def _touch_cases(
     ):
         length_var, (a0, a1, b0, b1) = overlap
         case = model.new_bool_var(f"{tag}_{name}")
-        length = model.new_int_var(0, 10_000, f"{tag}_{name}_len")
         model.add(touch_lhs == touch_rhs).only_enforce_if(case)
         # Überlappung min(a1, b1) − max(a0, b0) ≥ wall
         for end in (a1, b1):
             for begin in (a0, b0):
                 model.add(end - begin >= wall).only_enforce_if(case)
+        model.add_implication(case, a.present)
+        model.add_implication(case, b.present)
+        if not lengths:
+            out.append((case, None))
+            continue
+        length = model.new_int_var(0, 10_000, f"{tag}_{name}_len")
         lo = model.new_int_var(0, 10_000, f"{tag}_{name}_lo")
         hi = model.new_int_var(0, 10_000, f"{tag}_{name}_hi")
         model.add_max_equality(lo, [a0, b0])
         model.add_min_equality(hi, [a1, b1])
         model.add(length == hi - lo).only_enforce_if(case)
         model.add(length == 0).only_enforce_if(case.Not())
-        model.add_implication(case, a.present)
-        model.add_implication(case, b.present)
         out.append((case, length))
     del length_var
     return out
@@ -388,13 +393,14 @@ def _adjacency(
         for j in range(i + 1, n):
             if pairs is not None and (i, j) not in pairs:
                 continue
-            cases = _touch_cases(model, rooms[i], rooms[j], wall, f"adj{i}_{j}")
+            cases = _touch_cases(model, rooms[i], rooms[j], wall, f"adj{i}_{j}",
+                                 lengths=pairs is None)
             adj = model.new_bool_var(f"adj{i}_{j}")
             model.add_bool_or([c for c, _ in cases]).only_enforce_if(adj)
             for c, _ in cases:
                 model.add_implication(c, adj)
             adjacent[(i, j)] = adjacent[(j, i)] = adj
-            shared_total.extend(length for _, length in cases)
+            shared_total.extend(length for _, length in cases if length is not None)
     return adjacent, shared_total
 
 
@@ -425,9 +431,9 @@ def _circulation(
     if root not in index:
         return
     top = index[root]
-    n = len(rooms)
     # Stufen nur, wo Ketten entstehen können: Wer nie Elternraum ist (Schlafen, Bad, Arbeiten …),
     # braucht nur einen erreichbaren Nachbarn – dessen Erreichbarkeit sichert sein eigener Baum.
+    n = len(rooms)
     level = {
         k: model.new_int_var(0, n, f"walk_level{k}")
         for k, r in enumerate(rooms) if k == top or r.req.type in _PARENT_TYPES
@@ -600,6 +606,8 @@ def solve(program: RoomProgram, **options) -> SolveResult:
     if (
         result.status == SolveStatus.INFEASIBLE
         and options.get("circulation", True)
+        # solve_filled verwirft die Meldung des Füll-Versuchs; die Zeit gehört dem zweiten Anlauf.
+        and not options.get("fill", False)
         and remaining() >= MIN_RUN_S
     ):
         probe = _solve(program, wide_hall=True, **{

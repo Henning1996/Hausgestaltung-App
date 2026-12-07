@@ -5,7 +5,7 @@ from enum import StrEnum
 from itertools import combinations
 
 from hausplaner.engine.budget import form_limits
-from hausplaner.engine.circulation import living_at_hall, unreachable
+from hausplaner.engine.circulation import access_text, living_at_hall, unreachable
 from hausplaner.engine.geometry import (
     components,
     contains,
@@ -241,6 +241,7 @@ def validate(
                 f"(mindestens {MIN_SHARED_WALL_MM} mm gemeinsame Wand nötig): {loose}.")
 
     names = {r.id: r.name for r in program.rooms}
+    types = {r.id: r.type for r in program.rooms}
     for storey, rooms in sorted(by_storey.items()):
         missing = unreachable(program, rooms, storey)
         if missing is None:
@@ -249,7 +250,8 @@ def validate(
         elif not missing:
             add("circulation.reachable", CheckStatus.PASS,
                 sorted(r.id for r in rooms if r.id in names),
-                f"Jeder Raum im Geschoss {storey} ist von Diele oder Flur aus erreichbar.")
+                f"Jeder Raum im Geschoss {storey} ist erreichbar, ohne durch ein Arbeits-, "
+                "Schlaf- oder Badezimmer zu gehen.")
         else:
             parts = []
             for rid in missing:
@@ -263,7 +265,7 @@ def validate(
                     through = " oder ".join(f"„{n}“" for n in near)
                     parts.append(f"In „{names[rid]}“ kommt man nur durch {through}.")
                 else:
-                    parts.append(f"„{names[rid]}“ hat keine Wand zu Diele oder Flur.")
+                    parts.append(f"„{names[rid]}“ hat keine Wand zu {access_text(types[rid])}.")
             add("circulation.reachable", CheckStatus.FAIL, missing, " ".join(parts))
     at_hall = living_at_hall(program, by_storey.get(0, []))
     if at_hall is True:

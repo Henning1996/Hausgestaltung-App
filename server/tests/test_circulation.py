@@ -122,3 +122,28 @@ def test_upper_storey_rooms_may_hang_on_the_stairs():
     assert root_id(prog, 1) == "treppe-og"
     layout = row(("schlafen", 4), ("treppe-og", 2), ("flur-og", 2), ("bad", 3), storey=1)
     assert unreachable(prog, layout.rooms, 1) == []
+
+
+def test_messages_name_what_a_room_may_hang_on():
+    # Ohne Wand zu irgendeinem Raum: Die Meldung nennt, woran der Raum hängen darf.
+    prog = program([("diele", "hallway"), ("wohnen", "living"), ("arbeiten", "office"),
+                    ("bad", "bath"), ("garage", "garage")])
+    layout = row(("diele", 2), ("wohnen", 5))
+    for rid, x in (("arbeiten", 10000), ("bad", 14000), ("garage", 18000)):
+        layout.rooms.append(PlacedRoom(id=rid, x_mm=x, y_mm=8000, width_mm=3000, depth_mm=3000))
+    reach = next(r for r in validate(prog, layout).results if r.rule_id == "circulation.reachable")
+    assert reach.message == (
+        "„Arbeiten“ hat keine Wand zu Diele, Flur oder Wohnbereich. "
+        "„Bad“ hat keine Wand zu Diele oder Flur. "
+        "„Garage“ hat keine Wand zu Diele, Flur oder Hauswirtschaft."
+    )
+
+
+def test_pass_message_says_no_room_is_walked_through():
+    prog = program([("diele", "hallway"), ("wohnen", "living")])
+    reach = next(r for r in validate(prog, row(("diele", 2), ("wohnen", 5))).results
+                 if r.rule_id == "circulation.reachable")
+    assert reach.message == (
+        "Jeder Raum im Geschoss 0 ist erreichbar, ohne durch ein Arbeits-, Schlaf- oder "
+        "Badezimmer zu gehen."
+    )

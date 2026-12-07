@@ -7,9 +7,8 @@ from hausplaner.engine import solver as solver_mod
 from hausplaner.engine.circulation import living_at_hall, unreachable
 from hausplaner.engine.geometry import shared_wall_mm
 from hausplaner.engine.solver import OFF_HALL_COST, SolveStatus, solve, solve_filled
-from hausplaner.model.schema import MIN_SHARED_WALL_MM
 from hausplaner.fixtures import load_fixture
-from hausplaner.model.schema import Rect, RoomProgram
+from hausplaner.model.schema import MIN_SHARED_WALL_MM, Rect, RoomProgram
 
 # Flächensumme 88 m²; die Hülle 11 × 8,5 m lässt dem Solver gut 6 % Luft.
 FAMILY_ENVELOPE = (11000, 8500)
@@ -112,9 +111,8 @@ def test_fixed_rooms_that_block_access_explain_why():
 
 def test_upper_storey_without_hall_hangs_on_stairs():
     result = solve(two_storeys_no_upper_hall(), storey=1, candidates=1, time_limit_s=20)
-    assert result.status in (SolveStatus.OK, SolveStatus.INFEASIBLE)   # kein Absturz
-    if result.status == SolveStatus.OK:
-        assert unreachable(two_storeys_no_upper_hall(), result.candidates[0].layout.rooms, 1) == []
+    assert result.status == SolveStatus.OK, result.message
+    assert unreachable(two_storeys_no_upper_hall(), result.candidates[0].layout.rooms, 1) == []
 
 
 def _office_row() -> RoomProgram:

@@ -8,6 +8,7 @@ import pytest
 from hausplaner.engine.budget import ground_area_m2
 from hausplaner.engine.concept import Concept, fit_to_program, resolve
 from hausplaner.engine.solver import SolveStatus, solve, solve_filled
+from hausplaner.main import CONCEPT_SOLVE_S
 from hausplaner.model.schema import RoomProgram
 
 DATA = json.loads((Path(__file__).parent / "data_l_form.json").read_text())
@@ -44,6 +45,16 @@ def test_l_shape_is_filled_and_has_six_corners(concept):
     rooms = [r for r in candidate.layout.rooms if r.storey == 0]
     assert sum(r.area_m2 for r in rooms) == pytest.approx(_net_m2(item))
     assert candidate.report.metrics.exterior_corners == 6
+
+
+@pytest.mark.parametrize("concept", CONCEPTS, ids=lambda c: c.title)
+def test_l_shape_is_filled_within_the_production_budget(concept):
+    # Wie in /v1/plan/concepts: ein Füll-Versuch je Vorschlag mit CONCEPT_SOLVE_S, ein Worker.
+    item = resolve(fit_to_program(concept, PROGRAM), PROGRAM, anchor=PROGRAM.envelope,
+                   keep_position=False)
+    result = solve(item.program, candidates=1, time_limit_s=CONCEPT_SOLVE_S, cutouts=item.cutouts,
+                   facade=item.facade, fill=True)
+    assert result.status == SolveStatus.OK, result.message
 
 
 def test_fill_is_refused_when_the_envelope_is_far_too_big():
