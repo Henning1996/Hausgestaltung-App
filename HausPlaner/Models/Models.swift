@@ -231,6 +231,8 @@ final class Variant {
     var wishData: Data?
     /// Aus welchem Vorschlag der Entwurf stammt (`IdeaRecord.sourceKey`), leer bei eigenen.
     var sourceKey: String = ""
+    /// Gewählte Dachform (`RoofShape`); leer = noch nicht gewählt.
+    var roofRaw: String = ""
     var project: Project?
 
     @Relationship(deleteRule: .cascade, inverse: \Room.variant)
@@ -297,6 +299,7 @@ final class Variant {
         context.insert(copy)
         copy.project = project
         copy.notes = notes
+        copy.roofRaw = roofRaw
         copy.openingsGenerated = openingsGenerated
         for source in openings ?? [] {
             let opening = Opening(spec: source.spec, floor: source.floor)

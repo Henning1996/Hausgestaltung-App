@@ -15,6 +15,9 @@ struct DesignView: View {
                     NavigationLink(value: HomeRoute.floorPlan(plan)) {
                         Label("Ansehen und ändern", systemImage: "square.split.bottomrightquarter")
                     }
+                    NavigationLink(value: HomeRoute.model3D(plan)) {
+                        Label("In 3D ansehen", systemImage: "cube")
+                    }
                     AIChangeLink(project: project, plan: plan)
                     PlanFacts(project: project, variant: plan)
                 } header: {
@@ -85,6 +88,9 @@ struct ShortlistView: View {
                     PlanFacts(project: project, variant: plan)
                     NavigationLink(value: HomeRoute.floorPlan(plan)) {
                         Label("Ansehen und ändern", systemImage: "square.split.bottomrightquarter")
+                    }
+                    NavigationLink(value: HomeRoute.model3D(plan)) {
+                        Label("In 3D ansehen", systemImage: "cube")
                     }
                     AIChangeLink(project: project, plan: plan)
                     Button("Das wird unser Entwurf", systemImage: "checkmark.circle") {

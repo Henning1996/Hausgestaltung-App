@@ -11,6 +11,7 @@ enum HomeRoute: Hashable {
     case compare
     case archive
     case floorPlan(Variant)
+    case model3D(Variant)
     case garden(Variant)
     case costs
     case advanced
@@ -85,6 +86,8 @@ struct HomeView: View {
                     ArchiveView(project: project)
                 case .floorPlan(let variant):
                     VariantEditorView(project: project, variant: variant)
+                case .model3D(let variant):
+                    House3DView(project: project, variant: variant)
                 case .garden(let variant):
                     GardenConceptsView(project: project, variant: variant)
                 case .costs:
