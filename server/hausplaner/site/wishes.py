@@ -29,6 +29,7 @@ from hausplaner.site.outdoor import (
     _alignment_mm,
     _bbox,
     _exterior_sides,
+    garden_sides,
     _side_of,
     _touching_side,
     carport_outside,
@@ -169,8 +170,21 @@ def check_wishes(
                 rooms = of(wish.rooms, 0)
                 if not rooms or brief is None:
                     return None, ""
-                blind = [r for r in rooms if not [s for s in exterior(r) if s != brief.street_side]]
-                return not blind, f"Nur zur Straße oder innen: {_names(blind, program)}." if blind else ""
+                garden = garden_sides(program, house, brief)
+                blind = [r for r in rooms if not [s for s in exterior(r) if s in garden]]
+                if not blind:
+                    return True, ""
+                # Ohne Seite abseits der Straße: Straße oder innen. Sonst fehlt nur der Platz.
+                narrow = [r for r in blind if [s for s in exterior(r) if s != brief.street_side]]
+                street = [r for r in blind if r not in narrow]
+                reasons = []
+                if street:
+                    reasons.append(f"Nur zur Straße oder innen: {_names(street, program)}.")
+                if narrow:
+                    reasons.append(
+                        f"Schaut nur auf den schmalen Streifen zur Grenze, nicht in den Garten: {_names(narrow, program)}."
+                    )
+                return False, " ".join(reasons)
             case WishKind.GROUND_FLOOR:
                 missing = [t for t in wish.rooms if not of([t], 0)]
                 return not missing, "Im Erdgeschoss fehlt dafür ein Raum." if missing else ""

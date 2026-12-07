@@ -1,0 +1,62 @@
+"""Gartenseite: nur, wo wirklich Garten liegt (ab 5 m Tiefe, ohne Carport und Einfahrt)."""
+
+from hausplaner.engine.compass import EnvSide
+from hausplaner.model.schema import Layout, Plot, Rect, RoomProgram
+from hausplaner.site.outdoor import OutdoorBrief, garden_sides
+from hausplaner.site.wishes import Wish, WishKind, check_wishes
+from tests.test_outdoor import room
+
+# Grundstück 20 × 30 m, Straße unten, Haus 10 × 10 m.
+BRIEF = OutdoorBrief(street_side=EnvSide.BOTTOM)
+
+
+def prog(width: int = 20000, depth: int = 30000) -> RoomProgram:
+    return RoomProgram(
+        schema_version="1.0", plot=Plot(width_mm=width, depth_mm=depth),
+        envelope=Rect(x_mm=0, y_mm=0, width_mm=width, depth_mm=depth),
+        rooms=[{"id": "kueche", "name": "Küche", "type": "kitchen", "targetAreaM2": 12}],
+    )
+
+
+def house(x: int, y: int, w: int = 10000, d: int = 10000) -> Rect:
+    return Rect(x_mm=x, y_mm=y, width_mm=w, depth_mm=d)
+
+
+def test_strip_behind_the_house_is_not_garden():
+    assert EnvSide.TOP not in garden_sides(prog(), house(5000, 3000), BRIEF)  # 3 m zur hinteren Grenze
+
+
+def test_sides_with_five_metres_count():
+    assert garden_sides(prog(), house(2000, 3000), BRIEF) == [EnvSide.RIGHT]  # rechts 8 m frei
+
+
+def test_street_side_only_when_nothing_else():
+    assert EnvSide.BOTTOM not in garden_sides(prog(), house(5000, 3000), BRIEF)  # links/rechts je 5 m
+    assert garden_sides(prog(), house(3000, 3000, w=14000), BRIEF) == [EnvSide.BOTTOM]  # nur vorn 17 m
+
+
+def test_side_with_the_carport_is_not_garden():
+    # Einfahrt links an der Straße, Carport (3 × 6 m, y 14–20 m) dahinter füllt den linken Streifen am Haus
+    drive = Rect(x_mm=1000, y_mm=20000, width_mm=3000, depth_mm=10000)
+    brief = OutdoorBrief(street_side=EnvSide.BOTTOM, driveway=drive, carport=True)
+    h = house(5000, 14000, d=4000)  # Streifen links: x 0..5000, y 14000..18000; Carport deckt 12 von 20 m²
+    assert EnvSide.LEFT in garden_sides(prog(), h, OutdoorBrief(street_side=EnvSide.BOTTOM))
+    assert EnvSide.LEFT not in garden_sides(prog(), h, brief)
+
+
+def test_tiny_plot_falls_back_to_all_but_street():
+    small = prog(16000, 16000)
+    assert garden_sides(small, house(3000, 3000), BRIEF) == [EnvSide.TOP, EnvSide.RIGHT, EnvSide.LEFT]
+
+
+def test_garden_view_wish_needs_a_real_garden_side():
+    # Küche nur an der hinteren Wand (3 m zur Grenze); links und rechts liegen andere Räume,
+    # obwohl dort je 5 m Garten wären.
+    layout = Layout(rooms=[
+        room("kueche", 7000, 3000, 6000, 4000), room("l", 5000, 3000, 2000, 4000),
+        room("r", 13000, 3000, 2000, 4000), room("x", 5000, 7000, 10000, 6000),
+    ])
+    wish = Wish(id="w", kind=WishKind.GARDEN_VIEW, label="Gartenblick", rooms=["kitchen"])
+    result = check_wishes([wish], prog(), layout, BRIEF, None)[0]
+    assert result.met is False
+    assert result.reason == "Schaut nur auf den schmalen Streifen zur Grenze, nicht in den Garten: Küche."

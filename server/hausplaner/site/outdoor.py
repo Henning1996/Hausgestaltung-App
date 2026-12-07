@@ -388,6 +388,35 @@ def _side_of(rect: Rect, house: Rect) -> EnvSide | None:
     return side if gaps[side] >= 0 else None
 
 
+GARDEN_MIN_DEPTH_MM = 5000
+
+
+def garden_sides(program: RoomProgram, house: Rect, brief: OutdoorBrief) -> list[EnvSide]:
+    """Hausseiten, an denen wirklich Garten liegt: mindestens 5 m bis zur Grundstücksgrenze und
+    Einfahrt samt Carport belegen weniger als die Hälfte des Streifens. Die Straßenseite zählt nur,
+    wenn keine andere Seite taugt; taugt gar keine, gelten alle außer der Straßenseite."""
+    plot = program.plot
+    gaps = {
+        EnvSide.TOP: house.y_mm, EnvSide.BOTTOM: plot.depth_mm - house.bottom,
+        EnvSide.LEFT: house.x_mm, EnvSide.RIGHT: plot.width_mm - house.right,
+    }
+    taken = [r for r in (brief.driveway, carport_rect(brief, program)) if r is not None]
+    good = []
+    for side in EnvSide:
+        depth = gaps[side]
+        if depth < GARDEN_MIN_DEPTH_MM:
+            continue
+        strip = _outside(house, side, depth)
+        if sum(overlap_area_mm2(strip, r) for r in taken) * 2 < strip.width_mm * strip.depth_mm:
+            good.append(side)
+    others = [s for s in good if s != brief.street_side]
+    if others:
+        return others
+    if good:
+        return good
+    return [s for s in EnvSide if s != brief.street_side]
+
+
 def _touching_side(rect: Rect, rooms: list[PlacedRoom]) -> EnvSide | None:
     """Hausseite, an der die Fläche anliegt (die Fläche liegt außen davor)."""
     lengths = {side: 0 for side in EnvSide}
