@@ -125,6 +125,26 @@ Einfahrt), darunter Titel, drei Sätze „Warum so?“, Kostenzeile, „Diesen E
 Regeln für die Ruhe: eine Entscheidung pro Bildschirm, höchstens sechs Antworten zur Auswahl, Fachwerte
 (m², Abstände) nur hinter „Genauer einstellen“, keine Warnlisten auf der Startseite – nur eine Zeile.
 
+## Was im Grundriss beachtet wird
+
+Ein Gesamtkonzept gilt nur als stimmig, wenn diese Punkte zusammenpassen. Der Server prüft sie und
+zeigt Abweichungen als Hinweis (warnen, nicht blockieren):
+
+| Punkt | Regel | Heute |
+|-------|-------|-------|
+| Zufahrt → Garage/Carport | Garage liegt an der Straßenseite **und in der Flucht der Einfahrt** | nur Straßenseite, Lage zur Einfahrt nicht |
+| Zufahrt → Haustür | Diele mit Haustür ist von der Einfahrt aus erreichbar, Weg wird eingezeichnet | Eingangsseite ja, Weg nein |
+| Garage → Haus | Garage grenzt an Hauswirtschaft oder Diele (trockener Weg mit Einkäufen) | nur Wunsch der KI |
+| Garten → Wohnen | Wohnen/Essen liegen an der Terrassenseite; Terrasse grenzt an diesen Raum | Garten kommt erst nach dem Grundriss |
+| Sonne | Terrasse und Wohnen nach Süden/Westen, Nebenräume nach Norden | Wunsch der KI |
+| Küche → Garten | wenn gewünscht: Blick aus der Küche auf Spielfläche/Terrasse | nein |
+| Pool | sichtbar vom Wohnbereich, Abstand zur Grenze, nicht im Hausschatten | nur Abstand |
+| Hauslage | Haus so auf dem Grundstück, dass der Garten auf der Sonnenseite groß bleibt | Lage legt man selbst fest |
+| Bauregeln | Abstände, überbaute und versiegelte Fläche inkl. Einfahrt, Terrasse, Pool | ja |
+| Obergeschoss | kein Wohnraum über Carport; über Garage nur, wenn gewünscht | nein (wird heute überbaut) |
+
+Nicht in der ersten Fassung: Gefälle/Höhen, Nachbarbebauung und deren Schatten, Leitungen/Anschlüsse.
+
 ## Technik (kurz)
 
 - **App:** Neues Interview (Kapitel → Fragen → Antworten) als Datenbeschreibung, nicht als sechs
