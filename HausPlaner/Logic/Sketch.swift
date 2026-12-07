@@ -17,6 +17,18 @@ struct Sketch: Codable, Equatable {
     var docks: [SketchDock] = []
     /// Größenstufe je Raum: −1, 0, +1; fehlend = 0.
     var sizeSteps: [String: Int] = [:]
+
+    init(docks: [SketchDock] = [], sizeSteps: [String: Int] = [:]) {
+        self.docks = docks
+        self.sizeSteps = sizeSteps
+    }
+
+    /// Fehlende Felder gelten als leer, damit ältere oder unvollständige Daten lesbar bleiben.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        docks = try container.decodeIfPresent([SketchDock].self, forKey: .docks) ?? []
+        sizeSteps = try container.decodeIfPresent([String: Int].self, forKey: .sizeSteps) ?? [:]
+    }
 }
 
 /// Was die Skizze von einem Raum wissen muss.
@@ -205,7 +217,10 @@ enum SketchLogic {
         ]
         for (start, end, blocked) in sides {
             var cursor = start
-            for block in blocked.sorted(by: { $0.0 < $1.0 }) {
+            let inside = blocked
+                .map { (max($0.0, start), min($0.1, end)) }
+                .filter { $0.0 < $0.1 }
+            for block in inside.sorted(by: { $0.0 < $1.0 }) {
                 if block.0 - cursor >= minEdge { return true }
                 cursor = max(cursor, block.1)
             }

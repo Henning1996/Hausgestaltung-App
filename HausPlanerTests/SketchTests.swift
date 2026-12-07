@@ -130,8 +130,7 @@ final class SketchTests: XCTestCase {
     }
 
     func testNoWindowWarning() {
-        // Wohnraum in der Mitte, von vier Räumen umschlossen.
-        let rooms = [info("r", .hallway), info("m", .living, area: 4)] + ["t", "b", "l", "p"].map { info($0, .storage) }
+        let rooms = [info("r", .hallway), info("m", .living, area: 4)] + ["t", "b", "l"].map { info($0, .storage) }
         let sketch = Sketch(docks: [
             SketchDock(roomID: "m", parentID: "r", side: .right),
         ])
@@ -169,5 +168,38 @@ final class SketchTests: XCTestCase {
             SketchDock(roomID: "ghost2", parentID: "r", side: .top),
         ])
         XCTAssertEqual(SketchLogic.cells(sketch, rooms: rooms, rootID: "r").map(\.roomID), ["r"])
+    }
+
+    func testNonTouchingCellOnSameLineDoesNotHideBlockedEdge() {
+        // m: x 0..2000. Oben deckt t x -500..1500 ab (nur 500 mm frei); u liegt auf derselben Linie, berührt m aber nicht.
+        let rooms = [info("r", .hallway), info("m", .living, area: 4), info("t", .storage), info("u", .storage),
+                     info("b", .storage), info("l", .storage), info("p", .storage)]
+        let cells = [
+            SketchCell(roomID: "m", x: 0, y: 0, width: 2000, depth: 2000),
+            SketchCell(roomID: "t", x: -500, y: -2000, width: 2000, depth: 2000),
+            SketchCell(roomID: "u", x: 3000, y: -2000, width: 1000, depth: 2000),
+            SketchCell(roomID: "b", x: 0, y: 2000, width: 2000, depth: 2000),
+            SketchCell(roomID: "l", x: -2000, y: 0, width: 2000, depth: 2000),
+            SketchCell(roomID: "p", x: 2000, y: 0, width: 2000, depth: 2000),
+        ]
+        XCTAssertEqual(SketchLogic.warnings(cells: cells, rooms: rooms, rootID: "r")["m"], "Dieser Raum bekäme kein Fenster.")
+    }
+
+    func testDecodesWithoutDocksOrSizeSteps() throws {
+        let empty = try JSONDecoder().decode(Sketch.self, from: Data("{}".utf8))
+        XCTAssertEqual(empty, Sketch())
+        let onlySteps = try JSONDecoder().decode(Sketch.self, from: Data(#"{"sizeSteps":{"a":1}}"#.utf8))
+        XCTAssertEqual(onlySteps, Sketch(docks: [], sizeSteps: ["a": 1]))
+        let onlyDocks = try JSONDecoder().decode(Sketch.self, from: Data(#"{"docks":[{"roomID":"a","parentID":"r","side":"top"}]}"#.utf8))
+        XCTAssertEqual(onlyDocks.docks, [SketchDock(roomID: "a", parentID: "r", side: .top)])
+    }
+
+    func testSecondFullWidthRoomOnSameSideIsSkipped() {
+        let rooms = [info("r"), info("a"), info("b")]
+        let sketch = Sketch(docks: [
+            SketchDock(roomID: "a", parentID: "r", side: .top),
+            SketchDock(roomID: "b", parentID: "r", side: .top),
+        ])
+        XCTAssertEqual(SketchLogic.cells(sketch, rooms: rooms, rootID: "r").map(\.roomID), ["r", "a"])
     }
 }
