@@ -428,3 +428,46 @@ def test_solver_gives_hall_room_to_grow_and_be_long():
     hall = next(r for r in result.candidates[0].layout.rooms if r.id == "diele")
     assert 7.2 <= hall.area_m2 <= 12.8
     assert max(hall.width_mm, hall.depth_mm) > 2.5 * min(hall.width_mm, hall.depth_mm)
+
+
+def _tight_infeasible_hall_program() -> RoomProgram:
+    # Hülle 12 m x 1,5 m: nur mit der weiten Diele lösbar (siehe Test oben).
+    return RoomProgram.model_validate(
+        {
+            "schemaVersion": "1.0",
+            "plot": {"widthMm": 30000, "depthMm": 30000},
+            "envelope": {"xMm": 0, "yMm": 0, "widthMm": 12000, "depthMm": 1500},
+            "rooms": [
+                {"id": "diele", "name": "Diele", "type": "hallway", "targetAreaM2": 8,
+                 "minWidthMm": 1500},
+            ],
+            "relationships": [],
+        }
+    )
+
+
+def test_hall_widening_stays_within_callers_time_limit():
+    import time
+
+    started = time.monotonic()
+    result = solve(_tight_infeasible_hall_program(), time_limit_s=5)
+    assert result.status == SolveStatus.OK
+    assert time.monotonic() - started < 5.5
+
+
+def test_no_second_stage_when_budget_is_used_up(monkeypatch):
+    from hausplaner.engine import solver as solver_mod
+
+    calls = []
+    real = solver_mod._solve
+
+    def spy(program, *, wide_hall, **options):
+        calls.append(wide_hall)
+        return real(program, wide_hall=wide_hall, **options)
+
+    ticks = iter([0.0, 100.0])  # Start, dann nach der ersten Stufe: Budget weit überschritten
+    monkeypatch.setattr(solver_mod, "_solve", spy)
+    monkeypatch.setattr(solver_mod.time, "monotonic", lambda: next(ticks, 100.0))
+    result = solve(_tight_infeasible_hall_program(), time_limit_s=1)
+    assert calls == [False]
+    assert result.status == SolveStatus.INFEASIBLE

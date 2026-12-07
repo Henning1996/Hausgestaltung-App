@@ -47,6 +47,7 @@ WASTE_COST_PER_UNIT = 100
 # Räume sollen eher quadratisch als schlauchartig sein: Strafe je 0,01 Seitenverhältnis über 1.
 SHAPE_COST_PER_RATIO = 100
 MIN_RUN_S = 0.05
+DEFAULT_TIME_LIMIT_S = 10.0
 
 GridRect = tuple[int, int, int, int]  # x, y, w, d in Rastereinheiten relativ zur Hülle
 _NO_FIXED: Mapping = MappingProxyType({})  # leeres, unveränderliches Mapping
@@ -458,11 +459,18 @@ def solve(program: RoomProgram, **options) -> SolveResult:
     """Löst das Programm (Parameter siehe `_solve`). Die Diele darf laut Validator größer und
     länger sein als andere Räume; der Solver sucht aber zuerst mit den engen Grenzen (kleiner
     Suchraum, gleiche Qualität wie ohne Sonderregel) und weitet sie nur, wenn es so nicht geht."""
+    started = time.monotonic()
     result = _solve(program, wide_hall=False, **options)
     if result.status == SolveStatus.INFEASIBLE and any(
         r.type == RoomType.HALLWAY for r in program.rooms
     ):
-        return _solve(program, wide_hall=True, **options)
+        # Beide Stufen teilen sich das Zeitbudget des Aufrufers.
+        remaining = options.get("time_limit_s", DEFAULT_TIME_LIMIT_S) - (
+            time.monotonic() - started
+        )
+        if remaining >= MIN_RUN_S:
+            options = {**options, "time_limit_s": remaining}
+            return _solve(program, wide_hall=True, **options)
     return result
 
 
@@ -472,7 +480,7 @@ def _solve(
     wide_hall: bool,
     candidates: int = 3,
     grid_mm: int = 500,
-    time_limit_s: float = 10.0,
+    time_limit_s: float = DEFAULT_TIME_LIMIT_S,
     seed: int = 0,
     cutouts: Sequence[Rect] = (),
     facade: Sequence[FacadeRule] = (),
