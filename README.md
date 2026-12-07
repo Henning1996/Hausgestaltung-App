@@ -88,7 +88,7 @@ Python-Dienst (FastAPI) mit zwei Aufgaben: die KI direkt anfragen (Claude und/od
 - `POST /v1/plan/validate` – `{ "program": {…}, "layout": {…}, "previousLayout"?, "lockedIds"? }` → Prüfbericht
 - `GET /v1/plan/fixtures`, `GET /v1/plan/fixtures/{id}` – Test-Raumprogramme (`klein`, `referenz-eg`, `zu-gross`, `zu-schmal`)
 
-Datenmodell (`server/hausplaner/model/schema.py`): ganzzahlige Millimeter, feste Raum-IDs, Pflicht/Wunsch, Raumbeziehungen. Phase 1 platziert nur das Erdgeschoss; Wände, Türen, Treppen und Baugrenzen sind noch nicht geprüft und stehen im Bericht als `NOT_CHECKED`.
+Datenmodell (`server/hausplaner/model/schema.py`): ganzzahlige Millimeter, feste Raum-IDs, Pflicht/Wunsch, Raumbeziehungen. Phase 1 platziert nur das Erdgeschoss; Wände, Türen, Treppen und Baugrenzen sind noch nicht geprüft und stehen im Bericht als `NOT_CHECKED`. Laufwege werden geprüft (`circulation.reachable`, `circulation.living`) und vom Solver eingehalten: Kein Weg führt durch Schlaf-, Kinder- oder Badezimmer, und Wohnen oder Essen liegt direkt an der Diele. Als Gartenseite zählt eine Hausseite erst ab 5 m freier Tiefe, ohne Carport und Einfahrt.
 
 Alle `/v1`-Aufrufe brauchen `Authorization: Bearer <APP_TOKEN>`. Einstellungen in `/opt/hausplaner/.env` (Vorlage: `server/.env.example`), danach `docker compose up -d` im Ordner. Tests: `cd server && uv run pytest`.
 
