@@ -160,6 +160,49 @@ struct PlanConceptResult: Codable, Equatable {
     var message: String
     var envelope: PlanRect
     var cutouts: [PlanRect]
+    /// Garten, Weg und Einfahrt passend zu diesem Grundriss (fehlt bei älteren Vorschlägen).
+    var outdoor: PlanOutdoor?
+}
+
+/// Ein Gartenelement, wie die KI es sich wünscht (ohne Koordinaten).
+struct PlanGardenElement: Codable, Equatable {
+    var kind: String
+    var name: String
+    var size: String
+    var side: String?
+    var roomId: String?
+}
+
+/// Angaben zum Grundstück, damit der Server Haus und Garten zusammen plant.
+struct PlanOutdoorBrief: Codable, Equatable {
+    var streetSide: String
+    var driveway: PlanRect?
+    /// Baufenster: Darin darf der Server das Haus verschieben (fehlt = Haus bleibt, wo es ist).
+    var buildable: PlanRect?
+    var maxSealedShare: Double
+    var poolSize: String
+    var wishes: [String]
+    var style: String
+    /// Himmelsrichtung (N/E/S/W), in der die Bauherren am liebsten draußen sitzen.
+    var sun: String?
+    var carport: Bool
+    var kitchenView: Bool
+    /// Beim Anpassen: Garten der gewählten Idee.
+    var elements: [PlanGardenElement]?
+    var hedges: [String]?
+}
+
+/// Außenanlagen eines Gesamtkonzepts.
+struct PlanOutdoor: Codable, Equatable {
+    var result: GardenResult
+    var paths: [PlanRect]
+    var driveway: PlanRect?
+    /// Grundstücksseiten mit Hecke (`PlotSide`).
+    var hedges: [String]
+    /// Hinweise, wo Haus und Garten noch nicht zusammenpassen.
+    var notes: [String]
+    var elements: [PlanGardenElement]
+    var hedgeDirections: [String]
 }
 
 struct PlanConceptsResponse: Codable, Equatable {
@@ -178,4 +221,6 @@ struct PlanRefineResponse: Codable, Equatable {
     var message: String
     var notes: [String]
     var usage: PlanUsage?
+    /// Garten je Vorschlag (gleiche Reihenfolge wie `candidates`).
+    var outdoors: [PlanOutdoor]?
 }

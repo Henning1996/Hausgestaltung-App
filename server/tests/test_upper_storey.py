@@ -199,3 +199,17 @@ def test_solver_can_place_a_given_storey():
     rooms = result.candidates[0].layout.rooms
     assert {r.storey for r in rooms} == {1}
     assert {r.id for r in rooms} == {"treppe-og", "flur-og", "schlafen", "kind", "bad"}
+
+
+def test_no_upper_storey_above_open_parking():
+    program = _program(envelope=(12000, 8000))
+    rooms = [r.model_dump(by_alias=True) for r in program.rooms] + [_room("carport", "garage", 18, min_w=3000, tol=15)]
+    program = RoomProgram.model_validate({**program.model_dump(by_alias=True), "rooms": rooms})
+    result = solve(program, candidates=1, time_limit_s=10)
+    assert result.status == SolveStatus.OK
+    candidate, note = add_upper(program, result.candidates[0], time_limit_s=10, open_ids=["carport"])
+    carport = next(r for r in candidate.layout.rooms if r.id == "carport")
+    upper = [r for r in candidate.layout.rooms if r.storey == 1]
+    assert upper, note
+    assert all(overlap_area_mm2(r, carport) == 0 for r in upper)
+    assert candidate.report.valid

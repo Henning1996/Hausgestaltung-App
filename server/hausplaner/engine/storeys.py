@@ -76,8 +76,10 @@ def add_upper(
     fixed: Mapping[str, Rect] | None = None,
     near: Layout | None = None,
     grid_mm: int = 500,
+    open_ids: Sequence[str] = (),
 ) -> tuple[Candidate, str]:
     """Plant die Räume des Obergeschosses über das Erdgeschoss von `candidate`.
+    Über den Räumen `open_ids` (Carport) liegt kein Obergeschoss.
     Liefert den ergänzten Kandidaten und einen Hinweis (leer, wenn alles geklappt hat)."""
     upper_reqs = [r for r in program.rooms if r.storey == 1]
     if not upper_reqs:
@@ -90,8 +92,9 @@ def add_upper(
         return candidate, NO_STAIRS
     stair, stair_req = stairs_down[0], stairs_up[0]
 
-    bbox, holes = footprint(ground, grid_mm)
-    available = sum(r.area_m2 for r in ground) - stair.area_m2
+    below = [r for r in ground if r.id not in open_ids] if stair.id not in open_ids else ground
+    bbox, holes = footprint(below, grid_mm)
+    available = sum(r.area_m2 for r in below) - stair.area_m2
     others = [r for r in upper_reqs if r.id != stair_req.id]
     wanted = sum(r.target_area_m2 for r in others)
     if not others or wanted <= 0:

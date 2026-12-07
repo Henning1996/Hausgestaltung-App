@@ -52,6 +52,10 @@ struct RefineView: View {
                     }
                     CostLine(project: project, costs: project.estimate(layout: layout, program: program(envelope),
                                                                        exteriorCorners: model.currentCandidate?.report.metrics.exteriorCorners))
+                    if let outdoor = IdeaStore.currentOutdoor(of: idea) {
+                        OutdoorDetails(project: project, layout: layout, names: Dictionary(program(envelope).rooms.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }),
+                                       outdoor: outdoor)
+                    }
                     controls
                     proposalSection
                     stepsSection
@@ -303,18 +307,24 @@ struct RefineView: View {
         }
         let client = AIServerClient(config: config)
         let turn = model.turns
+        // Hatte die Idee einen Garten, wird er zum neuen Grundriss neu gesetzt.
+        let outdoor = IdeaStore.currentOutdoor(of: idea).flatMap { GardenPlanning.brief(for: project, current: $0) }
         model.start(project: project, context: context) { program, concept, envelope, layout, pinned, wish, brief in
             try await client.refine(program: program, concept: concept, envelope: envelope, layout: layout,
-                                    pinned: pinned, wish: wish, brief: brief, provider: .standard, turn: turn)
+                                    pinned: pinned, wish: wish, brief: brief, provider: .standard, turn: turn,
+                                    outdoor: outdoor)
         }
     }
 
     private func adopt() {
         guard let layout = model.currentLayout else { return }
         let name = PlanMapping.uniqueName(idea.title, in: project)
-        _ = PlanMapping.makeVariant(
+        let variant = PlanMapping.makeVariant(
             from: layout, project: project, name: name,
             notes: "Idee: \(idea.title) – \(idea.idea)", context: context)
+        if let outdoor = IdeaStore.currentOutdoor(of: idea) {
+            GardenPlanning.apply(GardenPlanning.areas(for: outdoor, project: project), to: variant, context: context)
+        }
         try? context.save()
         adoptedMessage = "„\(name)“ steht jetzt unter „Meine Grundrisse“."
         adoptedShown = true

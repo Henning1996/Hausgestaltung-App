@@ -216,9 +216,36 @@ struct GardenConceptsView: View {
 
 /// Zeichnung des Grundstücks mit Haus, Einfahrt und den Flächen eines Konzepts.
 struct GardenSketch: View {
+    struct HouseRoom: Equatable {
+        var name: String
+        var rect: CGRect
+    }
+
     let project: Project
-    let variant: Variant
+    /// Räume im Erdgeschoss (Meter, Grundstückskoordinaten).
+    let rooms: [HouseRoom]
     let areas: [GardenPlanning.AreaDraft]
+
+    init(project: Project, rooms: [HouseRoom], areas: [GardenPlanning.AreaDraft]) {
+        self.project = project
+        self.rooms = rooms
+        self.areas = areas
+    }
+
+    init(project: Project, variant: Variant, areas: [GardenPlanning.AreaDraft]) {
+        self.init(project: project, rooms: (variant.rooms ?? []).filter { $0.floor == 0 }.map {
+            HouseRoom(name: $0.name, rect: CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.depth))
+        }, areas: areas)
+    }
+
+    /// Erdgeschoss eines berechneten Grundrisses.
+    init(project: Project, layout: PlanLayout, names: [String: String], areas: [GardenPlanning.AreaDraft]) {
+        self.init(project: project, rooms: layout.rooms.filter { $0.storey == 0 }.map {
+            HouseRoom(name: names[$0.id] ?? $0.id, rect: CGRect(
+                x: PlanMapping.meters($0.xMm), y: PlanMapping.meters($0.yMm),
+                width: PlanMapping.meters($0.widthMm), height: PlanMapping.meters($0.depthMm)))
+        }, areas: areas)
+    }
 
     static let lawn = Color(red: 0.72, green: 0.86, blue: 0.62)
 
@@ -257,13 +284,13 @@ struct GardenSketch: View {
             for area in areas {
                 let r = area.rect.applying(t)
                 ctx.fill(Path(r), with: .color(Self.color(area.kind, name: area.name)))
-                if area.name != "Hecke" {
+                if area.name != "Hecke", area.kind != .path {
                     ctx.stroke(Path(r), with: .color(.black.opacity(0.25)), lineWidth: 0.5)
                     label(area.name, in: r, ctx: &ctx)
                 }
             }
-            for room in variant.rooms ?? [] where room.floor == 0 {
-                let r = CGRect(x: room.x, y: room.y, width: room.width, height: room.depth).applying(t)
+            for room in rooms {
+                let r = room.rect.applying(t)
                 ctx.fill(Path(r), with: .color(Color(.systemBackground)))
                 ctx.stroke(Path(r), with: .color(.primary), lineWidth: 1)
                 label(room.name, in: r, ctx: &ctx)

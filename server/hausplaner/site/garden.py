@@ -20,7 +20,22 @@ GRID_MM = 500
 POOL_BOUNDARY_MM = 3000
 MIN_TERRACE_CONTACT_MM = 2000
 FRONT_GARDEN_PENALTY = 2000.0
+# So weit nördlich des Hauses liegt ein Pool die meiste Zeit im Schatten.
+SHADOW_MM = 6000
+SHADOW_PENALTY = 4.0
 WRONG_SIDE_PENALTY = 200.0
+
+
+def shadow_zone(house: Rect, north_degrees: float) -> Rect:
+    """Streifen direkt nördlich des Hauses (so breit wie das Haus), der meist im Schatten liegt."""
+    side = envelope_side(Direction.N, north_degrees)
+    if side == EnvSide.TOP:
+        return Rect(x_mm=house.x_mm, y_mm=house.y_mm - SHADOW_MM, width_mm=house.width_mm, depth_mm=SHADOW_MM)
+    if side == EnvSide.BOTTOM:
+        return Rect(x_mm=house.x_mm, y_mm=house.bottom, width_mm=house.width_mm, depth_mm=SHADOW_MM)
+    if side == EnvSide.LEFT:
+        return Rect(x_mm=house.x_mm - SHADOW_MM, y_mm=house.y_mm, width_mm=SHADOW_MM, depth_mm=house.depth_mm)
+    return Rect(x_mm=house.right, y_mm=house.y_mm, width_mm=SHADOW_MM, depth_mm=house.depth_mm)
 
 
 class GardenKind(StrEnum):
@@ -54,6 +69,8 @@ class GardenSite(ApiModel):
     street_side: EnvSide = EnvSide.BOTTOM
     house: list[HouseRoom] = Field(min_length=1, max_length=100)
     driveway: Rect | None = None
+    # Feste Wege (z. B. von der Einfahrt zur Haustür): belegt und versiegelt.
+    paths: list[Rect] = Field(default=[], max_length=10)
     max_sealed_share: float = Field(default=0.6, gt=0, le=1)
     pool_size: GardenSize = GardenSize.SMALL
 
@@ -220,6 +237,14 @@ def _place(site: GardenSite, elements: list[GardenElement], order: list[GardenKi
         grid.fill("driveway", _cells(d.x_mm), _cells(d.y_mm), _cells(d.right), _cells(d.bottom))
     grid.mask("placed")
     grid.mask("driveway")
+    shade = shadow_zone(
+        Rect(x_mm=hb[0] * GRID_MM, y_mm=hb[1] * GRID_MM, width_mm=(hb[2] - hb[0]) * GRID_MM,
+             depth_mm=(hb[3] - hb[1]) * GRID_MM), site.plot.north_degrees)
+    grid.fill("shade", _cells(shade.x_mm), _cells(shade.y_mm), _cells(shade.right), _cells(shade.bottom))
+    for path in site.paths:
+        cells = (_cells(path.x_mm), _cells(path.y_mm), _cells(path.right), _cells(path.bottom))
+        grid.fill("placed", *cells)
+        grid.fill("sealed", *cells)
     room_ids = {r.id for r in site.house}
     terraces: list[tuple[int, int, int, int]] = []
     placed: list[tuple[int, Placed]] = []
@@ -282,7 +307,9 @@ def _place(site: GardenSite, elements: list[GardenElement], order: list[GardenKi
                             _, rx0, ry0, rx1, ry1 = contacts[at]
                             touching = grid.count(room, rx0, ry0, rx1, ry1)
                             cost += 50.0 if touching == 0 else -10.0 * touching
-                    elif kind in (GardenKind.POOL, GardenKind.PLAY) and terraces:
+                    if kind == GardenKind.POOL:
+                        cost += SHADOW_PENALTY * grid.count("shade", x0, y0, x1, y1)
+                    if kind in (GardenKind.POOL, GardenKind.PLAY) and terraces:
                         cost += min(abs(cx - (t[0] + t[2]) / 2) + abs(cy - (t[1] + t[3]) / 2) for t in terraces)
                     elif kind in (GardenKind.SHED, GardenKind.BED):
                         cost += min(x0, grid.w - x1) + min(y0, grid.d - y1)

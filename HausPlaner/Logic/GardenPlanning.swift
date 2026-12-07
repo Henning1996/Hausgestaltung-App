@@ -151,18 +151,55 @@ enum GardenPlanning {
 
     /// Alle Flächen, die beim Übernehmen angelegt werden (Einfahrt, Flächen des Konzepts, Hecken).
     static func areas(for concept: GardenConcept, project: Project) -> [AreaDraft] {
+        areas(placed: concept.result.placed, hedges: concept.hedges, driveway: drivewayRect(for: project), paths: [], project: project)
+    }
+
+    /// Flächen eines Gesamtkonzepts: Einfahrt (ggf. bis zur Garage verlängert), Weg zur Haustür, Garten, Hecken.
+    static func areas(for outdoor: PlanOutdoor, project: Project) -> [AreaDraft] {
+        areas(placed: outdoor.result.placed, hedges: outdoor.hedges,
+              driveway: outdoor.driveway.map(rect) ?? drivewayRect(for: project),
+              paths: outdoor.paths.map(rect), project: project)
+    }
+
+    private static func areas(placed: [GardenPlaced], hedges: [String], driveway drive: CGRect, paths: [CGRect], project: Project) -> [AreaDraft] {
         let plot = CGSize(width: project.plotWidth, height: project.plotDepth)
-        let drive = drivewayRect(for: project)
         var out: [AreaDraft] = []
         if drive.width > 0, drive.height > 0 { out.append(AreaDraft(name: "Einfahrt", kind: .driveway, rect: drive)) }
-        for placed in concept.result.placed {
+        for path in paths { out.append(AreaDraft(name: "Weg", kind: .path, rect: path)) }
+        for placed in placed {
             let kind = kind(placed.kind)
             out.append(AreaDraft(name: placed.name.isBlank ? kind.label : placed.name, kind: kind, rect: rect(placed.rect)))
         }
-        for hedge in hedgeRects(sides: concept.hedges, plot: plot, driveway: drive) {
+        for hedge in hedgeRects(sides: hedges, plot: plot, driveway: drive) {
             out.append(AreaDraft(name: "Hecke", kind: .bed, rect: hedge))
         }
         return out
+    }
+
+    /// Angaben fürs Gesamtkonzept: Der Server plant damit Haus und Garten zusammen.
+    /// `current` ist der Garten der Idee, die gerade angepasst wird.
+    static func brief(for project: Project, current: PlanOutdoor? = nil) -> PlanOutdoorBrief? {
+        guard project.plotWidth > 0, project.plotDepth > 0 else { return nil }
+        func planRect(_ r: CGRect) -> PlanRect? {
+            guard !r.isNull, r.width > 0, r.height > 0 else { return nil }
+            return PlanRect(xMm: mm(r.minX), yMm: mm(r.minY), widthMm: mm(r.width), depthMm: mm(r.height))
+        }
+        let choices = project.interviewChoices
+        let sun: String? = switch choices["abends"]?.first {
+        case "morgens": "E"
+        case "mittags": "S"
+        case "abends": "W"
+        default: nil
+        }
+        let share = project.ruleMaxSealedShare
+        return PlanOutdoorBrief(
+            streetSide: project.streetSide.rawValue, driveway: planRect(drivewayRect(for: project)),
+            buildable: planRect(SiteRules.buildableRect(plotWidth: project.plotWidth, plotDepth: project.plotDepth,
+                                                        boundaryDistance: project.ruleBoundaryDistance)),
+            maxSealedShare: share > 0 && share <= 1 ? share : 0.6, poolSize: project.poolSize.rawValue,
+            wishes: project.gardenWishes.map(\.prompt), style: project.gardenStyle.label, sun: sun,
+            carport: project.parking == .carport, kitchenView: (choices["blick"] ?? []).contains("kueche"),
+            elements: current?.elements, hedges: current?.hedgeDirections)
     }
 
     /// Grobe Kosten der Flächen mit den Richtwerten je Art (ohne Rasen und Pflanzen).
@@ -191,9 +228,13 @@ enum GardenPlanning {
 
     /// Ersetzt die Außenflächen des Grundrisses durch die des Konzepts.
     static func apply(_ concept: GardenConcept, to variant: Variant, project: Project, context: ModelContext) {
+        apply(areas(for: concept, project: project), to: variant, context: context)
+    }
+
+    static func apply(_ drafts: [AreaDraft], to variant: Variant, context: ModelContext) {
         for old in variant.outdoorAreas ?? [] { context.delete(old) }
         variant.outdoorAreas = []
-        for draft in areas(for: concept, project: project) {
+        for draft in drafts {
             let area = OutdoorArea(name: draft.name, kind: draft.kind, x: Double(draft.rect.minX), y: Double(draft.rect.minY),
                                    width: Double(draft.rect.width), depth: Double(draft.rect.height))
             context.insert(area)

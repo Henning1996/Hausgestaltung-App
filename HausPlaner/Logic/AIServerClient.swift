@@ -121,6 +121,7 @@ struct AIServerClient {
         var wishes: String
         var brief: String
         var provider: String?
+        var outdoor: PlanOutdoorBrief?
     }
 
     private struct RefineBody: Encodable {
@@ -134,16 +135,18 @@ struct AIServerClient {
         var provider: String?
         /// Vierteldrehungen im Uhrzeigersinn; fehlt ohne Drehung.
         var turn: Int?
+        var outdoor: PlanOutdoorBrief?
     }
 
     func makeConceptsRequest(
-        program: PlanProgram, count: Int, wishes: String, brief: String, provider: AIProviderChoice
+        program: PlanProgram, count: Int, wishes: String, brief: String, provider: AIProviderChoice,
+        outdoor: PlanOutdoorBrief? = nil
     ) throws -> URLRequest {
         var request = try makeJSONRequest(
             path: "v1/plan/concepts",
             body: ConceptsBody(
                 program: program, count: min(max(count, 3), 5), wishes: wishes, brief: brief,
-                provider: provider == .standard ? nil : provider.rawValue))
+                provider: provider == .standard ? nil : provider.rawValue, outdoor: outdoor))
         // Server-Budget: 60 s mit API, 120 s mit Abo-Anbieter (claude-cli/codex-cli) – plus Puffer.
         request.timeoutInterval = 135
         return request
@@ -151,14 +154,16 @@ struct AIServerClient {
 
     func makeRefineRequest(
         program: PlanProgram, concept: PlanConcept, envelope: PlanRect, layout: PlanLayout,
-        pinned: [String], wish: String, brief: String, provider: AIProviderChoice, turn: Int = 0
+        pinned: [String], wish: String, brief: String, provider: AIProviderChoice, turn: Int = 0,
+        outdoor: PlanOutdoorBrief? = nil
     ) throws -> URLRequest {
         var request = try makeJSONRequest(
             path: "v1/plan/refine",
             body: RefineBody(
                 program: program, concept: concept, envelope: envelope, layout: layout,
                 pinned: pinned, wish: wish, brief: brief,
-                provider: provider == .standard ? nil : provider.rawValue, turn: turn > 0 ? turn % 4 : nil))
+                provider: provider == .standard ? nil : provider.rawValue, turn: turn > 0 ? turn % 4 : nil,
+                outdoor: outdoor))
         // Server-Budget: 40 s mit API, 80 s mit Abo-Anbieter – plus Puffer.
         request.timeoutInterval = 95
         return request
@@ -233,10 +238,11 @@ struct AIServerClient {
     }
 
     func concepts(
-        program: PlanProgram, count: Int = 4, wishes: String, brief: String, provider: AIProviderChoice
+        program: PlanProgram, count: Int = 4, wishes: String, brief: String, provider: AIProviderChoice,
+        outdoor: PlanOutdoorBrief? = nil
     ) async throws -> PlanConceptsResponse {
         let data = try await send(try makeConceptsRequest(
-            program: program, count: count, wishes: wishes, brief: brief, provider: provider))
+            program: program, count: count, wishes: wishes, brief: brief, provider: provider, outdoor: outdoor))
         return try decode(PlanConceptsResponse.self, from: data)
     }
 
@@ -275,11 +281,12 @@ struct AIServerClient {
 
     func refine(
         program: PlanProgram, concept: PlanConcept, envelope: PlanRect, layout: PlanLayout,
-        pinned: [String], wish: String, brief: String, provider: AIProviderChoice, turn: Int = 0
+        pinned: [String], wish: String, brief: String, provider: AIProviderChoice, turn: Int = 0,
+        outdoor: PlanOutdoorBrief? = nil
     ) async throws -> PlanRefineResponse {
         let data = try await send(try makeRefineRequest(
             program: program, concept: concept, envelope: envelope, layout: layout,
-            pinned: pinned, wish: wish, brief: brief, provider: provider, turn: turn))
+            pinned: pinned, wish: wish, brief: brief, provider: provider, turn: turn, outdoor: outdoor))
         return try decode(PlanRefineResponse.self, from: data)
     }
 

@@ -60,6 +60,17 @@ from hausplaner.site.garden_ai import (
     garden_prompt,
     parse_drafts,
 )
+from hausplaner.site.outdoor import (
+    OutdoorBrief,
+    OutdoorPlan,
+    default_elements,
+    open_parking_ids,
+    outdoor_prompt,
+    parse_outdoor,
+    plan_site,
+    split_outdoor,
+    with_garage_corner,
+)
 from hausplaner.site.reading import UnreadableAnswer, build_prompt, parse_observation
 
 MAX_BODY_BYTES = 25 * 1024 * 1024
@@ -157,6 +168,8 @@ class ConceptsRequest(ApiModel):
     wishes: str = Field(default="", max_length=1000)
     brief: str = ""
     provider: str | None = None
+    # Mit Angaben zum Grundstück entsteht je Idee auch der Garten (Gesamtkonzept).
+    outdoor: OutdoorBrief | None = None
 
 
 class ConceptResult(ApiModel):
@@ -166,6 +179,7 @@ class ConceptResult(ApiModel):
     message: str
     envelope: Rect
     cutouts: list[Rect]
+    outdoor: OutdoorPlan | None = None
 
 
 class ConceptsResponse(ApiModel):
@@ -185,6 +199,8 @@ class RefineRequest(ApiModel):
     provider: str | None = None
     # Vierteldrehungen im Uhrzeigersinn, um die das Haus vor dem Rechnen gedreht wird.
     turn: int = Field(default=0, ge=0, le=3)
+    # Mit Angaben zum Grundstück wird der Garten zu jedem Vorschlag neu gesetzt.
+    outdoor: OutdoorBrief | None = None
 
 
 class RefineResponse(ApiModel):
@@ -197,6 +213,8 @@ class RefineResponse(ApiModel):
     message: str
     notes: list[str]
     usage: Usage | None
+    # Garten je Vorschlag (gleiche Reihenfolge wie candidates); leer ohne Grundstücksangaben.
+    outdoors: list[OutdoorPlan] = []
 
 
 def _refined_concept(data: dict, current: Concept, program: RoomProgram) -> Concept:
@@ -529,7 +547,8 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             completion = await asyncio.wait_for(
                 provider.complete(
                     TASKS["concepts"]["system"],
-                    concepts_prompt(req.count, req.wishes),
+                    concepts_prompt(req.count, req.wishes)
+                    + (outdoor_prompt(req.outdoor, req.program) if req.outdoor else ""),
                     cache_prefix=program_block(req.program, brief),
                 ),
                 limits.concepts_ai_s,
@@ -543,9 +562,12 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             model=completion.model,
         )
         try:
-            concepts, dropped = parse_concepts(extract_json(completion.text), req.program)
+            data = extract_json(completion.text)
+            gardens = split_outdoor(data) if req.outdoor else {}
+            concepts, dropped = parse_concepts(data, req.program)
         except ConceptError as exc:
             raise ApiError(str(exc), 502) from None
+        open_ids = open_parking_ids(req.program, req.outdoor)
 
         resolved = []
         for concept in concepts:
@@ -566,7 +588,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 )
             except ConceptError:
                 pass
-            resolved.append(item)
+            resolved.append(with_garage_corner(item, req.outdoor))
 
         deadline = started + limits.concepts_total_s
         gate = asyncio.Semaphore(MAX_PARALLEL_SOLVES)
@@ -588,16 +610,32 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 )
                 ok = result.status == SolveStatus.OK and result.candidates
                 candidate, message = (result.candidates[0] if ok else None), result.message
+                envelope, cutouts, outdoor = item.envelope, item.cutouts, None
                 if candidate is not None:
                     candidate, note = await asyncio.to_thread(
                         add_upper, item.program, candidate, cutouts=item.cutouts,
                         time_limit_s=max(1.0, min(UPPER_SOLVE_S, deadline - time.monotonic())),
+                        open_ids=open_ids,
                     )
                     if note:
                         message = f"{message} {note}"
+                if candidate is not None and req.outdoor is not None:
+                    elements, hedges = parse_outdoor(
+                        gardens.get(item.concept.title), item.program, req.outdoor
+                    )
+                    site = await asyncio.to_thread(
+                        plan_site, item.program, candidate.layout, envelope, cutouts,
+                        req.outdoor, elements, hedges, move=True,
+                    )
+                    if site.moved:
+                        moved = item.program.model_copy(update={"envelope": site.envelope})
+                        report = validate(moved, site.layout, cutouts=site.cutouts)
+                        candidate = Candidate(layout=site.layout, report=report)
+                        envelope, cutouts = site.envelope, site.cutouts
+                    outdoor = site.outdoor
             return ConceptResult(
                 concept=item.concept, status=result.status, candidate=candidate,
-                message=message, envelope=item.envelope, cutouts=item.cutouts,
+                message=message, envelope=envelope, cutouts=cutouts, outdoor=outdoor,
             )
 
         results = await asyncio.gather(*(build(item) for item in resolved))
@@ -701,6 +739,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 SolveStatus.TIMEOUT, [], "Die Zeit für das Weiterentwickeln ist abgelaufen."
             )
         else:
+            resolved = with_garage_corner(resolved, req.outdoor)
             result = await asyncio.to_thread(
                 solve_filled, resolved.program, candidates=REFINE_PROPOSALS,
                 time_limit_s=min(REFINE_SOLVE_S / 2, remaining),
@@ -714,11 +753,21 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 cand, note = await asyncio.to_thread(
                     add_upper, resolved.program, cand, cutouts=resolved.cutouts, fixed=pinned,
                     near=req.layout, time_limit_s=UPPER_SOLVE_S,
+                    open_ids=open_parking_ids(req.program, req.outdoor),
                 )
                 with_upper.append(cand)
                 if note and note not in notes:
                     notes.append(note)
             candidates = with_upper
+        outdoors: list[OutdoorPlan] = []
+        if req.outdoor is not None:
+            elements = req.outdoor.elements or default_elements(req.program, req.outdoor)
+            for cand in candidates:
+                site = await asyncio.to_thread(
+                    plan_site, resolved.program, cand.layout, resolved.envelope, resolved.cutouts,
+                    req.outdoor, elements, req.outdoor.hedges, move=False,
+                )
+                outdoors.append(site.outdoor)
         if result_status != SolveStatus.OK and pinned:
             message = PINS_INFEASIBLE
         log.info(
@@ -730,7 +779,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
         return RefineResponse(
             concept=concept, explanation=explanation, envelope=resolved.envelope,
             cutouts=resolved.cutouts, status=result_status, candidates=candidates,
-            message=message, notes=notes, usage=usage,
+            message=message, notes=notes, usage=usage, outdoors=outdoors,
         ).model_dump(mode="json", by_alias=True)
 
     @app.post("/v1/site/concepts", dependencies=[Depends(require_token)])

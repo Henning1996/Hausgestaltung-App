@@ -88,9 +88,11 @@ struct IdeasView: View {
         page = 0
         let client = AIServerClient(config: config)
         task?.cancel()
+        // Mit den Grundstücksangaben entstehen Haus und Garten zusammen.
+        let outdoor = GardenPlanning.brief(for: project)
         task = Task {
             await model.generate(project: project, context: context) { program, wishes, brief in
-                try await client.concepts(program: program, wishes: wishes, brief: brief, provider: .standard)
+                try await client.concepts(program: program, wishes: wishes, brief: brief, provider: .standard, outdoor: outdoor)
             }
         }
     }

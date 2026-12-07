@@ -164,6 +164,26 @@ def _text(value: object, limit: int) -> str:
     return " ".join(value.split())[:limit] if isinstance(value, str) else ""
 
 
+def parse_elements(raw: object, rooms: set[str]) -> list[GardenElement]:
+    """Elemente aus KI-Daten; Unbrauchbares fällt weg."""
+    elements: list[GardenElement] = []
+    for entry in raw if isinstance(raw, list) else []:
+        if not isinstance(entry, dict) or len(elements) >= MAX_ELEMENTS:
+            continue
+        try:
+            element = GardenElement.model_validate({
+                "kind": entry.get("kind"),
+                "name": _text(entry.get("name"), 40),
+                "size": entry.get("size") if entry.get("size") in set(GardenSize) else "medium",
+                "side": entry.get("side") if entry.get("side") in set(Direction) else None,
+                "roomId": entry.get("roomId") if entry.get("roomId") in rooms else None,
+            })
+        except ValidationError:
+            continue
+        elements.append(element)
+    return elements
+
+
 def parse_drafts(data: dict, site: GardenSite) -> tuple[list[GardenConceptDraft], list[str]]:
     """Prüft die KI-Antwort tolerant: Unbrauchbare Elemente, Pflanzen und Konzepte fallen weg."""
     raw = data.get("concepts") if isinstance(data, dict) else None
@@ -177,21 +197,7 @@ def parse_drafts(data: dict, site: GardenSite) -> tuple[list[GardenConceptDraft]
             dropped.append("ohne Titel")
             continue
         title = _text(item.get("title"), 40)
-        elements: list[GardenElement] = []
-        for entry in item.get("elements") if isinstance(item.get("elements"), list) else []:
-            if not isinstance(entry, dict) or len(elements) >= MAX_ELEMENTS:
-                continue
-            try:
-                element = GardenElement.model_validate({
-                    "kind": entry.get("kind"),
-                    "name": _text(entry.get("name"), 40),
-                    "size": entry.get("size") if entry.get("size") in set(GardenSize) else "medium",
-                    "side": entry.get("side") if entry.get("side") in set(Direction) else None,
-                    "roomId": entry.get("roomId") if entry.get("roomId") in rooms else None,
-                })
-            except ValidationError:
-                continue
-            elements.append(element)
+        elements = parse_elements(item.get("elements"), rooms)
         if not title or not elements:
             dropped.append(title or "ohne Titel")
             continue

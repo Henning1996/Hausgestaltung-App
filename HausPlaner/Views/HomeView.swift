@@ -113,7 +113,7 @@ struct HomeView: View {
                 VStack(spacing: 4) {
                     HStack(spacing: 8) {
                         Image(systemName: "wand.and.stars").accessibilityHidden(true)
-                        Text(project.proposalsOutdated ? "Vorschläge neu erstellen" : "Grundriss-Vorschläge erstellen")
+                        Text(project.proposalsOutdated ? "Vorschläge neu erstellen" : "Entwürfe erstellen")
                     }
                     .font(.headline)
                     if let hint = proposalsHint {
@@ -134,7 +134,7 @@ struct HomeView: View {
         } footer: {
             Text(project.proposalsOutdated
                  ? "Ihr habt Angaben geändert. Die bisherigen Vorschläge passen nicht mehr dazu – euer gewählter Grundriss bleibt unverändert."
-                 : "Aus euren Angaben entstehen mehrere unterschiedliche Grundrisse zum Vergleichen. Das dauert etwa eine Minute.")
+                 : "Aus euren Angaben entstehen mehrere Entwürfe für Haus und Garten zum Vergleichen. Das dauert etwa eine Minute.")
         }
     }
 

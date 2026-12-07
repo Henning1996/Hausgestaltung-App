@@ -302,3 +302,16 @@ def test_refine_unregistered_provider_message_is_neutral():
     r = post(client(FakeAI("{}")), wish="Mehr Licht", provider="codex-cli")
     assert r.status_code == 503
     assert r.json() == {"error": main_mod.PROVIDER_NOT_SET_UP}
+
+
+def test_refine_with_outdoor_returns_a_garden_per_proposal():
+    outdoor = {"streetSide": "bottom", "wishes": ["Terrasse"],
+               "elements": [{"kind": "terrace", "name": "Sonnendeck", "size": "small", "side": "S"}],
+               "hedges": ["W"]}
+    r = post(client(None), outdoor=outdoor)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert len(body["outdoors"]) == len(body["candidates"]) > 0
+    assert body["outdoors"][0]["result"]["placed"][0]["name"] == "Sonnendeck"
+    assert body["outdoors"][0]["hedgeDirections"] == ["W"]
+    assert post(client(None)).json()["outdoors"] == []

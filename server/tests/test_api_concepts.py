@@ -216,3 +216,56 @@ def test_concepts_cli_provider_gets_longer_ai_timeout(monkeypatch):
     c = TestClient(create_app(Settings.from_env({"APP_TOKEN": "geheim"}), {"claude-cli": ai}))
     assert post(c).status_code == 200
     assert post(client(FakeAI(json.dumps(FOUR), delay=0.3))).status_code == 504
+
+
+# MARK: Gesamtkonzept (Haus und Garten zusammen)
+
+OUTDOOR = {
+    "streetSide": "bottom", "wishes": ["Terrasse", "Pool"], "style": "Natürlich",
+    "driveway": {"xMm": PROGRAM.plot.width_mm - 5000, "yMm": PROGRAM.plot.depth_mm - 5000,
+                 "widthMm": 3000, "depthMm": 5000},
+}
+
+
+def test_concepts_without_outdoor_stay_as_before():
+    ai = FakeAI(json.dumps(FOUR))
+    body = post(client(ai)).json()
+    assert all(res["outdoor"] is None for res in body["results"])
+    assert "outdoor" not in ai.calls[0]["prompt"]
+
+
+def test_concepts_with_outdoor_place_the_garden():
+    data = json.loads(json.dumps(FOUR))
+    data["concepts"][0]["outdoor"] = [{"kind": "terrace", "name": "Abendterrasse", "size": "small", "side": "W"}]
+    data["concepts"][0]["hedges"] = ["N"]
+    ai = FakeAI(json.dumps(data))
+    r = post(client(ai), outdoor=OUTDOOR)
+    assert r.status_code == 200, r.text
+    results = r.json()["results"]
+    assert len(results) == 4
+    assert "Gesamtkonzept" in ai.calls[0]["prompt"]
+    first = results[0]["outdoor"]
+    assert [p["name"] for p in first["result"]["placed"]] == ["Abendterrasse"]
+    assert first["hedges"] == ["top"] and first["hedgeDirections"] == ["N"]
+    assert first["elements"][0]["kind"] == "terrace"
+    # Ohne Gartenangaben der KI gelten die Wünsche: Terrasse und Pool.
+    kinds = [e["kind"] for e in results[1]["outdoor"]["elements"]]
+    assert kinds == ["terrace", "pool"]
+    for res in results:
+        assert res["outdoor"]["paths"], "Weg zur Haustür fehlt"
+        assert res["candidate"]["report"]["valid"] is True
+
+
+def test_concepts_move_the_house_inside_the_building_window():
+    plot = PROGRAM.plot
+    window = {"xMm": 1000, "yMm": 1000, "widthMm": plot.width_mm - 2000, "depthMm": plot.depth_mm - 2000}
+    r = post(client(FakeAI(json.dumps(FOUR))), outdoor={**OUTDOOR, "buildable": window})
+    assert r.status_code == 200, r.text
+    for res in r.json()["results"]:
+        env = res["envelope"]
+        assert env["xMm"] >= 1000 and env["yMm"] >= 1000
+        assert env["xMm"] + env["widthMm"] <= plot.width_mm - 1000
+        assert env["yMm"] + env["depthMm"] <= plot.depth_mm - 1000
+        assert res["candidate"]["report"]["valid"] is True
+        for room in res["candidate"]["layout"]["rooms"]:
+            assert env["xMm"] <= room["xMm"] and room["xMm"] + room["widthMm"] <= env["xMm"] + env["widthMm"]

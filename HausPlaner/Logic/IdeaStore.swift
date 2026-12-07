@@ -72,6 +72,22 @@ enum IdeaStore {
         return (result.concept, result.envelope, candidate)
     }
 
+    /// Außenanlagen zum aktuellen Stand einer Idee (nil bei Vorschlägen ohne Garten).
+    static func currentOutdoor(of idea: IdeaRecord) -> PlanOutdoor? {
+        let decoder = JSONDecoder()
+        let steps = (idea.steps ?? []).enumerated().sorted {
+            ($0.element.createdAt, $0.offset) < ($1.element.createdAt, $1.offset)
+        }.map(\.element)
+        for step in steps.reversed() {
+            if let response = try? decoder.decode(PlanRefineResponse.self, from: step.responseData),
+               response.candidates.indices.contains(step.chosenIndex) {
+                guard let outdoors = response.outdoors, outdoors.indices.contains(step.chosenIndex) else { return nil }
+                return outdoors[step.chosenIndex]
+            }
+        }
+        return (try? decoder.decode(PlanConceptResult.self, from: idea.resultData))?.outdoor
+    }
+
     /// Hängt einen Weiterentwickeln-Schritt an; nil (und nichts gespeichert) ohne Kandidaten.
     @discardableResult
     static func addStep(
