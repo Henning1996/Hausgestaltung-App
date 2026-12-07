@@ -21,6 +21,7 @@ from hausplaner.model.schema import (
     Priority,
     Rect,
     Relationship,
+    RelationType,
     RoomProgram,
     RoomType,
 )
@@ -378,6 +379,40 @@ def _anchored(start: int, size: int, new: int, total: int) -> int:
     return _snap(start if low < high else start + size - new)
 
 
+def _habits(program: RoomProgram, relationships: Sequence[Relationship]) -> list[Relationship]:
+    """Übliche Nachbarschaften als Wunsch, wo Programm und Idee nichts sagen: Wohnen offen an
+    Essen (sonst Küche), Arbeiten an der Diele. Jede Idee kann das überstimmen, indem sie dem
+    Raum selbst eine Beziehung gibt. Die Hauswirtschaft bekommt bewusst keinen Wunsch zur Küche:
+    Der Solver kennt die Fensterregel nicht und schob dafür ein Büro in die Hausmitte; ihre
+    Vorliebe für die Diele (OFF_HALL_COST) bleibt."""
+    ground = [r for r in program.rooms if r.storey == 0]
+
+    def first(room_type: RoomType) -> str | None:
+        return next((r.id for r in ground if r.type == room_type), None)
+
+    pairs = {frozenset((r.from_id, r.to_id)) for r in relationships}
+    named = {rid for pair in pairs for rid in pair}
+    habits = []
+
+    def wish(a: str | None, b: str | None, kind: RelationType) -> None:
+        if a is not None and b is not None:
+            habits.append(Relationship.model_validate(
+                {"from": a, "to": b, "type": kind, "priority": Priority.PREFERRED}))
+
+    living = first(RoomType.LIVING)
+    cooking = [r.id for r in ground if r.type in (RoomType.DINING, RoomType.KITCHEN)]
+    if living is not None and not any(frozenset((living, c)) in pairs for c in cooking):
+        wish(living, first(RoomType.DINING) or first(RoomType.KITCHEN),
+             RelationType.OPEN_CONNECTION)
+    hall = first(RoomType.HALLWAY)
+    for room in ground:
+        if room.id in named:
+            continue
+        if room.type == RoomType.OFFICE:
+            wish(room.id, hall, RelationType.ADJACENT)
+    return habits
+
+
 def resolve(
     concept: Concept, program: RoomProgram, *, anchor: Rect, keep_position: bool
 ) -> ResolvedConcept:
@@ -472,6 +507,8 @@ def resolve(
             continue
         pairs.add(pair)
         relationships.append(rel.model_copy(update={"priority": Priority.PREFERRED}))
+
+    relationships += _habits(program, relationships)
 
     resolved_program = program.model_copy(
         update={"envelope": envelope, "relationships": relationships}

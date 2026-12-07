@@ -5,7 +5,7 @@ from enum import StrEnum
 from itertools import combinations
 
 from hausplaner.engine.budget import form_limits
-from hausplaner.engine.circulation import access_text, living_at_hall, unreachable
+from hausplaner.engine.circulation import LIVING_AREA, access_text, living_at_hall, unreachable
 from hausplaner.engine.geometry import (
     components,
     contains,
@@ -261,8 +261,17 @@ def validate(
                     if o.id != rid and o.id in names
                     and shared_wall_mm(room, o) >= MIN_SHARED_WALL_MM
                 )
-                if near:
-                    through = " oder ".join(f"„{n}“" for n in near)
+                near_types = {
+                    types[o.id] for o in rooms
+                    if o.id != rid and o.id in names
+                    and shared_wall_mm(room, o) >= MIN_SHARED_WALL_MM
+                }
+                through = " oder ".join(f"„{n}“" for n in near)
+                if near and near_types <= LIVING_AREA:
+                    # Der Nachbar wäre ein üblicher Durchgang; dieser Raum gehört nur woanders hin.
+                    parts.append(f"„{names[rid]}“ liegt nur an {through} und braucht eine Wand "
+                                 f"zu {access_text(types[rid])}.")
+                elif near:
                     parts.append(f"In „{names[rid]}“ kommt man nur durch {through}.")
                 else:
                     parts.append(f"„{names[rid]}“ hat keine Wand zu {access_text(types[rid])}.")

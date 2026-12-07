@@ -213,3 +213,42 @@ def test_resolve_rejects_cutout_in_the_middle_of_an_edge():
     middle = {"x_mm": 3000, "y_mm": 0, "width_mm": 3000, "depth_mm": 3000}  # U-Form
     with pytest.raises(ConceptError, match="Ecke"):
         resolve(make_concept(cutouts=[middle]), make_program(), anchor=ANCHOR, keep_position=True)
+
+
+def habit_program(relationships=()) -> RoomProgram:
+    data = make_program().model_dump(mode="json", by_alias=True)
+    data["rooms"] = [
+        {"id": "diele", "name": "Diele", "type": "hallway", "targetAreaM2": 8},
+        {"id": "wohnen", "name": "Wohnen", "type": "living", "targetAreaM2": 30},
+        {"id": "essen", "name": "Essen", "type": "dining", "targetAreaM2": 14},
+        {"id": "kueche", "name": "Küche", "type": "kitchen", "targetAreaM2": 12},
+        {"id": "buero", "name": "Büro", "type": "office", "targetAreaM2": 10},
+        {"id": "hwr", "name": "HWR", "type": "utility", "targetAreaM2": 8},
+    ]
+    data["relationships"] = list(relationships)
+    return RoomProgram.model_validate(data)
+
+
+def rel_set(resolved) -> set:
+    return {
+        (r.from_id, r.to_id, r.type.value, r.priority.value)
+        for r in resolved.program.relationships
+    }
+
+
+def test_habits_fill_in_where_the_idea_is_silent():
+    r = resolve(make_concept(), habit_program(), anchor=ANCHOR, keep_position=True)
+    assert rel_set(r) == {
+        ("wohnen", "essen", "open_connection", "preferred"),
+        ("buero", "diele", "adjacent", "preferred"),
+    }
+
+
+def test_an_idea_overrules_the_habits():
+    rels = [
+        {"from": "wohnen", "to": "kueche", "type": "adjacent", "priority": "preferred"},
+        {"from": "buero", "to": "wohnen", "type": "adjacent", "priority": "preferred"},
+        {"from": "hwr", "to": "diele", "type": "adjacent", "priority": "preferred"},
+    ]
+    r = resolve(make_concept(relationships=rels), habit_program(), anchor=ANCHOR, keep_position=True)
+    assert len(r.program.relationships) == 3  # nichts kommt dazu

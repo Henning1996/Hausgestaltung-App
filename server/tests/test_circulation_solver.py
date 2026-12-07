@@ -84,7 +84,9 @@ def test_fixtures_stay_solvable(name):
 def test_optional_room_without_access_is_dropped_not_fatal():
     # Diele fest in der Ecke, Wohnen fest an ihrer Längsseite, Treppe fest an ihrer Stirnseite:
     # An der Diele ist keine Wand mehr frei. Ein Bad muss aber an Diele oder Flur. Platz wäre genug.
-    rooms = [*_family_rooms(), _room("bad", "Bad", "bath", 6, priority="preferred")]
+    # Ohne das Gäste-WC: Das müsste selbst an die zugebaute Diele und macht die Aufgabe unlösbar.
+    rooms = [r for r in _family_rooms() if r["id"] != "wc"]
+    rooms.append(_room("bad", "Bad", "bath", 6, priority="preferred"))
     prog = _program(rooms, (12000, 9000))
     fixed = {
         "diele": Rect(x_mm=0, y_mm=0, width_mm=2000, depth_mm=4500),

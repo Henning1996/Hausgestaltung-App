@@ -147,3 +147,20 @@ def test_pass_message_says_no_room_is_walked_through():
         "Jeder Raum im Geschoss 0 ist erreichbar, ohne durch ein Arbeits-, Schlaf- oder "
         "Badezimmer zu gehen."
     )
+
+
+def test_guest_wc_at_the_living_room_is_reported():
+    # Diele | Wohnen | WC: Das WC hängt nur am Wohnzimmer
+    prog = program([("diele", "hallway"), ("wohnen", "living"), ("bad", "wc")])
+    layout = row(("diele", 2), ("wohnen", 5), ("bad", 2))
+    report = validate(prog, layout)
+    reach = [r for r in report.results if r.rule_id == "circulation.reachable"]
+    assert reach[0].status == CheckStatus.FAIL
+    assert reach[0].element_ids == ["bad"]
+    assert reach[0].message == "„Bad“ liegt nur an „Wohnen“ und braucht eine Wand zu Diele oder Flur."
+
+
+def test_guest_wc_at_the_hall_is_fine():
+    prog = program([("diele", "hallway"), ("wohnen", "living"), ("bad", "wc")])
+    layout = row(("bad", 2), ("diele", 2), ("wohnen", 5))
+    assert unreachable(prog, layout.rooms, 0) == []

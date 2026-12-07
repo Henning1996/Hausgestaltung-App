@@ -25,7 +25,7 @@ _LIVING_OR_HALL = frozenset({RoomType.HALLWAY, *LIVING_AREA})
 
 # Diese Räume dürfen auch am Wohnbereich hängen; der Solver bevorzugt aber die Diele.
 PREFER_HALL: frozenset[RoomType] = frozenset(
-    {RoomType.OFFICE, RoomType.WC, RoomType.STAIRS, RoomType.UTILITY}
+    {RoomType.OFFICE, RoomType.STAIRS, RoomType.UTILITY}
 )
 
 # Woran ein Raum "hängen" darf, damit man ihn ohne Durchgangszimmer erreicht.
@@ -33,7 +33,8 @@ ALLOWED_PARENTS: dict[RoomType, frozenset[RoomType]] = {
     RoomType.BEDROOM: _HALL,
     RoomType.CHILD: _HALL,
     RoomType.BATH: _HALL,
-    RoomType.WC: _LIVING_OR_HALL,
+    # Gäste-WC gehört an Diele oder Flur, nie an Wohnen, Essen oder Küche.
+    RoomType.WC: _HALL,
     RoomType.OFFICE: _LIVING_OR_HALL,
     RoomType.STAIRS: _LIVING_OR_HALL,
     RoomType.HALLWAY: _HALL,
