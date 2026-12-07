@@ -336,6 +336,16 @@ def adapt_to_program(concept: Concept, program: RoomProgram) -> tuple[Concept, b
     }), True
 
 
+def _anchored(start: int, size: int, new: int, total: int) -> int:
+    """Lage einer neuen Hausseite, wenn die Bauherren das Haus an `start` gesetzt haben: Die Kante,
+    die näher an der Grundstücksgrenze liegt, bleibt stehen (Haus oben rechts bleibt oben rechts);
+    bei mittiger Lage bleibt die Mitte."""
+    low, high = start, total - (start + size)
+    if abs(low - high) <= GRID_MM:
+        return _snap(start + (size - new) // 2)
+    return _snap(start if low < high else start + size - new)
+
+
 def resolve(
     concept: Concept, program: RoomProgram, *, anchor: Rect, keep_position: bool
 ) -> ResolvedConcept:
@@ -350,8 +360,8 @@ def resolve(
     if keep_position:
         x, y = anchor.x_mm, anchor.y_mm
     else:
-        x = _snap(anchor.x_mm + (anchor.width_mm - width) // 2)
-        y = _snap(anchor.y_mm + (anchor.depth_mm - depth) // 2)
+        x = _anchored(anchor.x_mm, anchor.width_mm, width, plot.width_mm)
+        y = _anchored(anchor.y_mm, anchor.depth_mm, depth, plot.depth_mm)
         x = max(0, min(x, plot.width_mm - width))
         y = max(0, min(y, plot.depth_mm - depth))
     try:

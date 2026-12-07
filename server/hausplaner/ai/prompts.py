@@ -8,7 +8,7 @@ from hausplaner.engine.compass import Direction, facing
 from hausplaner.engine.concept import SHAPE_LABELS, Concept
 from hausplaner.model.schema import RoomProgram, RoomType
 
-MAX_BRIEF_CHARS = 1500
+MAX_BRIEF_CHARS = 6000
 
 _ONE_CONCEPT = (
     '{"title": "Kurzer Titel (max. 40 Zeichen)", '

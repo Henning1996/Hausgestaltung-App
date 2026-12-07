@@ -41,7 +41,7 @@ from hausplaner.engine.storeys import add_upper
 from hausplaner.engine.solver import Candidate, SolveStatus, solve, solve_filled
 from hausplaner.engine.validate import validate
 from hausplaner.fixtures import FIXTURE_IDS, load_fixture
-from hausplaner.model.schema import ApiModel, Layout, Rect, RoomProgram, Usage
+from hausplaner.model.schema import ApiModel, Layout, Priority, Rect, RoomProgram, Usage
 from hausplaner.settings import Settings
 from hausplaner.interview import SYSTEM as ADVICE_SYSTEM
 from hausplaner.interview import (
@@ -70,6 +70,15 @@ from hausplaner.site.outdoor import (
     plan_site,
     split_outdoor,
     with_garage_corner,
+)
+from hausplaner.site.wishes import (
+    Wish,
+    WishResult,
+    all_wishes,
+    breaks_must,
+    check_wishes,
+    required_relationships,
+    wishes_prompt,
 )
 from hausplaner.site.reading import UnreadableAnswer, build_prompt, parse_observation
 
@@ -105,8 +114,8 @@ class TimeLimits(NamedTuple):
 # deshalb längere Budgets. Beim Verfeinern bleiben dem Solver jeweils 10–15 s.
 CLI_PROVIDER_IDS = frozenset({"claude-cli", "codex-cli"})
 TIME_LIMITS: dict[str, TimeLimits] = {
-    "api": TimeLimits(concepts_ai_s=30, concepts_total_s=60, refine_ai_s=30, refine_total_s=40),
-    "cli": TimeLimits(concepts_ai_s=90, concepts_total_s=120, refine_ai_s=65, refine_total_s=80),
+    "api": TimeLimits(concepts_ai_s=45, concepts_total_s=90, refine_ai_s=30, refine_total_s=40),
+    "cli": TimeLimits(concepts_ai_s=110, concepts_total_s=170, refine_ai_s=65, refine_total_s=80),
 }
 
 
@@ -115,6 +124,11 @@ def time_limits(provider_id: str | None) -> TimeLimits:
 
 
 MAX_EXPLANATION_CHARS = 300
+# So viele Entwürfe ohne verletztes „Muss“ braucht es, damit die übrigen wegfallen.
+MIN_CLEAN_RESULTS = 2
+# Die KI liefert mehr Ideen, als gezeigt werden: So bleiben nach der Prüfung genug gute übrig.
+EXTRA_IDEAS = 2
+MAX_IDEAS = 6
 REFINE_PROPOSALS = 2
 REFINE_MIN_DIFF = 2
 AI_TIMEOUT_MESSAGE = "Die KI hat nicht rechtzeitig geantwortet. Bitte nochmal versuchen."
@@ -170,6 +184,8 @@ class ConceptsRequest(ApiModel):
     provider: str | None = None
     # Mit Angaben zum Grundstück entsteht je Idee auch der Garten (Gesamtkonzept).
     outdoor: OutdoorBrief | None = None
+    # Wünsche als prüfbare Anforderungen (muss / wäre schön).
+    requirements: list[Wish] = Field(default=[], max_length=40)
 
 
 class ConceptResult(ApiModel):
@@ -180,6 +196,8 @@ class ConceptResult(ApiModel):
     envelope: Rect
     cutouts: list[Rect]
     outdoor: OutdoorPlan | None = None
+    # Was von den Wünschen und Architekten-Regeln erfüllt ist.
+    wishes: list[WishResult] = []
 
 
 class ConceptsResponse(ApiModel):
@@ -201,6 +219,7 @@ class RefineRequest(ApiModel):
     turn: int = Field(default=0, ge=0, le=3)
     # Mit Angaben zum Grundstück wird der Garten zu jedem Vorschlag neu gesetzt.
     outdoor: OutdoorBrief | None = None
+    requirements: list[Wish] = Field(default=[], max_length=40)
 
 
 class RefineResponse(ApiModel):
@@ -215,6 +234,18 @@ class RefineResponse(ApiModel):
     usage: Usage | None
     # Garten je Vorschlag (gleiche Reihenfolge wie candidates); leer ohne Grundstücksangaben.
     outdoors: list[OutdoorPlan] = []
+    # Geprüfte Wünsche je Vorschlag (gleiche Reihenfolge wie candidates).
+    wishes: list[list[WishResult]] = []
+
+
+def _with_musts(program: RoomProgram, wishes: list[Wish]) -> RoomProgram:
+    """Muss-Nachbarschaften als Pflicht ins Raumprogramm (ersetzt gleiche Wunsch-Paare)."""
+    musts = required_relationships(wishes, program)
+    if not musts:
+        return program
+    pairs = {frozenset((m.from_id, m.to_id)) for m in musts}
+    kept = [r for r in program.relationships if frozenset((r.from_id, r.to_id)) not in pairs]
+    return program.model_copy(update={"relationships": [*kept, *musts]})
 
 
 def _refined_concept(data: dict, current: Concept, program: RoomProgram) -> Concept:
@@ -543,12 +574,15 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
         provider_id, provider = pick_provider("concepts", req.provider)
         limits = time_limits(provider_id)
         brief = req.brief.strip()[:MAX_BRIEF_CHARS]
+        wishes = all_wishes(req.requirements, req.program)
+        program = _with_musts(req.program, wishes)
         try:
             completion = await asyncio.wait_for(
                 provider.complete(
                     TASKS["concepts"]["system"],
-                    concepts_prompt(req.count, req.wishes)
-                    + (outdoor_prompt(req.outdoor, req.program) if req.outdoor else ""),
+                    concepts_prompt(min(req.count + EXTRA_IDEAS, MAX_IDEAS), req.wishes)
+                    + (outdoor_prompt(req.outdoor, req.program) if req.outdoor else "")
+                    + wishes_prompt(wishes),
                     cache_prefix=program_block(req.program, brief),
                 ),
                 limits.concepts_ai_s,
@@ -571,11 +605,11 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
 
         resolved = []
         for concept in concepts:
-            if len(resolved) >= req.count:
+            if len(resolved) >= min(req.count + EXTRA_IDEAS, MAX_IDEAS):
                 break
             try:
                 item = resolve(
-                    concept, req.program, anchor=req.program.envelope, keep_position=False
+                    concept, program, anchor=req.program.envelope, keep_position=False
                 )
             except ConceptError as exc:
                 dropped.append(f"Idee „{concept.title}“ verworfen: {exc}")
@@ -583,12 +617,12 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             # Hülle passgenau zur Erdgeschossfläche: Dann füllen die Räume die Form ganz.
             try:
                 item = resolve(
-                    fit_to_program(concept, req.program), req.program,
+                    fit_to_program(concept, req.program), program,
                     anchor=req.program.envelope, keep_position=False,
                 )
             except ConceptError:
                 pass
-            resolved.append(with_garage_corner(item, req.outdoor))
+            resolved.append(item)
 
         deadline = started + limits.concepts_total_s
         gate = asyncio.Semaphore(MAX_PARALLEL_SOLVES)
@@ -602,12 +636,25 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                         message="Die Zeit für diese Idee ist abgelaufen.",
                         envelope=item.envelope, cutouts=item.cutouts,
                     )
-                result = await asyncio.to_thread(
-                    solve_filled, item.program, candidates=1,
-                    time_limit_s=min(CONCEPT_SOLVE_S, remaining),
-                    fallback_s=min(2 * CONCEPT_SOLVE_S, remaining),
-                    cutouts=item.cutouts, facade=item.facade,
-                )
+                # Erst mit der Garage fest am Hausrand vor der Einfahrt; geht das mit dieser
+                # Hausform nicht, als Wunsch (dann steht es als nicht erfüllt in der Liste).
+                strict = with_garage_corner(item, req.outdoor, Priority.REQUIRED)
+                result = None
+                if strict is not item:
+                    result = await asyncio.to_thread(
+                        solve_filled, item.program, candidates=1,
+                        time_limit_s=min(CONCEPT_SOLVE_S, remaining),
+                        fallback_s=min(CONCEPT_SOLVE_S, remaining),
+                        cutouts=item.cutouts, facade=strict.facade,
+                    )
+                    remaining = deadline - time.monotonic()
+                if result is None or not (result.status == SolveStatus.OK and result.candidates):
+                    result = await asyncio.to_thread(
+                        solve_filled, item.program, candidates=1,
+                        time_limit_s=max(1.0, min(CONCEPT_SOLVE_S, remaining)),
+                        fallback_s=max(1.0, min(2 * CONCEPT_SOLVE_S, remaining)),
+                        cutouts=item.cutouts, facade=with_garage_corner(item, req.outdoor).facade,
+                    )
                 ok = result.status == SolveStatus.OK and result.candidates
                 candidate, message = (result.candidates[0] if ok else None), result.message
                 envelope, cutouts, outdoor = item.envelope, item.cutouts, None
@@ -625,7 +672,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                     )
                     site = await asyncio.to_thread(
                         plan_site, item.program, candidate.layout, envelope, cutouts,
-                        req.outdoor, elements, hedges, move=True,
+                        req.outdoor, elements, hedges, move=req.outdoor.free_placement,
                     )
                     if site.moved:
                         moved = item.program.model_copy(update={"envelope": site.envelope})
@@ -633,12 +680,28 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                         candidate = Candidate(layout=site.layout, report=report)
                         envelope, cutouts = site.envelope, site.cutouts
                     outdoor = site.outdoor
+                checked = (
+                    check_wishes(wishes, item.program, candidate.layout, req.outdoor, outdoor)
+                    if candidate is not None else []
+                )
             return ConceptResult(
                 concept=item.concept, status=result.status, candidate=candidate,
                 message=message, envelope=envelope, cutouts=cutouts, outdoor=outdoor,
+                wishes=checked,
             )
 
-        results = await asyncio.gather(*(build(item) for item in resolved))
+        results = list(await asyncio.gather(*(build(item) for item in resolved)))
+        # Entwürfe, die ein „Muss“ verletzen, zeigen wir nicht – solange genug andere bleiben.
+        clean = [r for r in results if not breaks_must(r.wishes)]
+        if len(clean) >= MIN_CLEAN_RESULTS:
+            dropped += [
+                f"Idee „{r.concept.title}“ verworfen: Sie erfüllt nicht alle Pflicht-Wünsche."
+                for r in results if breaks_must(r.wishes)
+            ]
+            results = clean
+        # Die Entwürfe mit den meisten erfüllten Wünschen zuerst; gezeigt werden so viele wie gewünscht.
+        results.sort(key=lambda r: (r.candidate is None, -sum(1 for w in r.wishes if w.met)))
+        results = results[: req.count]
         log.info(
             "concepts via %s: %d Ideen, %d verworfen, %d/%d Tokens, %d ms",
             provider_id, len(results), len(dropped), usage.input_tokens, usage.output_tokens,
@@ -768,6 +831,12 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                     req.outdoor, elements, req.outdoor.hedges, move=False,
                 )
                 outdoors.append(site.outdoor)
+        wishes = all_wishes(req.requirements, req.program)
+        checked = [
+            check_wishes(wishes, resolved.program, cand.layout, req.outdoor,
+                         outdoors[i] if i < len(outdoors) else None)
+            for i, cand in enumerate(candidates)
+        ]
         if result_status != SolveStatus.OK and pinned:
             message = PINS_INFEASIBLE
         log.info(
@@ -779,7 +848,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
         return RefineResponse(
             concept=concept, explanation=explanation, envelope=resolved.envelope,
             cutouts=resolved.cutouts, status=result_status, candidates=candidates,
-            message=message, notes=notes, usage=usage, outdoors=outdoors,
+            message=message, notes=notes, usage=usage, outdoors=outdoors, wishes=checked,
         ).model_dump(mode="json", by_alias=True)
 
     @app.post("/v1/site/concepts", dependencies=[Depends(require_token)])

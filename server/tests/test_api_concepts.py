@@ -70,13 +70,16 @@ def test_concepts_happy_path():
     r = post(client(FakeAI(json.dumps(FOUR))))
     assert r.status_code == 200, r.text
     body = r.json()
-    assert len(body["results"]) == 4
+    # Ideen, die eine Pflicht-Regel verletzen (Raum ohne Außenwand), fallen weg.
+    assert 3 <= len(body["results"]) <= 4
+    assert len(body["results"]) + len(body["dropped"]) == 4
     for res in body["results"]:
         assert res["status"] == "OK"
+        assert not any(w["must"] and w["met"] is False for w in res["wishes"])
         assert res["candidate"]["report"]["valid"] is True
         assert res["envelope"]["widthMm"] > 0
         assert res["concept"]["title"]
-    assert body["dropped"] == []
+    assert all("Pflicht" in d for d in body["dropped"])
     assert body["usage"]["outputTokens"] > 0
     assert body["usage"]["provider"] == "fake"
 
@@ -94,7 +97,7 @@ def test_concepts_infeasible_concept_kept_with_reason():
     assert r.status_code == 200
     results = r.json()["results"]
     assert len(results) == 3
-    bad = results[1]
+    bad = results[-1]  # Gescheiterte Ideen stehen am Ende.
     assert bad["status"] == "INFEASIBLE"
     assert bad["candidate"] is None
     assert bad["message"]
@@ -134,7 +137,9 @@ def test_concepts_brief_truncated():
     ai = FakeAI(json.dumps(FOUR))
     post(client(ai), brief="§" * 5000)
     call = ai.calls[0]
-    assert 0 < (call["cache_prefix"] + call["prompt"]).count("§") <= 1500
+    post(client(ai), brief="§" * 9000)
+    assert (ai.calls[0]["cache_prefix"]).count("§") == 5000, "übliche Länge bleibt vollständig"
+    assert (ai.calls[1]["cache_prefix"]).count("§") == 6000
 
 
 def test_concepts_needs_token():
@@ -179,6 +184,12 @@ def test_concepts_results_clamped_to_count():
     assert len(r.json()["results"]) == 3
 
 
+def test_concepts_ask_the_ai_for_spare_ideas():
+    ai = FakeAI(json.dumps(FOUR))
+    post(client(ai), count=4)
+    assert "Entwirf 6 verschiedene Ideen" in ai.calls[0]["prompt"]
+
+
 def test_concepts_unregistered_provider_message_is_neutral():
     r = post(client(FakeAI(json.dumps(FOUR))), provider="claude-cli")
     assert r.status_code == 503
@@ -192,11 +203,11 @@ def test_concepts_unregistered_provider_message_is_neutral():
 @pytest.mark.parametrize(
     "provider_id,expected",
     [
-        ("claude-cli", (90, 120, 65, 80)),
-        ("codex-cli", (90, 120, 65, 80)),
-        ("anthropic", (30, 60, 30, 40)),
-        ("openai", (30, 60, 30, 40)),
-        ("fake", (30, 60, 30, 40)),
+        ("claude-cli", (110, 170, 65, 80)),
+        ("codex-cli", (110, 170, 65, 80)),
+        ("anthropic", (45, 90, 30, 40)),
+        ("openai", (45, 90, 30, 40)),
+        ("fake", (45, 90, 30, 40)),
     ],
 )
 def test_time_limits_per_provider(provider_id, expected):
@@ -242,14 +253,16 @@ def test_concepts_with_outdoor_place_the_garden():
     r = post(client(ai), outdoor=OUTDOOR)
     assert r.status_code == 200, r.text
     results = r.json()["results"]
-    assert len(results) == 4
+    assert len(results) >= 3
     assert "Gesamtkonzept" in ai.calls[0]["prompt"]
-    first = results[0]["outdoor"]
+    by_title = {res["concept"]["title"]: res for res in results}
+    first = by_title["Idee 1"]["outdoor"]
     assert [p["name"] for p in first["result"]["placed"]] == ["Abendterrasse"]
     assert first["hedges"] == ["top"] and first["hedgeDirections"] == ["N"]
     assert first["elements"][0]["kind"] == "terrace"
     # Ohne Gartenangaben der KI gelten die Wünsche: Terrasse und Pool.
-    kinds = [e["kind"] for e in results[1]["outdoor"]["elements"]]
+    other = next(res for res in results if res["concept"]["title"] != "Idee 1")
+    kinds = [e["kind"] for e in other["outdoor"]["elements"]]
     assert kinds == ["terrace", "pool"]
     for res in results:
         assert res["outdoor"]["paths"], "Weg zur Haustür fehlt"
@@ -259,7 +272,7 @@ def test_concepts_with_outdoor_place_the_garden():
 def test_concepts_move_the_house_inside_the_building_window():
     plot = PROGRAM.plot
     window = {"xMm": 1000, "yMm": 1000, "widthMm": plot.width_mm - 2000, "depthMm": plot.depth_mm - 2000}
-    r = post(client(FakeAI(json.dumps(FOUR))), outdoor={**OUTDOOR, "buildable": window})
+    r = post(client(FakeAI(json.dumps(FOUR))), outdoor={**OUTDOOR, "buildable": window, "freePlacement": True})
     assert r.status_code == 200, r.text
     for res in r.json()["results"]:
         env = res["envelope"]
@@ -269,3 +282,29 @@ def test_concepts_move_the_house_inside_the_building_window():
         assert res["candidate"]["report"]["valid"] is True
         for room in res["candidate"]["layout"]["rooms"]:
             assert env["xMm"] <= room["xMm"] and room["xMm"] + room["widthMm"] <= env["xMm"] + env["widthMm"]
+
+
+def test_concepts_keep_the_house_where_the_owners_put_it():
+    plot = PROGRAM.plot
+    window = {"xMm": 1000, "yMm": 1000, "widthMm": plot.width_mm - 2000, "depthMm": plot.depth_mm - 2000}
+    r = post(client(FakeAI(json.dumps(FOUR))), outdoor={**OUTDOOR, "buildable": window})
+    assert r.status_code == 200, r.text
+    results = r.json()["results"]
+    assert results
+    for res in results:
+        assert not any("gerückt" in note for note in res["outdoor"]["notes"])
+
+
+def test_concepts_report_checked_wishes():
+    wishes = [{"id": "kueche-essen", "kind": "adjacent", "label": "Küche am Wohnbereich", "must": True,
+               "rooms": ["kitchen"], "others": ["living"]}]
+    ai = FakeAI(json.dumps(FOUR))
+    r = post(client(ai), requirements=wishes)
+    assert r.status_code == 200, r.text
+    assert "Pflicht (jede Idee erfüllt alle): Küche am Wohnbereich" in ai.calls[0]["prompt"]
+    for res in r.json()["results"]:
+        if res["candidate"] is None:
+            continue
+        own = next(w for w in res["wishes"] if w["id"] == "kueche-essen")
+        assert own["met"] is True and own["rule"] is False
+        assert any(w["rule"] for w in res["wishes"])

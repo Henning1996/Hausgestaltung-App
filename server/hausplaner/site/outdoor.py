@@ -41,8 +41,9 @@ GRID_MM = 500
 PATH_MM = 1500
 MIN_WALL_MM = 1000
 # So viel Garten je Seite zählt höchstens (danach bringt mehr Tiefe nichts mehr).
-MAX_GARDEN_M = 15.0
-FRONT_FACTOR = 0.3
+MAX_GARDEN_M = 25.0
+# Der Garten zur Straße zählt fast voll: Eine Hecke schützt ihn, das Haus nähme ihm die Sonne.
+FRONT_FACTOR = 0.8
 _SUN_WEIGHT = {Direction.S: 0.9, Direction.W: 0.7, Direction.E: 0.4, Direction.N: 0.1}
 _WORDS = {Direction.N: "Norden", Direction.E: "Osten", Direction.S: "Süden", Direction.W: "Westen"}
 _HOUSE_KINDS = (GardenKind.CARPORT, GardenKind.GARAGE)
@@ -56,6 +57,8 @@ class OutdoorBrief(ApiModel):
     driveway: Rect | None = None
     # Baufenster: Nur mit ihm darf der Server das Haus auf dem Grundstück verschieben.
     buildable: Rect | None = None
+    # Nur wenn die Bauherren es erlauben, rückt der Server das Haus zur besten Lage.
+    free_placement: bool = False
     max_sealed_share: float = Field(default=0.6, gt=0, le=1)
     pool_size: GardenSize = GardenSize.SMALL
     wishes: list[str] = Field(default=[], max_length=20)
@@ -117,13 +120,24 @@ def driveway_end(brief: OutdoorBrief, program: RoomProgram) -> EnvSide | None:
     return None
 
 
-def with_garage_corner(resolved: ResolvedConcept, brief: OutdoorBrief | None) -> ResolvedConcept:
-    """Wunsch an den Rechenkern: Die Garage liegt in der Hausecke, vor der die Einfahrt ankommt."""
-    end = driveway_end(brief, resolved.program) if brief is not None else None
-    if end is None:
+def with_garage_corner(
+    resolved: ResolvedConcept, brief: OutdoorBrief | None, priority: Priority = Priority.PREFERRED,
+) -> ResolvedConcept:
+    """Die Garage liegt am Hausrand zur Straße und in der Ecke, vor der die Einfahrt ankommt.
+    Mit `Priority.REQUIRED` hält der Rechenkern das fest ein (kann dann scheitern)."""
+    if brief is None:
         return resolved
     garages = sorted(r.id for r in resolved.program.rooms if r.storey == 0 and r.type == RoomType.GARAGE)
-    return replace(resolved, facade=[*resolved.facade, *(FacadeRule(g, end, Priority.PREFERRED) for g in garages)])
+    if not garages:
+        return resolved
+    end = driveway_end(brief, resolved.program)
+    sides = [brief.street_side] if priority == Priority.REQUIRED else []
+    if end is not None:
+        sides.append(end)
+    if not sides:
+        return resolved
+    kept = [f for f in resolved.facade if not (f.room_id in garages and f.side in sides)]
+    return replace(resolved, facade=[*kept, *(FacadeRule(g, s, priority) for g in garages for s in sides)])
 
 
 # MARK: Auftrag an die KI
@@ -404,6 +418,20 @@ def _reach(driveway: Rect, garage: Rect, street: EnvSide) -> Rect:
 # MARK: Hauslage
 
 
+def _cut(driveway: Rect, rooms: list[PlacedRoom], street: EnvSide) -> Rect | None:
+    """Einfahrt gleicher Lage und Breite, die vor dem Haus endet (None = kein Platz mehr)."""
+    hit = [r for r in rooms if overlap_area_mm2(driveway, r)]
+    match street:
+        case EnvSide.BOTTOM:
+            return _rect(driveway.x_mm, max(r.bottom for r in hit), driveway.right, driveway.bottom)
+        case EnvSide.TOP:
+            return _rect(driveway.x_mm, driveway.y_mm, driveway.right, min(r.y_mm for r in hit))
+        case EnvSide.RIGHT:
+            return _rect(max(r.right for r in hit), driveway.y_mm, driveway.right, driveway.bottom)
+        case EnvSide.LEFT:
+            return _rect(driveway.x_mm, driveway.y_mm, min(r.x_mm for r in hit), driveway.bottom)
+
+
 def _moved(room: PlacedRoom, dx: int, dy: int) -> PlacedRoom:
     return room.model_copy(update={"x_mm": room.x_mm + dx, "y_mm": room.y_mm + dy})
 
@@ -456,7 +484,7 @@ def best_shift(program: RoomProgram, layout: Layout, envelope: Rect, brief: Outd
             if have < need:
                 total -= 100 + (need - have) / 1000
             # Lange Einfahrten versiegeln viel Fläche.
-            total -= 0.5 * free[brief.street_side] / 1000
+            total -= 0.1 * free[brief.street_side] / 1000
         return total - 0.01 * (abs(dx) + abs(dy)) / 1000
 
     def snap_range(low: int, high: int, current: int) -> list[int]:
@@ -564,6 +592,12 @@ def plan_site(
         reached = _reach(driveway, garage, brief.street_side)
         if have >= need and not any(overlap_area_mm2(reached, r) for r in rooms):
             driveway = reached
+    if driveway is not None and any(overlap_area_mm2(driveway, r) for r in rooms):
+        cut = _cut(driveway, rooms, brief.street_side)
+        if cut is None:
+            notes.append("Das Haus steht auf eurer Einfahrt. Verschiebt Haus oder Einfahrt unter „Eure Angaben“.")
+        else:
+            driveway = cut
     paths, path_note = entrance_path(program, rooms, brief, driveway)
     if path_note:
         notes.append(path_note)
