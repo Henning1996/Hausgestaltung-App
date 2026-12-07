@@ -42,12 +42,19 @@ Begriffe: *Verteiler* sind Diele/Flur (`hallway`) und der Wohnbereich (`living`,
 *Türbreite Wand* ist die gemeinsame Wandlänge, die der Solver heute schon für Nachbarschaft verlangt.
 
 1. **Jeder Raum hängt an einem Verteiler** (je Geschoss, mit türbreiter Wand):
-   - Schlafen, Kind, Bad, WC, Arbeiten, Treppe: direkt an Diele oder Flur.
-   - Hauswirtschaft: an Diele/Flur oder an der Küche.
+   - Schlafen, Kind, Bad: direkt an Diele oder Flur.
+   - Arbeiten, WC, Treppe, Hauswirtschaft: an Diele/Flur oder am Wohnbereich. Die Diele wird
+     bevorzugt (Kosten im Solver), ist aber nicht Pflicht.
    - Abstellraum, Technik, Garage: an Diele/Flur oder an der Hauswirtschaft.
    - Wohnen, Essen, Küche: an Diele/Flur oder an einem anderen Raum des Wohnbereichs, der selbst an
      der Diele hängt oder über den Wohnbereich dorthin führt.
+   - Im Obergeschoss ist die Treppe (mit Podest) der Ankunftsraum und zählt wie ein Flur.
    Arbeiten, Schlafen, Kind, Bad und WC sind damit nie Durchgang.
+
+   *Geändert am 2026-12-07 (Henning, Variante A):* Die erste Fassung verlangte Arbeiten, WC und Treppe
+   fest an der Diele. Das machte L-Formen, das Obergeschoss über dem Carport und nachträglich
+   hinzugefügte Räume unlösbar oder sehr langsam. Ein Arbeitszimmer darf deshalb auch nur vom
+   Wohnbereich aus erreichbar sein.
 2. **Kurzer Weg ins Wohnen:** Im Erdgeschoss grenzt Wohnen oder Essen mit türbreiter Wand direkt an die
    Diele mit der Haustür.
 3. **Gartenseite nach echtem Platz:** Eine Hausseite ist Gartenseite, wenn zwischen Haus und

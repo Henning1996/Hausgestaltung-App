@@ -8,10 +8,10 @@ from hausplaner.ai.prompts import program_block, refine_prompt
 from hausplaner.ai.providers import Completion
 from hausplaner.engine.compass import Direction
 from hausplaner.engine.concept import Concept, room_sides
-from hausplaner.engine.solver import solve
+from hausplaner.engine.validate import validate
 from hausplaner.fixtures import load_fixture
 from hausplaner.main import create_app
-from hausplaner.model.schema import Layout
+from hausplaner.model.schema import Layout, PlacedRoom
 from hausplaner.settings import Settings
 
 AUTH = {"Authorization": "Bearer geheim"}
@@ -27,9 +27,32 @@ CONCEPT = {
     "facade": [],
     "relationships": [],
 }
-# Ausgangsstand: deterministischer Solver-Lauf (seed 0) über das Referenzprogramm.
-LAYOUT = solve(PROGRAM, candidates=1, time_limit_s=6).candidates[0].layout
+
+
+def _layout(rects: dict[str, tuple[int, int, int, int]]) -> Layout:
+    return Layout(rooms=[
+        PlacedRoom(id=rid, x_mm=x, y_mm=y, width_mm=w, depth_mm=d) for rid, (x, y, w, d) in rects.items()
+    ])
+
+
+# Ausgangsstand: fester Grundriss des Referenzprogramms, den das Überarbeiten ohne Änderung genau so
+# zurückgibt (früher ein Solver-Lauf beim Import – dessen Ergebnis hing von Zeit und Regeln ab).
+LAYOUT = _layout({
+    "wohnen": (2500, 3500, 5500, 6000), "kueche": (2500, 0, 3500, 3500),
+    "speisekammer": (6000, 1500, 2000, 2000), "wc": (6000, 0, 2000, 1500),
+    "diele": (8000, 500, 2000, 6000), "buero-1": (10000, 0, 3000, 4000),
+    "hauswirtschaft": (10000, 4000, 3000, 2500), "buero-2": (8000, 6500, 4000, 3000),
+})
 LAYOUT_JSON = LAYOUT.model_dump(mode="json", by_alias=True)
+# Ausgangsstand für Wünsche, die vom Vorlayout abhängen (Büro nach Osten, Garage unten), von Hand
+# geprüft: Ostseite und Unterkante sind von Büro 1, Diele und Hauswirtschaft aus erreichbar.
+PINNED = _layout({
+    "wohnen": (2500, 3500, 5500, 6500), "kueche": (2500, 0, 3500, 3500),
+    "speisekammer": (6000, 1500, 2000, 2000), "wc": (6000, 0, 2000, 1500),
+    "diele": (8000, 0, 2500, 6000), "buero-1": (10500, 0, 3500, 3500),
+    "hauswirtschaft": (10500, 3500, 4000, 2000), "buero-2": (8000, 6000, 3000, 4000),
+})
+PINNED_JSON = PINNED.model_dump(mode="json", by_alias=True)
 INFEASIBLE_PINS = "Mit diesen festgehaltenen Räumen passt der Rest nicht – lös eine Festhaltung oder ändere den Wunsch."
 
 
@@ -105,7 +128,8 @@ def test_refine_first_proposal_stays_close():
 def test_refine_with_wish_uses_ai_once():
     changed = {**CONCEPT, "facade": [{"roomId": "buero-1", "side": "E", "priority": "preferred"}]}
     ai = FakeAI(json.dumps({"concept": changed, "explanation": "Küche nach Osten gelegt."}))
-    r = post(client(ai), pinned=["wohnen"], wish="Büro nach Osten", brief="Zwei Homeoffices")
+    r = post(client(ai), pinned=["wohnen"], wish="Büro nach Osten", brief="Zwei Homeoffices",
+             layout=PINNED_JSON)
     assert r.status_code == 200, r.text
     body = r.json()
     assert len(ai.calls) == 1
@@ -114,7 +138,7 @@ def test_refine_with_wish_uses_ai_once():
     assert "Büro nach Osten" in call["prompt"]
     state = call["prompt"].split("Antwortformat")[0]
     assert "x_mm" not in call["prompt"] and "xMm" not in state
-    coords = {str(v) for rid, (x, y, w, d) in INPUT.items() for v in (x, y) if v not in (0, 500, 3000, 10000, 12000)}
+    coords = {str(v) for rid, (x, y, w, d) in rects(PINNED_JSON).items() for v in (x, y) if v not in (0, 500, 3000, 10000, 12000)}
     assert not [c for c in coords if c in call["prompt"]]
     assert body["explanation"] == "Küche nach Osten gelegt."
     assert body["concept"]["facade"] == changed["facade"]
@@ -125,7 +149,12 @@ def test_refine_with_wish_uses_ai_once():
     first = body["candidates"][0]["layout"]
     sides = room_sides(Layout.model_validate(first), PROGRAM.envelope, 0)
     assert Direction.E in sides["buero-1"]
-    assert rects(first)["wohnen"] == INPUT["wohnen"]
+    assert rects(first)["wohnen"] == rects(PINNED_JSON)["wohnen"]
+
+
+def test_start_layouts_are_valid():
+    assert validate(PROGRAM, LAYOUT).valid
+    assert validate(PROGRAM, PINNED).valid
 
 
 def test_refine_accepts_partial_answer():

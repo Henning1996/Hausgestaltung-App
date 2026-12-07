@@ -23,16 +23,21 @@ _HALL = frozenset({RoomType.HALLWAY})
 _HALL_OR_UTILITY = frozenset({RoomType.HALLWAY, RoomType.UTILITY})
 _LIVING_OR_HALL = frozenset({RoomType.HALLWAY, *LIVING_AREA})
 
+# Diese Räume dürfen auch am Wohnbereich hängen; der Solver bevorzugt aber die Diele.
+PREFER_HALL: frozenset[RoomType] = frozenset(
+    {RoomType.OFFICE, RoomType.WC, RoomType.STAIRS, RoomType.UTILITY}
+)
+
 # Woran ein Raum "hängen" darf, damit man ihn ohne Durchgangszimmer erreicht.
 ALLOWED_PARENTS: dict[RoomType, frozenset[RoomType]] = {
     RoomType.BEDROOM: _HALL,
     RoomType.CHILD: _HALL,
     RoomType.BATH: _HALL,
-    RoomType.WC: _HALL,
-    RoomType.OFFICE: _HALL,
-    RoomType.STAIRS: _HALL,
+    RoomType.WC: _LIVING_OR_HALL,
+    RoomType.OFFICE: _LIVING_OR_HALL,
+    RoomType.STAIRS: _LIVING_OR_HALL,
     RoomType.HALLWAY: _HALL,
-    RoomType.UTILITY: frozenset({RoomType.HALLWAY, RoomType.KITCHEN}),
+    RoomType.UTILITY: _LIVING_OR_HALL,
     RoomType.STORAGE: _HALL_OR_UTILITY,
     RoomType.TECHNICAL: _HALL_OR_UTILITY,
     RoomType.GARAGE: _HALL_OR_UTILITY,
@@ -46,14 +51,14 @@ _ROOT_LIVING_ORDER = (RoomType.LIVING, RoomType.DINING, RoomType.KITCHEN)
 
 
 def root_id(program: RoomProgram, storey: int) -> str | None:
-    """Eingangsraum des Geschosses: Diele, sonst (Geschoss 1) Treppe, sonst Wohnbereich."""
+    """Eingangsraum des Geschosses: im Erdgeschoss die Diele, im Obergeschoss die Treppe
+    (mit Podest; sie zählt wie ein Flur), sonst der Wohnbereich."""
     required = [
         r for r in program.rooms
         if r.storey == storey and r.priority == Priority.REQUIRED
     ]
-    order: list[RoomType] = [RoomType.HALLWAY]
-    if storey == 1:
-        order.append(RoomType.STAIRS)
+    order: list[RoomType] = [RoomType.STAIRS] if storey == 1 else []
+    order.append(RoomType.HALLWAY)
     order.extend(_ROOT_LIVING_ORDER)
     for room_type in order:
         for room in required:

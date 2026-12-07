@@ -267,6 +267,6 @@ def test_validator_accepts_long_hall():
         }
     )
     layout = Layout(rooms=[room("diele", 0, 0, 1500, 6000)])
-    report = validate(prog, layout, circulation=False)
+    report = validate(prog, layout)
     assert not [r for r in report.results if r.status == CheckStatus.FAIL and "diele" in r.element_ids]
     assert results(report, "area.target")[0].status == CheckStatus.PASS

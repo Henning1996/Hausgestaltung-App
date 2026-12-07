@@ -105,3 +105,20 @@ def test_missing_root_or_unknown_rooms_are_not_checked():
     result = next(r for r in report.results if r.rule_id == "circulation.reachable")
     assert result.status == CheckStatus.NOT_CHECKED
     assert result.message == "Laufwege im Geschoss 0 nicht geprüft: Der Eingangsraum fehlt."
+
+
+def test_office_on_the_living_room_is_reachable():
+    # Variante A: Arbeiten darf auch nur vom Wohnbereich aus erreichbar sein.
+    prog = program([("diele", "hallway"), ("wohnen", "living"), ("arbeiten", "office")])
+    layout = row(("diele", 2), ("wohnen", 5), ("arbeiten", 3))
+    assert unreachable(prog, layout.rooms, 0) == []
+    assert validate(prog, layout).valid
+
+
+def test_upper_storey_rooms_may_hang_on_the_stairs():
+    # Oben ist die Treppe (mit Podest) der Ankunftsraum, auch wenn es einen Flur gibt.
+    prog = program([("diele", "hallway"), ("treppe-og", "stairs", 1), ("flur-og", "hallway", 1),
+                    ("schlafen", "bedroom", 1), ("bad", "bath", 1)])
+    assert root_id(prog, 1) == "treppe-og"
+    layout = row(("schlafen", 4), ("treppe-og", 2), ("flur-og", 2), ("bad", 3), storey=1)
+    assert unreachable(prog, layout.rooms, 1) == []

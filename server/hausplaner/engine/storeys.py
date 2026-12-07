@@ -152,7 +152,7 @@ def add_upper(
         if fixed else None
     )
     report = validate(program, merged, previous=previous, locked_ids=tuple(sorted(fixed)),
-                      cutouts=cutouts, circulation=False)
+                      cutouts=cutouts)
     if not report.valid:
         return candidate, "Das Obergeschoss ließ sich über diesem Erdgeschoss nicht anordnen."
     return Candidate(layout=merged, report=report), note

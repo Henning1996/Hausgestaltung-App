@@ -4,7 +4,7 @@ from hausplaner.ai.prompts import program_block
 from hausplaner.engine.compass import EnvSide
 from hausplaner.engine.concept import Concept, resolve
 from hausplaner.model.schema import Priority, RoomProgram
-from tests.test_api_refine import CONCEPT, PROGRAM_JSON, client, post
+from tests.test_api_refine import CONCEPT, PINNED_JSON, PROGRAM_JSON, client, post
 
 GARAGE = {
     "id": "garage", "name": "Garage", "type": "garage", "storey": 0, "targetAreaM2": 18,
@@ -40,7 +40,8 @@ def test_prompt_names_the_garage_side_only_when_there_is_a_garage():
 
 
 def test_refine_places_the_garage_at_the_wanted_house_side():
-    r = post(client(None), program=with_garage(garageSide="bottom"))
+    # Fester Ausgangsstand: Diele und Hauswirtschaft reichen weit genug nach unten.
+    r = post(client(None), program=with_garage(garageSide="bottom"), layout=PINNED_JSON)
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["status"] == "OK", body

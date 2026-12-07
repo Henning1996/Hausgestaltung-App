@@ -11,9 +11,11 @@ from types import MappingProxyType
 
 from ortools.sat.python import cp_model
 
+from hausplaner.engine.circulation import ALLOWED_PARENTS, PREFER_HALL, may_hang_on, root_id
 from hausplaner.engine.compass import EnvSide
 from hausplaner.engine.geometry import contains, overlap_area_mm2
 from hausplaner.engine.validate import (
+    CheckStatus,
     ValidationReport,
     validate,
 )
@@ -46,8 +48,17 @@ PERIMETER_COST_PER_UNIT = 20
 WASTE_COST_PER_UNIT = 100
 # Räume sollen eher quadratisch als schlauchartig sein: Strafe je 0,01 Seitenverhältnis über 1.
 SHAPE_COST_PER_RATIO = 100
+# Arbeiten, WC, Treppe, Hauswirtschaft dürfen am Wohnbereich hängen, lieber aber an der Diele
+# (bewusst billiger als eine verfehlte Wunsch-Beziehung).
+OFF_HALL_COST = 300
 MIN_RUN_S = 0.05
 DEFAULT_TIME_LIMIT_S = 10.0
+# Unlösbar mit Laufwegen: so lange darf der Gegenversuch ohne sie höchstens dauern.
+DIAGNOSE_S = 2.0
+WALKWAY_NOTE = " Die Laufwege gehen so nicht auf: Nicht jeder Raum bekommt eine Wand zu Diele oder Flur."
+_CIRCULATION_RULES = ("circulation.reachable", "circulation.living")
+# Raumarten, an denen andere Räume hängen dürfen (neben dem Eingangsraum des Geschosses).
+_PARENT_TYPES = frozenset().union(*ALLOWED_PARENTS.values())
 
 GridRect = tuple[int, int, int, int]  # x, y, w, d in Rastereinheiten relativ zur Hülle
 _NO_FIXED: Mapping = MappingProxyType({})  # leeres, unveränderliches Mapping
@@ -179,7 +190,10 @@ def _build_model(
     fill: bool = False,
     stay: int | None = None,
     free: Collection[str] = (),
+    storey: int = 0,
+    circulation: bool = True,
 ) -> tuple[cp_model.CpModel, list[_RoomVars]]:
+    """`circulation`: Laufwege erzwingen (siehe `_circulation`); aus nur zur Diagnose."""
     model = cp_model.CpModel()
     rooms: list[_RoomVars] = []
     x_intervals, y_intervals = [], []
@@ -247,6 +261,12 @@ def _build_model(
     by_id = {r.req.id: r for r in rooms}
     wall = math.ceil(MIN_SHARED_WALL_MM / grid_mm)
     cut_area = sum(cw * cd for _, _, cw, cd in cutouts)
+    if connected and not fill:
+        adjacent, shared_total = _adjacency(model, rooms, wall)  # der Zusammenhang braucht alle
+    elif circulation:
+        adjacent, shared_total = _adjacency(model, rooms, wall, _walk_pairs(program, rooms, storey))
+    else:
+        adjacent, shared_total = {}, []
     if fill:
         # Räume überlappen weder einander noch die Aussparungen: Stimmt die Flächensumme,
         # ist die Hausform lückenlos gefüllt – der Umriss ist genau die gewählte Form
@@ -263,8 +283,11 @@ def _build_model(
         model.add(sum(areas) == env_w * env_d - cut_area)
     elif connected:
         # Beim Überarbeiten zählt Nähe zum Vorlayout mehr als Kompaktheit (nur ein Fünftel).
-        objective.extend(_connect_rooms(model, rooms, wall, env_w, env_d, cut_area,
-                                        weight=5 if near else 1))
+        objective.extend(_connect_rooms(model, rooms, adjacent, shared_total, env_w, env_d,
+                                        cut_area, weight=5 if near else 1))
+    if circulation:
+        _circulation(model, program, rooms, adjacent, storey)
+        objective.extend(_off_hall_costs(model, program, rooms, adjacent, storey))
     for i, rel in enumerate(program.relationships):
         a, b = by_id[rel.from_id], by_id[rel.to_id]
         cases = []
@@ -352,17 +375,19 @@ def _touch_cases(
     return out
 
 
-def _connect_rooms(
-    model: cp_model.CpModel, rooms: list[_RoomVars], wall: int, env_w: int, env_d: int, cut_area: int,
-    weight: int = 1,
-) -> list:
-    """Alle vorhandenen Räume bilden einen zusammenhängenden Block (gemeinsame Wand ≥ wall),
-    und die Außenwand wird knapp gehalten. Liefert die Kostenterme."""
+def _adjacency(
+    model: cp_model.CpModel, rooms: list[_RoomVars], wall: int,
+    pairs: Collection[tuple[int, int]] | None = None,
+) -> tuple[dict[tuple[int, int], cp_model.IntVar], list]:
+    """Nachbarschaft je Raumpaar (gemeinsame Wand ≥ wall; in beiden Richtungen abgelegt) und
+    die Längen aller gemeinsamen Wände. `pairs` (i < j): nur diese Paare, sonst alle."""
     n = len(rooms)
     adjacent: dict[tuple[int, int], cp_model.IntVar] = {}
     shared_total = []
     for i in range(n):
         for j in range(i + 1, n):
+            if pairs is not None and (i, j) not in pairs:
+                continue
             cases = _touch_cases(model, rooms[i], rooms[j], wall, f"adj{i}_{j}")
             adj = model.new_bool_var(f"adj{i}_{j}")
             model.add_bool_or([c for c, _ in cases]).only_enforce_if(adj)
@@ -370,6 +395,106 @@ def _connect_rooms(
                 model.add_implication(c, adj)
             adjacent[(i, j)] = adjacent[(j, i)] = adj
             shared_total.extend(length for _, length in cases)
+    return adjacent, shared_total
+
+
+def _walk_pairs(program: RoomProgram, rooms: list[_RoomVars], storey: int) -> set[tuple[int, int]]:
+    """Raumpaare (i < j), deren Nachbarschaft die Laufwege brauchen: einer darf am anderen hängen.
+    Deckt auch Wohnen/Essen an der Diele und die Vorliebe für die Diele ab."""
+    root = root_id(program, storey)
+    pairs = set()
+    for k, a in enumerate(rooms):
+        for m, b in enumerate(rooms):
+            if k != m and may_hang_on(a.req.type, b.req.type, b.req.id == root):
+                pairs.add((min(k, m), max(k, m)))
+    return pairs
+
+
+def _circulation(
+    model: cp_model.CpModel,
+    program: RoomProgram,
+    rooms: list[_RoomVars],
+    adjacent: Mapping[tuple[int, int], cp_model.IntVar],
+    storey: int,
+) -> None:
+    """Laufwege wie im Validator: Jeder vorhandene Raum hängt über eine Kette erlaubter
+    Elternräume (gemeinsame Wand ≥ Türbreite) am Eingangsraum; im Erdgeschoss liegt der
+    Wohn- oder Essbereich direkt an der Diele."""
+    root = root_id(program, storey)
+    index = {r.req.id: k for k, r in enumerate(rooms)}
+    if root not in index:
+        return
+    top = index[root]
+    n = len(rooms)
+    # Stufen nur, wo Ketten entstehen können: Wer nie Elternraum ist (Schlafen, Bad, Arbeiten …),
+    # braucht nur einen erreichbaren Nachbarn – dessen Erreichbarkeit sichert sein eigener Baum.
+    level = {
+        k: model.new_int_var(0, n, f"walk_level{k}")
+        for k, r in enumerate(rooms) if k == top or r.req.type in _PARENT_TYPES
+    }
+    model.add(level[top] == 0)
+    for k, child in enumerate(rooms):
+        if k == top:
+            continue
+        parents = []
+        for m, parent in enumerate(rooms):
+            if m == k or not may_hang_on(child.req.type, parent.req.type, m == top):
+                continue
+            hangs = model.new_bool_var(f"walk{k}_{m}")
+            # Nachbarschaft ist auch für abwesende Räume eine Variable: Anwesenheit ausdrücklich.
+            model.add_implication(hangs, adjacent[(k, m)])
+            model.add_implication(hangs, parent.present)
+            if k in level:
+                model.add(level[m] + 1 <= level[k]).only_enforce_if(hangs)
+            parents.append(hangs)
+        if parents:
+            model.add_bool_or(parents).only_enforce_if(child.present)
+        else:
+            model.add(child.present == 0)
+
+    if storey != 0 or rooms[top].req.type != RoomType.HALLWAY:
+        return
+    living = [k for k, r in enumerate(rooms) if r.req.type in (RoomType.LIVING, RoomType.DINING)]
+    at_hall = []
+    for k in living:
+        touches = model.new_bool_var(f"walk_living{k}")
+        model.add_implication(touches, adjacent[(top, k)])
+        model.add_implication(touches, rooms[k].present)
+        at_hall.append(touches)
+    for k in living:
+        model.add_bool_or(at_hall).only_enforce_if(rooms[k].present)
+
+
+def _off_hall_costs(
+    model: cp_model.CpModel,
+    program: RoomProgram,
+    rooms: list[_RoomVars],
+    adjacent: Mapping[tuple[int, int], cp_model.IntVar],
+    storey: int,
+) -> list:
+    """Kosten für Arbeiten, WC, Treppe und Hauswirtschaft ohne türbreite Wand zu einem
+    dielenartigen Raum (Flur oder Eingangsraum des Geschosses). Nur Vorliebe des Solvers."""
+    root = root_id(program, storey)
+    halls = [m for m, r in enumerate(rooms) if r.req.type == RoomType.HALLWAY or r.req.id == root]
+    costs = []
+    for k, r in enumerate(rooms):
+        if r.req.type not in PREFER_HALL or r.req.id == root:
+            continue
+        on_hall = model.new_bool_var(f"on_hall{k}")
+        model.add_bool_or([adjacent[(k, m)] for m in halls if m != k]).only_enforce_if(on_hall)
+        model.add_implication(on_hall, r.present)
+        costs.append(OFF_HALL_COST * (r.present - on_hall))
+    return costs
+
+
+def _connect_rooms(
+    model: cp_model.CpModel, rooms: list[_RoomVars],
+    adjacent: Mapping[tuple[int, int], cp_model.IntVar], shared_total: list,
+    env_w: int, env_d: int, cut_area: int, weight: int = 1,
+) -> list:
+    """Alle vorhandenen Räume bilden einen zusammenhängenden Block (gemeinsame Wand ≥ wall,
+    siehe `_adjacency`), und die Außenwand wird knapp gehalten. Liefert die Kostenterme."""
+    n = len(rooms)
 
     # Baum zur Wurzel: Jeder andere Raum hat einen Nachbarn mit kleinerer Stufe.
     # Ist eine Diele (Flur) Pflicht, ist sie die Wurzel – dort kommt man ins Haus.
@@ -458,19 +583,31 @@ def _exclude(
 def solve(program: RoomProgram, **options) -> SolveResult:
     """Löst das Programm (Parameter siehe `_solve`). Die Diele darf laut Validator größer und
     länger sein als andere Räume; der Solver sucht aber zuerst mit den engen Grenzen (kleiner
-    Suchraum, gleiche Qualität wie ohne Sonderregel) und weitet sie nur, wenn es so nicht geht."""
+    Suchraum, gleiche Qualität wie ohne Sonderregel) und weitet sie nur, wenn es so nicht geht.
+    Bleibt es mit Laufwegen unlösbar, prüft ein kurzer Gegenversuch ohne sie, ob die Laufwege
+    der Grund sind (dessen Lösung wird nie zurückgegeben). `circulation=False` nur zur Diagnose."""
     started = time.monotonic()
+    budget = options.get("time_limit_s", DEFAULT_TIME_LIMIT_S)
+
+    def remaining() -> float:
+        # Alle Stufen teilen sich das Zeitbudget des Aufrufers.
+        return budget - (time.monotonic() - started)
+
     result = _solve(program, wide_hall=False, **options)
-    if result.status == SolveStatus.INFEASIBLE and any(
-        r.type == RoomType.HALLWAY for r in program.rooms
+    has_hall = any(r.type == RoomType.HALLWAY for r in program.rooms)
+    if result.status == SolveStatus.INFEASIBLE and has_hall and remaining() >= MIN_RUN_S:
+        result = _solve(program, wide_hall=True, **{**options, "time_limit_s": remaining()})
+    if (
+        result.status == SolveStatus.INFEASIBLE
+        and options.get("circulation", True)
+        and remaining() >= MIN_RUN_S
     ):
-        # Beide Stufen teilen sich das Zeitbudget des Aufrufers.
-        remaining = options.get("time_limit_s", DEFAULT_TIME_LIMIT_S) - (
-            time.monotonic() - started
-        )
-        if remaining >= MIN_RUN_S:
-            options = {**options, "time_limit_s": remaining}
-            return _solve(program, wide_hall=True, **options)
+        probe = _solve(program, wide_hall=True, **{
+            **options, "candidates": 1, "circulation": False,
+            "time_limit_s": min(DIAGNOSE_S, remaining()),
+        })
+        if probe.status == SolveStatus.OK:
+            result = result.model_copy(update={"message": result.message + WALKWAY_NOTE})
     return result
 
 
@@ -491,6 +628,7 @@ def _solve(
     fill: bool = False,
     stay: int | None = None,
     free: Collection[str] = (),
+    circulation: bool = True,
 ) -> SolveResult:
     """`cutouts` und `fixed` in absoluten Grundstücks-mm. `near`: Vorlayout, dem
     Kandidat 1 möglichst nahe kommen soll. `stay`: Räume aus `near` (außer `free`) dürfen
@@ -641,6 +779,8 @@ def _solve(
         fill=fill,
         stay=stay,
         free=free,
+        storey=storey,
+        circulation=circulation,
     )
     if min_diff is None:
         min_diff = math.ceil(len(rooms) / 3)
@@ -730,7 +870,6 @@ def _solve(
             previous=fixed_layout,
             locked_ids=tuple(sorted(fixed)),
             cutouts=cutouts,
-            circulation=False,
         )
         if dropped:
             report = report.model_copy(update={"results": [
@@ -741,7 +880,10 @@ def _solve(
                 else r
                 for r in report.results
             ]})
-        if report.valid:
+        # Ohne Laufwege (nur zur Diagnose) zählen deren Fehler nicht als Bug.
+        if report.valid or not circulation and all(
+            r.status != CheckStatus.FAIL or r.rule_id in _CIRCULATION_RULES for r in report.results
+        ):
             found.append(Candidate(layout=layout, report=report))
         else:
             logger.error(

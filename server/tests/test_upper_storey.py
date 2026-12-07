@@ -183,10 +183,15 @@ def test_validator_reports_missing_upper_room_once_upper_storey_is_planned():
 
 
 def test_validator_warns_about_unused_upper_area():
-    program, layout = _manual_layout()
-    # Das Schlafzimmer liegt hier nur an der Treppe; dieser Test prüft nur die Fläche, nicht die Laufwege.
-    report = validate(program, layout, circulation=False)
-    # oben fehlen 4 × 3,5 m über der Küche (Bad ist nur 2,5 tief) → Warnung, kein Fehler
+    # Wohnen liegt an der Diele, oben hängen Bad, Schlafen und Kind am Flur (Laufwege gehen auf).
+    program, layout = _manual_layout(
+        kueche=(7000, 4500, 4000, 3500, 0), wohnen=(3000, 8000, 8000, 4000, 0),
+        **{"flur-og": (5000, 6500, 2000, 3500, 1)},
+        bad=(3000, 4000, 2000, 4500, 1), schlafen=(7000, 4500, 4000, 4000, 1),
+        kind=(7000, 8500, 4000, 3500, 1),
+    )
+    report = validate(program, layout)
+    # oben bleiben über Wohnen 2 × 3,5 m und 2 × 2 m leer → Warnung, kein Fehler
     assert _status(report, "storey.footprint") == {CheckStatus.WARNING}
     assert report.valid
 
