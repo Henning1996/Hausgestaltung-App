@@ -77,9 +77,10 @@ Nach jedem Schritt ist die App benutzbar und kann aufs iPhone.
    *(gebaut, 0.14.0–0.16.0: drei Stufen, Vergleich, Archiv, „Mit KI ändern“ mit Vorher-Nachher,
    Kritiker-Durchgang im Server, gezielte Änderung (nicht betroffene Räume bleiben),
    „Korrigieren lassen“, wenn eine Änderung einen Wunsch verletzt.)*
-4. **3D.** *(erste Fassung gebaut: Haus und Grundstück in 3D aus dem Entwurf, von außen drehen, Dach und
+4. **3D.** *(gebaut: Haus und Grundstück in 3D aus dem Entwurf, von außen drehen, Dach und
    Obergeschoss ausblenden, Dachform wählbar (je Entwurf gespeichert), Sonnenstand nach Monat und Uhrzeit
-   mit Schatten. Noch offen: innen durchgehen.)*
+   mit Schatten, innen durchgehen (umsehen, gehen, in einen Raum springen). Vereinfacht: feste Höhen,
+   keine Möbel und keine Treppe in 3D, Dach bei L-Form als eine Fläche.)*
 5. **Innen** mit Lichtplanung.
 6. **Später:** Elektroplan, fotorealistische Bilder, AR, Bauunterlagen hochladen, Nachbarn, Gefälle.
 

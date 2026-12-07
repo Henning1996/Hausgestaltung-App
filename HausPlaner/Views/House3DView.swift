@@ -13,6 +13,15 @@ struct House3DView: View {
     @State private var showUpper = true
     @State private var month = 6
     @State private var hour = 14.0
+    /// Innen durchgehen: Standpunkt (Plan-Koordinaten), Geschoss-Index und Blickrichtung.
+    @State private var inside = false
+    @State private var position = CGPoint.zero
+    @State private var level = 0
+    @State private var yaw = 0.0
+    @State private var pitch = 0.0
+    @State private var lookStart: (yaw: Double, pitch: Double)?
+    @State private var stick = CGVector.zero
+    private let tick = Timer.publish(every: 1.0 / 30, on: .main, in: .common).autoconnect()
 
     private var sun: (elevation: Double, azimuth: Double) { SunPosition.at(month: month, hour: hour) }
 
@@ -23,13 +32,24 @@ struct House3DView: View {
                 ContentUnavailableView("Noch kein Haus", systemImage: "house", description: Text("Dieser Entwurf hat noch keine Räume."))
             } else {
                 House3DCanvas(stage: stage)
+                    .overlay { if inside { lookArea } }
                     .overlay(alignment: .topLeading) {
-                        Text("Ziehen dreht, zwei Finger verschieben, Spreizen zoomt.")
+                        Text(inside ? "Ziehen im Bild: umsehen. Knüppel unten links: gehen."
+                                    : "Ziehen dreht, zwei Finger verschieben, Spreizen zoomt.")
                             .font(.caption).padding(6)
                             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 6))
                             .padding(8)
                     }
-                controls(model)
+                    .overlay(alignment: .bottomLeading) {
+                        if inside { WalkStick(value: $stick).padding(16) }
+                    }
+                Picker("Ansicht", selection: Binding(get: { inside }, set: { $0 ? enter() : leave() })) {
+                    Text("Von außen").tag(false)
+                    Text("Innen durchgehen").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .padding([.horizontal, .top])
+                if inside { insideControls } else { controls(model) }
             }
         }
         .navigationTitle("3D-Ansicht")
@@ -40,6 +60,85 @@ struct House3DView: View {
         .onChange(of: showUpper) { _, _ in applyVisibility() }
         .onChange(of: month) { _, _ in applySun() }
         .onChange(of: hour) { _, _ in applySun() }
+        .onReceive(tick) { _ in walk() }
+    }
+
+    // MARK: Innen durchgehen
+
+    private var levels: [Int] { Set((variant.rooms ?? []).map(\.floor)).sorted() }
+
+    private func space(_ index: Int) -> WalkSpace? {
+        guard levels.indices.contains(index) else { return nil }
+        let floor = levels[index]
+        return WalkSpace(rooms: variant.planRooms(floor: floor), openings: (variant.openings ?? []).filter { $0.floor == floor }.map(\.spec))
+    }
+
+    private func enter() {
+        guard let floor = levels.first, let start = WalkSpace.start(in: variant.planRooms(floor: floor)) else { return }
+        (position, level, yaw, pitch, stick) = (start.point, 0, start.yaw, 0, .zero)
+        inside = true
+        stage.setVisible(upper: true, roof: true)
+        stage.enterInterior()
+        placeCamera()
+    }
+
+    private func leave() {
+        inside = false
+        stick = .zero
+        stage.exitInterior()
+        applyVisibility()
+    }
+
+    private func jump(to room: PlanRoom, level index: Int) {
+        (position, level) = (CGPoint(x: room.rect.midX, y: room.rect.midY), index)
+        yaw = room.rect.width > room.rect.height ? -.pi / 2 : 0
+        pitch = 0
+        placeCamera()
+    }
+
+    private func placeCamera() {
+        stage.setWalk(position: position, height: Double(level) * HouseModel3D.storeyHeight + WalkSpace.eyeHeight, yaw: yaw, pitch: pitch)
+    }
+
+    private func walk() {
+        guard inside, stick != .zero, let space = space(level) else { return }
+        position = space.step(from: position, by: WalkSpace.motion(yaw: yaw, stick: stick, seconds: 1.0 / 30))
+        placeCamera()
+    }
+
+    /// Ziehen im Bild dreht den Blick.
+    private var lookArea: some View {
+        Color.clear.contentShape(Rectangle()).gesture(
+            DragGesture(minimumDistance: 1)
+                .onChanged { drag in
+                    let start = lookStart ?? (yaw, pitch)
+                    lookStart = start
+                    yaw = start.yaw + Double(drag.translation.width) * 0.006
+                    pitch = min(1.1, max(-1.1, start.pitch + Double(drag.translation.height) * 0.006))
+                    placeCamera()
+                }
+                .onEnded { _ in lookStart = nil }
+        )
+    }
+
+    private var insideControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Menu {
+                ForEach(Array(levels.enumerated()), id: \.offset) { index, floor in
+                    Section(floor == 0 ? "Erdgeschoss" : "Obergeschoss") {
+                        ForEach(variant.planRooms(floor: floor), id: \.key) { room in
+                            Button(room.name) { jump(to: room, level: index) }
+                        }
+                    }
+                }
+            } label: {
+                Label("In einen Raum springen", systemImage: "figure.walk").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            Text("Durch Türen und Durchgänge geht ihr einfach hindurch. Ins andere Geschoss kommt ihr über „In einen Raum springen“. Möbel und Treppe sind noch nicht zu sehen.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding()
     }
 
     private func controls(_ model: HouseModel3D) -> some View {
@@ -117,6 +216,8 @@ final class House3DStage {
     private let cameraNode = SCNNode()
     private let sunNode = SCNNode()
     private let ambientNode = SCNNode()
+    /// Schwaches Licht an der Kamera, damit Räume ohne Sonne nicht schwarz sind.
+    private let headLight = SCNNode()
     private var home: (position: SCNVector3, target: SCNVector3) = (SCNVector3Zero, SCNVector3Zero)
     weak var view: SCNView?
 
@@ -131,6 +232,13 @@ final class House3DStage {
         camera.fieldOfView = 50
         cameraNode.camera = camera
         scene.rootNode.addChildNode(cameraNode)
+        let head = SCNLight()
+        head.type = .omni
+        head.intensity = 0
+        head.attenuationStartDistance = 2
+        head.attenuationEndDistance = 12
+        headLight.light = head
+        cameraNode.addChildNode(headLight)
         let sun = SCNLight()
         sun.type = .directional
         sun.castsShadow = true
@@ -173,6 +281,26 @@ final class House3DStage {
         cameraNode.look(at: home.target)
         view?.pointOfView = cameraNode
         view?.defaultCameraController.target = home.target
+    }
+
+    /// Wechselt zur Sicht aus Augenhöhe; die Finger steuern dann die App, nicht SceneKit.
+    func enterInterior() {
+        view?.allowsCameraControl = false
+        cameraNode.camera?.fieldOfView = 75
+        view?.pointOfView = cameraNode
+        headLight.light?.intensity = 350
+    }
+
+    func exitInterior() {
+        cameraNode.camera?.fieldOfView = 50
+        headLight.light?.intensity = 0
+        view?.allowsCameraControl = true
+        resetCamera()
+    }
+
+    func setWalk(position: CGPoint, height: Double, yaw: Double, pitch: Double) {
+        cameraNode.position = SCNVector3(Float(position.x), Float(height), Float(position.y))
+        cameraNode.eulerAngles = SCNVector3(Float(-pitch), Float(-yaw), 0)
     }
 
     func setVisible(upper: Bool, roof: Bool) {
@@ -287,4 +415,33 @@ private struct House3DCanvas: UIViewRepresentable {
     }
 
     func updateUIView(_ view: SCNView, context: Context) {}
+}
+
+/// Steuerknüppel zum Gehen: nach oben = vorwärts, seitlich = seitwärts.
+private struct WalkStick: View {
+    @Binding var value: CGVector
+    private let radius: CGFloat = 48
+
+    var body: some View {
+        Circle()
+            .fill(.thinMaterial)
+            .frame(width: radius * 2, height: radius * 2)
+            .overlay {
+                Circle().fill(Color.accentColor.opacity(0.8)).frame(width: 40, height: 40)
+                    .offset(x: value.dx * (radius - 20), y: -value.dy * (radius - 20))
+            }
+            .overlay { Image(systemName: "figure.walk").foregroundStyle(.white).allowsHitTesting(false)
+                .offset(x: value.dx * (radius - 20), y: -value.dy * (radius - 20)) }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        var dx = (drag.location.x - radius) / radius, dy = -(drag.location.y - radius) / radius
+                        let length = max(1, (dx * dx + dy * dy).squareRoot())
+                        (dx, dy) = (dx / length, dy / length)
+                        value = CGVector(dx: dx, dy: dy)
+                    }
+                    .onEnded { _ in value = .zero }
+            )
+            .accessibilityLabel("Gehen")
+    }
 }
