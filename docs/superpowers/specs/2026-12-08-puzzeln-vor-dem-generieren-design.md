@@ -106,7 +106,7 @@ Henning hat das Wie mir überlassen; gewählt ist Ansatz 2.
   Lässt sich der Umriss so nicht abbilden (mehr als zwei Aussparungen, Loch in der Mitte), wird
   die nächstliegende erlaubte Form genommen und das im Vorschlag gesagt. Die Skizze wird auf die Hülle skaliert und dient dem Rechner als Vorlage, an
   der er nah bleibt (dieselbe Technik wie beim Weiterentwickeln); die Nachbarschaften gelten hier
-  als Pflicht. Geht das nicht auf, erscheint der Vorschlag wie andere gescheiterte Ideen mit Grund.
+  als Pflicht. Geht das nicht auf, folgt ein zweiter Versuch, in dem die Nachbarschaften nur Wunsch sind; der Vorschlag sagt dann, dass nicht alle zu halten waren. Scheitert auch der, erscheint der Vorschlag wie andere gescheiterte Ideen mit Grund.
 - **Freie Ideen:** wie bisher von der KI, mindestens zwei. Sie dürfen spiegeln, drehen und die
   Hausform ändern; die Nachbarschaften sind für sie starke Wünsche.
 - Die Größenstufen kommen als angepasste Zielflächen im Programm der Anfrage an.
