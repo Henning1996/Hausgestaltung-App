@@ -325,6 +325,8 @@ final class Room {
     var floor: Int = 0
     /// Verknüpfung zum Programmraum (`ProgramRoom.roomID`), falls aus der Planungs-Engine.
     var programID: String? = nil
+    /// Gesperrt: Der Editor ändert Lage und Größe nicht.
+    var isLocked: Bool = false
     var variant: Variant?
 
     init(name: String, type: RoomType, x: Double, y: Double, width: Double, depth: Double, floor: Int = 0) {
@@ -395,6 +397,8 @@ final class OutdoorArea {
     var depth: Double = 5
     /// Eigener Preis; `nil` = Platzhalter-Richtwert der Art.
     var costPerSquareMeter: Double?
+    /// Gesperrt: Der Editor ändert Lage und Größe nicht.
+    var isLocked: Bool = false
     var variant: Variant?
 
     init(name: String, kind: OutdoorKind, x: Double, y: Double, width: Double, depth: Double) {
