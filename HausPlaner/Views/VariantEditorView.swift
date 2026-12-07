@@ -2,15 +2,19 @@ import UIKit
 import SwiftData
 import SwiftUI
 
-/// Editor für eine Variante: Grundstück, Außenflächen und Räume in 2D.
+/// Editor für einen Entwurf: Grundstück, Garten und Haus in einem Bild.
 struct VariantEditorView: View {
     @Environment(\.modelContext) private var context
     @Bindable var project: Project
     @Bindable var variant: Variant
 
+    @State private var editor: PlanEditor?
     @State private var floor = 0
     @State private var pointsPerMeter: CGFloat = 24
     @State private var zoomBase: CGFloat = 24
+    @State private var viewport: CGSize = .zero
+    @State private var didFit = false
+    @State private var scrollPosition = ScrollPosition()
     @State private var editingRoom: Room?
     @State private var editingArea: OutdoorArea?
     @State private var showAI = false
@@ -29,7 +33,12 @@ struct VariantEditorView: View {
     @State private var confirmRegenerate = false
     @State private var askRename = false
     @State private var renameText = ""
+    @State private var notice: String?
     @AppStorage("showFurniture") private var showFurniture = true
+
+    /// Rand um das Grundstück im Bild (Punkte).
+    private static let pad: CGFloat = 40
+    private static let zoomRange: ClosedRange<CGFloat> = 6...120
 
     var body: some View {
         VStack(spacing: 0) {
@@ -48,34 +57,55 @@ struct VariantEditorView: View {
                 withoutWindow: plannerHints.withoutWindow,
                 detached: variant.detachedOpenings(floor: floor).count))
             editBar
-            ScrollView([.horizontal, .vertical]) {
-                FloorPlanCanvas(
-                    project: project,
-                    variant: variant,
-                    floor: floor,
-                    pointsPerMeter: pointsPerMeter,
-                    onSelectRoom: { editingRoom = $0 },
-                    onSelectArea: { editingArea = $0 },
-                    flaggedRoomIDs: flaggedIDs,
-                    mode: mode,
-                    showFurniture: showFurniture,
-                    onSelectOpening: { editingOpening = $0 },
-                    onTapWall: addOpening
-                )
-                .padding(max(24, FloorPlanCanvas.wallOutset * pointsPerMeter + 8))
-            }
-            // Oben links beginnen, auch wenn die Hinweisleiste nach dem ersten Layout erscheint.
-            .defaultScrollAnchor(.topLeading)
-            .background(Color(.secondarySystemBackground))
-            .simultaneousGesture(
-                MagnifyGesture()
-                    .onChanged { value in
-                        pointsPerMeter = min(max(zoomBase * value.magnification, 6), 120)
+            GeometryReader { geo in
+                ScrollView([.horizontal, .vertical]) {
+                    if let editor {
+                        FloorPlanCanvas(
+                            editor: editor,
+                            floor: floor,
+                            pointsPerMeter: pointsPerMeter,
+                            flaggedRoomIDs: flaggedIDs,
+                            mode: mode,
+                            showFurniture: showFurniture,
+                            onSelectOpening: { opening in
+                                editor.begin()
+                                editingOpening = opening
+                            }
+                        )
+                        .padding(Self.pad)
+                        // Kleiner als der Bildschirm: mittig zeigen.
+                        .frame(minWidth: geo.size.width, minHeight: geo.size.height)
                     }
-                    .onEnded { _ in zoomBase = pointsPerMeter }
-            )
+                }
+                .scrollPosition($scrollPosition)
+                .defaultScrollAnchor(.topLeading)
+                .background(Color(.secondarySystemBackground))
+                .simultaneousGesture(
+                    MagnifyGesture()
+                        .onChanged { value in
+                            pointsPerMeter = min(max(zoomBase * value.magnification, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
+                        }
+                        .onEnded { _ in zoomBase = pointsPerMeter }
+                )
+                .overlay(alignment: .topLeading) { undoControls }
+                .overlay(alignment: .topTrailing) { zoomControls }
+                .overlay(alignment: .bottom) { noticeBanner }
+                .onAppear {
+                    viewport = geo.size
+                    if !didFit {
+                        didFit = true
+                        showPlot()
+                    }
+                }
+                .onChange(of: geo.size) { _, new in viewport = new }
+            }
 
-            actionBar
+            if let editor, let selection = editor.selection, mode == .rooms {
+                SelectionBar(editor: editor, selection: selection,
+                             onMore: { openInspector(selection) }, onNotice: show)
+            } else {
+                actionBar
+            }
             CostBar(project: project, variant: variant)
         }
         .navigationTitle(variant.name)
@@ -105,20 +135,25 @@ struct VariantEditorView: View {
             Button("Abbrechen", role: .cancel) {}
         }
         .confirmationDialog("Türen & Fenster neu setzen", isPresented: $confirmRegenerate, titleVisibility: .visible) {
-            Button("Neu setzen", role: .destructive) { regenerateOpenings() }
+            Button("Neu setzen", role: .destructive) { editor?.regenerateOpenings() }
         } message: {
             Text("Ersetzt alle Türen und Fenster dieses Grundrisses.")
         }
-        .sheet(item: $editingOpening) { opening in
+        .sheet(item: $editingOpening, onDismiss: { editor?.end() }) { opening in
             OpeningInspector(opening: opening, walls: WallBuilder.walls(rooms: variant.planRooms(floor: opening.floor)))
         }
         .onAppear {
+            if editor == nil { editor = PlanEditor(project: project, variant: variant, context: context) }
             generateOpeningsIfNeeded()
             updateHints()
         }
-        .onChange(of: floor) { _, _ in updateHints() }
-        .sheet(item: $editingRoom) { RoomInspector(room: $0) }
-        .sheet(item: $editingArea) { OutdoorInspector(area: $0) }
+        .onChange(of: floor) { _, _ in
+            editor?.selection = nil
+            updateHints()
+        }
+        .onChange(of: mode) { _, _ in editor?.selection = nil }
+        .sheet(item: $editingRoom, onDismiss: { editor?.end() }) { RoomInspector(room: $0) }
+        .sheet(item: $editingArea, onDismiss: { editor?.end() }) { OutdoorInspector(area: $0) }
         .onChange(of: roomFingerprint) { _, _ in
             clearCheck()
             updateHints()
@@ -144,8 +179,112 @@ struct VariantEditorView: View {
         .sheet(isPresented: $showAI, onDismiss: {
             generateOpeningsIfNeeded()
             updateHints()
+            editor?.end()
         }) {
             AIExchangeView(project: project, variant: variant)
+        }
+    }
+
+    // MARK: Zoom
+
+    /// Ganzes Grundstück zeigen.
+    private func showPlot() {
+        guard viewport.width > 0, project.plotWidth > 0, project.plotDepth > 0 else { return }
+        let fit = min((viewport.width - 2 * Self.pad) / project.plotWidth, (viewport.height - 2 * Self.pad) / project.plotDepth)
+        setZoom(fit)
+        scrollPosition.scrollTo(point: .zero)
+    }
+
+    /// Nah ans Haus: Grundriss mit Türen, Fenstern und Möbeln.
+    private func showHouse() {
+        let rects = (variant.rooms ?? []).filter { $0.floor == floor }.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.depth) }
+        guard viewport.width > 0, let house = HouseEditing.bounds(rects)?.insetBy(dx: -1.5, dy: -1.5) else { return showPlot() }
+        setZoom(min(viewport.width / house.width, viewport.height / house.height))
+        let scale = pointsPerMeter
+        // Ist das Bild schmaler als der Bildschirm, steht es mittig – das zählt beim Rollen mit.
+        let slackX = max(0, viewport.width - (project.plotWidth * scale + 2 * Self.pad)) / 2
+        let slackY = max(0, viewport.height - (project.plotDepth * scale + 2 * Self.pad)) / 2
+        let target = CGPoint(x: max(0, slackX + Self.pad + house.midX * scale - viewport.width / 2),
+                             y: max(0, slackY + Self.pad + house.midY * scale - viewport.height / 2))
+        DispatchQueue.main.async { scrollPosition.scrollTo(point: target) }
+    }
+
+    private func setZoom(_ value: CGFloat) {
+        pointsPerMeter = min(max(value, Self.zoomRange.lowerBound), Self.zoomRange.upperBound)
+        zoomBase = pointsPerMeter
+    }
+
+    private var zoomControls: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            HStack(spacing: 0) {
+                Button("Grundstück") { showPlot() }
+                    .padding(.horizontal, 10).frame(height: 32)
+                Divider().frame(height: 18)
+                Button("Haus") { showHouse() }
+                    .padding(.horizontal, 10).frame(height: 32)
+            }
+            .font(.footnote.weight(.semibold))
+            .background(.regularMaterial, in: Capsule())
+            HStack(spacing: 0) {
+                Button { setZoom(pointsPerMeter / 1.3) } label: {
+                    Image(systemName: "minus").frame(width: 36, height: 32)
+                }
+                .accessibilityLabel("Kleiner")
+                Divider().frame(height: 18)
+                Button { setZoom(pointsPerMeter * 1.3) } label: {
+                    Image(systemName: "plus").frame(width: 36, height: 32)
+                }
+                .accessibilityLabel("Größer")
+            }
+            .background(.regularMaterial, in: Capsule())
+        }
+        .padding(8)
+    }
+
+    private var undoControls: some View {
+        HStack(spacing: 0) {
+            Button { editor?.undo() } label: {
+                Image(systemName: "arrow.uturn.backward").frame(width: 40, height: 32)
+            }
+            .disabled(!(editor?.undoStack.canUndo ?? false))
+            .accessibilityLabel("Rückgängig")
+            Divider().frame(height: 18)
+            Button { editor?.redo() } label: {
+                Image(systemName: "arrow.uturn.forward").frame(width: 40, height: 32)
+            }
+            .disabled(!(editor?.undoStack.canRedo ?? false))
+            .accessibilityLabel("Wiederholen")
+        }
+        .background(.regularMaterial, in: Capsule())
+        .padding(8)
+    }
+
+    @ViewBuilder
+    private var noticeBanner: some View {
+        if let notice {
+            Text(notice)
+                .font(.footnote)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.bottom, 10)
+                .transition(.opacity)
+        }
+    }
+
+    /// Kurzer Hinweis unten im Bild, verschwindet von selbst.
+    private func show(_ text: String) {
+        withAnimation { notice = text }
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if notice == text { withAnimation { notice = nil } }
+        }
+    }
+
+    private func openInspector(_ selection: PlanSelection) {
+        editor?.begin()
+        switch selection {
+        case .room(let room): editingRoom = room
+        case .area(let area): editingArea = area
         }
     }
 
@@ -172,15 +311,16 @@ struct VariantEditorView: View {
     private var editBar: some View {
         VStack(spacing: 4) {
             Picker("Bearbeiten", selection: $mode) {
-                Text("Räume").tag(PlanEditMode.rooms)
+                Text("Räume & Garten").tag(PlanEditMode.rooms)
                 Text("Türen & Fenster").tag(PlanEditMode.openings)
             }
             .pickerStyle(.segmented)
             Text(mode == .rooms
-                 ? "Antippen zum Ändern, ziehen zum Verschieben."
+                 ? "Wand ziehen ändert die Größe. Raum gedrückt halten und ziehen tauscht. Antippen zeigt mehr."
                  : "Wand antippen für eine neue Tür oder ein neues Fenster.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
         }
         .padding(.horizontal)
         .padding(.vertical, 6)
@@ -212,7 +352,10 @@ struct VariantEditorView: View {
             }
             .accessibilityValue(showFurniture ? "an" : "aus")
             Menu {
-                Button("Mit KI ändern", systemImage: "sparkles") { showAI = true }
+                Button("Mit KI ändern", systemImage: "sparkles") {
+                    editor?.begin()
+                    showAI = true
+                }
                 Button("Türen & Fenster neu setzen", systemImage: "door.left.hand.open") {
                     confirmRegenerate = true
                 }
@@ -245,22 +388,9 @@ struct VariantEditorView: View {
 
     private func generateOpeningsIfNeeded() {
         if !(variant.rooms ?? []).isEmpty && !variant.openingsGenerated {
-            regenerateOpenings()
+            variant.regenerateOpenings(project: project, context: context)
+            try? context.save()
         }
-    }
-
-    private func regenerateOpenings() {
-        variant.regenerateOpenings(project: project, context: context)
-        try? context.save()
-    }
-
-    private func addOpening(at point: CGPoint) {
-        let walls = WallBuilder.walls(rooms: variant.planRooms(floor: floor))
-        let existing = (variant.openings ?? []).filter { $0.floor == floor }.map(\.spec)
-        guard let spec = OpeningEditing.newOpening(at: point, walls: walls, existing: existing) else { return }
-        let opening = Opening(spec: spec, floor: floor)
-        context.insert(opening)
-        variant.openings?.append(opening)
     }
 
     private func clearCheck() {
@@ -331,17 +461,128 @@ struct VariantEditorView: View {
     }
 
     private func addRoom(_ type: RoomType) {
-        let room = Room(name: type.label, type: type, x: project.plotWidth / 2 - 2, y: project.plotDepth / 2 - 2, width: 4, depth: 4, floor: floor)
-        context.insert(room)
-        variant.rooms?.append(room)
-        editingRoom = room
+        mode = .rooms
+        editor?.addRoom(type, floor: floor)
     }
 
     private func addArea(_ kind: OutdoorKind) {
-        let area = OutdoorArea(name: kind.label, kind: kind, x: 1, y: 1, width: 5, depth: 5)
-        context.insert(area)
-        variant.outdoorAreas?.append(area)
-        editingArea = area
+        mode = .rooms
+        editor?.addArea(kind)
+    }
+}
+
+/// Leiste zum ausgewählten Raum oder zur ausgewählten Fläche: Name, Maße, Art, Sperren, Teilen, Löschen.
+private struct SelectionBar: View {
+    let editor: PlanEditor
+    let selection: PlanSelection
+    var onMore: () -> Void
+    var onNotice: (String) -> Void
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.subheadline.bold()).lineLimit(1)
+                Text(detail).font(.footnote).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                Button { editor.selection = nil } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .accessibilityLabel("Auswahl aufheben")
+            }
+            .padding(.horizontal)
+            HStack(alignment: .top, spacing: 0) {
+                typeMenu
+                Button { toggleLock() } label: { label(isLocked ? "Entsperren" : "Sperren", isLocked ? "lock.fill" : "lock.open") }
+                if case .room(let room) = selection {
+                    Button {
+                        if !editor.split(room) {
+                            onNotice(room.isLocked ? "Der Raum ist gesperrt." : "Zum Teilen ist der Raum zu klein.")
+                        }
+                    } label: { label("Teilen", "rectangle.split.2x1") }
+                }
+                Button(role: .destructive) { delete() } label: { label("Löschen", "trash") }
+                Button(action: onMore) { label("Mehr", "ellipsis.circle") }
+            }
+        }
+        .padding(.vertical, 6)
+        .background(.bar)
+    }
+
+    private var title: String {
+        switch selection {
+        case .room(let room): room.name
+        case .area(let area): area.name
+        }
+    }
+
+    private var detail: String {
+        switch selection {
+        case .room(let room): "\(PlanFormat.size(room.width, room.depth)) · \(PromptBuilder.format(room.area)) m²"
+        case .area(let area): "\(PlanFormat.size(area.width, area.depth)) · \(PromptBuilder.format(area.area)) m²"
+        }
+    }
+
+    private var isLocked: Bool {
+        switch selection {
+        case .room(let room): room.isLocked
+        case .area(let area): area.isLocked
+        }
+    }
+
+    private func toggleLock() {
+        editor.begin()
+        switch selection {
+        case .room(let room): room.isLocked.toggle()
+        case .area(let area): area.isLocked.toggle()
+        }
+        editor.end()
+        if isLocked { onNotice("Gesperrt: Lage und Größe bleiben, wie sie sind.") }
+    }
+
+    private func delete() {
+        switch selection {
+        case .room(let room): editor.delete(room)
+        case .area(let area): editor.delete(area)
+        }
+    }
+
+    @ViewBuilder
+    private var typeMenu: some View {
+        Menu {
+            switch selection {
+            case .room(let room):
+                ForEach(RoomType.allCases) { type in
+                    Button(type.label) {
+                        editor.begin()
+                        // Trägt der Raum noch den Namen seiner Art, wandert der Name mit.
+                        if room.name == room.type.label { room.name = type.label }
+                        room.type = type
+                        editor.end()
+                    }
+                }
+            case .area(let area):
+                ForEach(OutdoorKind.allCases) { kind in
+                    Button(kind.label) {
+                        editor.begin()
+                        if area.name == area.kind.label { area.name = kind.label }
+                        area.kind = kind
+                        editor.end()
+                    }
+                }
+            }
+        } label: {
+            label("Art", "tag")
+        }
+    }
+
+    private func label(_ title: String, _ symbol: String) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: symbol).font(.system(size: 20)).frame(height: 22)
+            Text(title).font(.caption2)
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 
