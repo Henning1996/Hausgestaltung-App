@@ -228,6 +228,9 @@ def outdoor_prompt(brief: OutdoorBrief, program: RoomProgram) -> str:
         side = _side_of(carport, program.envelope)
         if side is not None:
             data["carportSeite"] = facing(side, program.plot.north_degrees).value
+    if not brief.free_placement:
+        sides = garden_sides(program, program.envelope, brief)
+        data["gartenSeiten"] = [facing(s, program.plot.north_degrees).value for s in sides]
     end = driveway_end(brief, program)
     if end is not None:
         data["einfahrtAmGrundstuecksrand"] = facing(end, program.plot.north_degrees).value
@@ -415,6 +418,37 @@ def garden_sides(program: RoomProgram, house: Rect, brief: OutdoorBrief) -> list
     if good:
         return good
     return [s for s in EnvSide if s != brief.street_side]
+
+
+def with_garden_side(resolved: ResolvedConcept, brief: OutdoorBrief | None) -> ResolvedConcept:
+    """Weicher Wunsch an den Rechenkern: Wohnen, Essen (und mit Küchenblick die Küche) liegen an der
+    echten Gartenseite. Feste Wünsche bleiben; bei freier Hauslage prüft erst die Verschiebung."""
+    if brief is None or brief.free_placement:
+        return resolved
+    sides = garden_sides(resolved.program, resolved.envelope, brief)
+    best = max(
+        sides,
+        key=lambda s: (
+            brief.sun == facing(s, resolved.program.plot.north_degrees),
+            _SUN_WEIGHT[facing(s, resolved.program.plot.north_degrees)],
+            -list(EnvSide).index(s),
+        ),
+    )
+    wanted = {RoomType.LIVING, RoomType.DINING, *([RoomType.KITCHEN] if brief.kitchen_view else [])}
+    first: dict[RoomType, str] = {}
+    for room in resolved.program.rooms:
+        if room.storey == 0 and room.type in wanted:
+            first.setdefault(room.type, room.id)
+    facade = list(resolved.facade)
+    for room_id in first.values():
+        if any(f.room_id == room_id and f.priority == Priority.REQUIRED for f in facade):
+            continue  # eine feste Vorgabe entscheidet; kein zweiter Wunsch daneben
+        facade = [f for f in facade if not (
+            f.room_id == room_id and f.priority == Priority.PREFERRED and f.side not in sides
+        )]
+        if not any(f.room_id == room_id and f.side in sides for f in facade):
+            facade.append(FacadeRule(room_id, best, Priority.PREFERRED))
+    return replace(resolved, facade=facade)
 
 
 def _touching_side(rect: Rect, rooms: list[PlacedRoom]) -> EnvSide | None:

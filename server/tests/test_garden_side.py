@@ -1,8 +1,10 @@
 """Gartenseite: nur, wo wirklich Garten liegt (ab 5 m Tiefe, ohne Carport und Einfahrt)."""
 
 from hausplaner.engine.compass import EnvSide
-from hausplaner.model.schema import Layout, Plot, Rect, RoomProgram
-from hausplaner.site.outdoor import OutdoorBrief, garden_sides
+from hausplaner.engine.concept import Concept, ResolvedConcept
+from hausplaner.engine.solver import FacadeRule
+from hausplaner.model.schema import Layout, Plot, Priority, Rect, RoomProgram
+from hausplaner.site.outdoor import OutdoorBrief, garden_sides, with_garden_side
 from hausplaner.site.wishes import Wish, WishKind, check_wishes
 from tests.test_outdoor import room
 
@@ -60,3 +62,44 @@ def test_garden_view_wish_needs_a_real_garden_side():
     result = check_wishes([wish], prog(), layout, BRIEF, None)[0]
     assert result.met is False
     assert result.reason == "Schaut nur auf den schmalen Streifen zur Grenze, nicht in den Garten: Küche."
+
+
+def _resolved(facade: list[FacadeRule]) -> ResolvedConcept:
+    program = RoomProgram(
+        schema_version="1.0", plot=Plot(width_mm=20000, depth_mm=30000),
+        envelope=house(2000, 3000),
+        rooms=[
+            {"id": "wohnen", "name": "Wohnen", "type": "living", "targetAreaM2": 30},
+            {"id": "kueche", "name": "Küche", "type": "kitchen", "targetAreaM2": 12},
+        ],
+    )
+    concept = Concept(title="A", idea="", envelope_width_mm=10000, envelope_depth_mm=10000)
+    return ResolvedConcept(concept, program, program.envelope, [], facade)
+
+
+def test_living_gets_a_wish_for_the_garden_side():
+    # Haus 3 m vor der hinteren Grenze, rechts 8 m frei; die KI wünscht Wohnen nach hinten
+    resolved = _resolved([FacadeRule("wohnen", EnvSide.TOP, Priority.PREFERRED)])
+    out = with_garden_side(resolved, BRIEF)
+    rules = [(f.room_id, f.side, f.priority) for f in out.facade if f.room_id == "wohnen"]
+    assert rules == [("wohnen", EnvSide.RIGHT, Priority.PREFERRED)]
+
+
+def test_required_rules_and_free_placement_are_left_alone():
+    required = _resolved([FacadeRule("wohnen", EnvSide.TOP, Priority.REQUIRED)])
+    assert with_garden_side(required, BRIEF).facade == required.facade
+    resolved = _resolved([])
+    assert with_garden_side(resolved, BRIEF.model_copy(update={"free_placement": True})) is resolved
+    assert with_garden_side(resolved, None) is resolved
+
+
+def test_kitchen_only_with_kitchen_view():
+    resolved = _resolved([])
+    assert not [f for f in with_garden_side(resolved, BRIEF).facade if f.room_id == "kueche"]
+    seen = with_garden_side(resolved, BRIEF.model_copy(update={"kitchen_view": True}))
+    assert [f.side for f in seen.facade if f.room_id == "kueche"] == [EnvSide.RIGHT]
+
+
+def test_wish_already_on_a_garden_side_is_kept():
+    resolved = _resolved([FacadeRule("wohnen", EnvSide.RIGHT, Priority.PREFERRED)])
+    assert with_garden_side(resolved, BRIEF).facade == resolved.facade

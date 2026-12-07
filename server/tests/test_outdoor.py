@@ -211,6 +211,7 @@ def test_split_outdoor_removes_garden_keys():
 def test_prompt_names_wishes_and_street():
     text = outdoor_prompt(BRIEF.model_copy(update={"sun": Direction.W}), program())
     assert '"strasse":"S"' in text and "Pool" in text and '"lieblingsSonne":"W"' in text
+    assert '"gartenSeiten":[' in text
     assert "garage" not in text.split("Gartenelemente")[1].split("Ergänze")[0]
 
 
@@ -242,3 +243,10 @@ def test_pool_avoids_the_shade_behind_the_house():
     shade = Rect(x_mm=4000, y_mm=2000, width_mm=12000, depth_mm=6000)
     assert overlap_area_mm2(pool.rect, shade) == 0
     assert not any("Schatten" in n for n in site.outdoor.notes)
+
+
+def test_prompt_names_garden_sides_only_for_a_fixed_house():
+    # Haus 4..16 m, Grundstück 20 × 30 m, Straße S: links 4 m, rechts 4 m, hinten 8 m -> nur Norden
+    assert '"gartenSeiten":["N"]' in outdoor_prompt(BRIEF, program())
+    free = outdoor_prompt(BRIEF.model_copy(update={"free_placement": True}), program())
+    assert "gartenSeiten" not in free

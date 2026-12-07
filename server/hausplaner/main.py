@@ -84,6 +84,7 @@ from hausplaner.site.outdoor import (
     default_elements,
     open_parking_ids,
     with_carport_side,
+    with_garden_side,
     without_outside_carport,
     outdoor_prompt,
     parse_outdoor,
@@ -790,7 +791,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 )
             except ConceptError:
                 pass
-            return with_carport_side(item, req.outdoor)
+            return with_garden_side(with_carport_side(item, req.outdoor), req.outdoor)
 
         resolved = []
         for concept in concepts:
@@ -1024,7 +1025,9 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 SolveStatus.TIMEOUT, [], "Die Zeit für das Weiterentwickeln ist abgelaufen."
             )
         else:
-            resolved = with_carport_side(with_garage_corner(resolved, req.outdoor), req.outdoor)
+            resolved = with_garden_side(
+                with_carport_side(with_garage_corner(resolved, req.outdoor), req.outdoor), req.outdoor,
+            )
             affected = _affected_rooms(req, base, concept)
             # Wandert die Hülle (sie wird neu aufs Grundstück gesetzt), wandert das Vorlayout mit:
             # Verglichen wird die Lage im Haus, nicht auf dem Grundstück.
