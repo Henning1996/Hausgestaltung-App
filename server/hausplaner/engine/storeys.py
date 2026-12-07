@@ -1,9 +1,10 @@
 """Obergeschoss: wird nach dem Erdgeschoss in denselben Umriss geplant.
 Die Treppe liegt oben genau über der Treppe unten; die Räume oben füllen den Umriss."""
 
+import time
 from collections.abc import Mapping, Sequence
 
-from hausplaner.engine.solver import Candidate, SolveStatus, solve_filled
+from hausplaner.engine.solver import MIN_RUN_S, Candidate, SolveStatus, solve_filled
 from hausplaner.engine.validate import validate
 from hausplaner.model.schema import (
     Layout,
@@ -16,6 +17,10 @@ from hausplaner.model.schema import (
 # Die Räume oben werden höchstens so stark vergrößert bzw. verkleinert, damit sie den Umriss füllen.
 MAX_GROW = 1.5
 MIN_SHRINK = 0.9
+SHRUNK_NOTE = (
+    "Im Obergeschoss bleibt Platz frei: Mit größeren Räumen käme man nicht in jedes Zimmer, "
+    "ohne durch ein anderes zu gehen."
+)
 NO_STAIRS = (
     "Das Obergeschoss wurde nicht geplant: Im Raumprogramm fehlt eine Treppe in beiden Geschossen."
 )
@@ -114,31 +119,52 @@ def add_upper(
         )
         scale = MAX_GROW
 
-    rooms = []
-    for req in upper_reqs:
-        if req.id == stair_req.id:
-            rooms.append(req.model_copy(update={
-                "target_area_m2": stair.area_m2, "area_tolerance_pct": 0.0,
-                "min_width_mm": min(stair.width_mm, stair.depth_mm, req.min_width_mm),
-            }))
-        else:
-            rooms.append(req.model_copy(update={
-                "target_area_m2": round(req.target_area_m2 * scale, 2),
-                "area_tolerance_pct": max(req.area_tolerance_pct, 10.0),
-            }))
-    ids = {r.id for r in rooms}
-    sub = program.model_copy(update={
-        "envelope": bbox,
-        "rooms": rooms,
-        "relationships": [r for r in program.relationships if r.from_id in ids and r.to_id in ids],
-    })
     stair_rect = Rect(x_mm=stair.x_mm, y_mm=stair.y_mm, width_mm=stair.width_mm, depth_mm=stair.depth_mm)
-    result = solve_filled(
-        sub, candidates=1, grid_mm=grid_mm, time_limit_s=time_limit_s / 2,
-        fallback_s=time_limit_s, storey=1,
-        cutouts=holes, fixed={stair_req.id: stair_rect}, near=near,
-    )
-    if result.status != SolveStatus.OK or not result.candidates:
+
+    def attempt(factor: float, budget_s: float):
+        rooms = []
+        for req in upper_reqs:
+            if req.id == stair_req.id:
+                rooms.append(req.model_copy(update={
+                    "target_area_m2": stair.area_m2, "area_tolerance_pct": 0.0,
+                    "min_width_mm": min(stair.width_mm, stair.depth_mm, req.min_width_mm),
+                }))
+            else:
+                rooms.append(req.model_copy(update={
+                    "target_area_m2": round(req.target_area_m2 * factor, 2),
+                    "area_tolerance_pct": max(req.area_tolerance_pct, 10.0),
+                }))
+        ids = {r.id for r in rooms}
+        sub = program.model_copy(update={
+            "envelope": bbox,
+            "rooms": rooms,
+            "relationships": [r for r in program.relationships if r.from_id in ids and r.to_id in ids],
+        })
+        return solve_filled(
+            sub, candidates=1, grid_mm=grid_mm, time_limit_s=budget_s / 2,
+            fallback_s=budget_s, storey=1,
+            cutouts=holes, fixed={stair_req.id: stair_rect}, near=near,
+        )
+
+    # Zu groß gewordene Räume erreichen nicht alle Flur oder Treppe: dann schrittweise kleiner.
+    steps = [scale]
+    for step in ((scale + 1) / 2, 1.0):
+        if scale > 1 and step < steps[-1]:
+            steps.append(step)
+    started = time.monotonic()
+    result = None
+    for i, factor in enumerate(steps):
+        remaining = time_limit_s - (time.monotonic() - started)
+        if i > 0 and remaining < MIN_RUN_S:
+            break
+        result = attempt(factor, remaining)
+        if result.status == SolveStatus.OK and result.candidates:
+            if i > 0:
+                note = f"{note} {SHRUNK_NOTE}".strip()
+            break
+        if result.status != SolveStatus.INFEASIBLE:
+            break
+    if result is None or result.status != SolveStatus.OK or not result.candidates:
         return candidate, "Das Obergeschoss ließ sich über diesem Erdgeschoss nicht anordnen."
 
     merged = Layout(rooms=[*ground, *result.candidates[0].layout.rooms])

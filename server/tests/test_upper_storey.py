@@ -2,6 +2,8 @@
 
 import pytest
 
+from hausplaner.engine import storeys
+from hausplaner.engine.circulation import unreachable
 from hausplaner.engine.geometry import overlap_area_mm2
 from hausplaner.engine.solver import SolveStatus, solve
 from hausplaner.engine.storeys import add_upper, footprint
@@ -209,15 +211,14 @@ def test_solver_can_place_a_given_storey():
     assert {r.id for r in rooms} == {"treppe-og", "flur-og", "schlafen", "kind", "bad"}
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Bekannte Grenze der Laufwege: Das Erdgeschoss wird ohne Blick aufs Obergeschoss geplant. "
-    "Liegt die Treppe am Rand neben dem offenen Carport, kommen Flur, Schlafen, Kind und Bad "
-    "oben nicht alle an Flur oder Treppe – die auf die Fläche vergrößerten Räume passen dort nicht."
-))
-def test_no_upper_storey_above_open_parking():
+def _carport_program() -> RoomProgram:
     program = _program(envelope=(12000, 8000))
     rooms = [r.model_dump(by_alias=True) for r in program.rooms] + [_room("carport", "garage", 18, min_w=3000, tol=15)]
-    program = RoomProgram.model_validate({**program.model_dump(by_alias=True), "rooms": rooms})
+    return RoomProgram.model_validate({**program.model_dump(by_alias=True), "rooms": rooms})
+
+
+def test_no_upper_storey_above_open_parking():
+    program = _carport_program()
     result = solve(program, candidates=1, time_limit_s=10)
     assert result.status == SolveStatus.OK
     candidate, note = add_upper(program, result.candidates[0], time_limit_s=10, open_ids=["carport"])
@@ -226,3 +227,65 @@ def test_no_upper_storey_above_open_parking():
     assert upper, note
     assert all(overlap_area_mm2(r, carport) == 0 for r in upper)
     assert candidate.report.valid
+
+
+def test_upper_rooms_shrink_back_when_enlarged_rooms_cannot_be_reached():
+    program = _carport_program()
+    result = solve(program, candidates=1, time_limit_s=10)
+    assert result.status == SolveStatus.OK
+    candidate, note = add_upper(program, result.candidates[0], time_limit_s=10, open_ids=["carport"])
+    upper = [r for r in candidate.layout.rooms if r.storey == 1]
+    assert upper, note
+    assert unreachable(program, upper, 1) == []
+    assert candidate.report.valid
+    assert "Im Obergeschoss bleibt Platz frei" in note
+
+
+def test_upper_scale_ladder_is_not_used_when_full_scale_works():
+    program = _program()
+    result = solve(program, candidates=1, time_limit_s=10)
+    assert result.status == SolveStatus.OK
+    candidate, note = add_upper(program, result.candidates[0], time_limit_s=10)
+    assert note == ""
+    upper = [r for r in candidate.layout.rooms if r.storey == 1]
+    assert {r.id for r in upper} == {"treppe-og", "flur-og", "schlafen", "kind", "bad"}
+    assert candidate.report.valid
+
+
+def test_upper_scale_ladder_respects_time_budget(monkeypatch):
+    program = _carport_program()
+    result = solve(program, candidates=1, time_limit_s=10)
+    assert result.status == SolveStatus.OK
+    clock = [0.0]
+    calls = []
+
+    class _Infeasible:
+        status = SolveStatus.INFEASIBLE
+        candidates = []
+
+    def fake_solve_filled(sub, *, time_limit_s, fallback_s, **options):
+        calls.append((time_limit_s, fallback_s, max(r.target_area_m2 for r in sub.rooms)))
+        clock[0] += 4.0
+        return _Infeasible()
+
+    monkeypatch.setattr(storeys, "solve_filled", fake_solve_filled)
+    monkeypatch.setattr(storeys.time, "monotonic", lambda: clock[0])
+    candidate, note = add_upper(program, result.candidates[0], time_limit_s=10, open_ids=["carport"])
+    # Jeder Versuch bekommt nur die Restzeit: 10 s, dann 6 s, dann 2 s – nie mehr als insgesamt 10 s.
+    assert [c[1] for c in calls] == [10.0, 6.0, 2.0]
+    assert [c[0] for c in calls] == [5.0, 3.0, 1.0]
+    assert calls[0][2] > calls[1][2] > calls[2][2]
+    assert not [r for r in candidate.layout.rooms if r.storey == 1]
+    assert "nicht anordnen" in note
+
+    clock[0] = 0.0
+    calls.clear()
+
+    def slow(sub, *, time_limit_s, fallback_s, **options):
+        calls.append(fallback_s)
+        clock[0] += 9.99
+        return _Infeasible()
+
+    monkeypatch.setattr(storeys, "solve_filled", slow)
+    add_upper(program, result.candidates[0], time_limit_s=10, open_ids=["carport"])
+    assert len(calls) == 1  # danach bleiben weniger als MIN_RUN_S übrig
