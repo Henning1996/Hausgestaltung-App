@@ -25,7 +25,6 @@ struct IdeaCard: View {
         let current = IdeaStore.currentCandidate(of: idea)
         return VStack(alignment: .leading, spacing: 12) {
             Text(idea.title).font(.title3.bold())
-            Text(idea.idea).font(.subheadline).foregroundStyle(.secondary)
             if let current {
                 let flagged = Set(current.candidate.report.results.filter { $0.status == .fail }.flatMap(\.elementIds))
                 let shown = current.candidate.layout.hasUpperStorey ? storey : 0
@@ -48,6 +47,7 @@ struct IdeaCard: View {
                     LayoutPreview(layout: current.candidate.layout, envelope: current.envelope, program: program(plan, envelope: current.envelope),
                                   flaggedIDs: flagged, northDegrees: project.northDegrees, showHull: false, storey: shown)
                 }
+                Text(idea.idea).font(.subheadline).foregroundStyle(.secondary)
                 StreetNote(project: project)
                 let metrics = current.candidate.report.metrics
                 LabeledContent(current.candidate.layout.hasUpperStorey ? "Fläche beider Geschosse" : "Wohnfläche im Erdgeschoss",
@@ -87,6 +87,7 @@ struct IdeaCard: View {
                     .buttonStyle(.borderedProminent)
                 }
             } else {
+                Text(idea.idea).font(.subheadline).foregroundStyle(.secondary)
                 VStack(spacing: 8) {
                     Image(systemName: "xmark.circle").font(.largeTitle).foregroundStyle(.secondary)
                     Text("Dieser Vorschlag ließ sich nicht bauen.").font(.headline)
