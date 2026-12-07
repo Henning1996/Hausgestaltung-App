@@ -15,6 +15,16 @@ struct PlanPlot: Codable, Equatable {
     var northDegrees: Double
 }
 
+/// Grobe Skizze des Erdgeschosses für die Vorschläge: Kästchen in mm, x nach rechts, y nach unten.
+struct PlanSketch: Codable, Equatable {
+    var rooms: [PlanSketchRoom]
+}
+
+struct PlanSketchRoom: Codable, Equatable {
+    var id: String
+    var xMm, yMm, widthMm, depthMm: Int
+}
+
 struct PlanRoomRequirement: Codable, Equatable {
     var id: String
     var name: String

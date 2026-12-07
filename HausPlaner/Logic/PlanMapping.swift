@@ -28,11 +28,35 @@ enum PlanMapping {
         return "\(slug)-\(n)"
     }
 
+    /// Die Kästchen der Skizze (Eingangsraum plus alles Angedockte); leer, wenn nichts angedockt ist
+    /// oder es keinen Eingangsraum im Erdgeschoss gibt.
+    private static func sketchCells(for project: Project) -> [SketchCell] {
+        let ground = project.sortedProgramRooms.filter { $0.storey == 0 }
+        guard let root = ground.first(where: { $0.typeRaw == RoomType.hallway.rawValue }) else { return [] }
+        let infos = ground.map { SketchRoomInfo(id: $0.roomID, name: $0.name, type: $0.type, area: $0.targetArea) }
+        let sketch = SketchLogic.pruned(project.sketch, rooms: infos, rootID: root.roomID)
+        let cells = SketchLogic.cells(sketch, rooms: infos, rootID: root.roomID)
+        return cells.count > 1 ? cells : []
+    }
+
+    /// Die Skizze für die Vorschläge; `nil`, wenn nichts angedockt ist. Ursprung = kleinste x/y der Kästchen.
+    static func sketch(for project: Project) -> PlanSketch? {
+        let cells = sketchCells(for: project)
+        guard let minX = cells.map(\.x).min(), let minY = cells.map(\.y).min() else { return nil }
+        return PlanSketch(rooms: cells.map {
+            PlanSketchRoom(id: $0.roomID, xMm: $0.x - minX, yMm: $0.y - minY, widthMm: $0.width, depthMm: $0.depth)
+        })
+    }
+
     static func program(for project: Project) -> PlanProgram {
+        // Größenstufen gelten nur in der Anfrage und nur für Räume der Skizze.
+        let sketchRooms = Set(sketchCells(for: project).map(\.roomID))
+        let steps = project.sketch.sizeSteps
         var rooms = project.sortedProgramRooms.map {
             PlanRoomRequirement(
                 id: $0.roomID, name: $0.name, type: $0.typeRaw, storey: $0.storey,
-                targetAreaM2: $0.targetArea, areaTolerancePct: $0.tolerancePercent,
+                targetAreaM2: sketchRooms.contains($0.roomID) ? $0.targetArea * SketchLogic.factor(step: steps[$0.roomID] ?? 0) : $0.targetArea,
+                areaTolerancePct: $0.tolerancePercent,
                 minWidthMm: mm($0.minWidth), priority: $0.isRequired ? "required" : "preferred")
         }
         var relations = relationships(of: project)

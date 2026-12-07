@@ -101,6 +101,9 @@ final class Project {
     var proposalsOutdated: Bool = false
     /// Darf der Server das Haus auf dem Grundstück zur besten Lage rücken? Standard: Es bleibt, wo es gesetzt wurde.
     var houseFreePlacement: Bool = false
+    /// Grobe Skizze des Erdgeschosses (JSON, `Sketch`) und ob das Angebot dazu schon gezeigt wurde.
+    var sketchData: Data?
+    var sketchOfferSeen: Bool?
 
     /// Gespeicherte KI-Ideen (Phase 2b).
     @Relationship(deleteRule: .cascade, inverse: \IdeaRecord.project)

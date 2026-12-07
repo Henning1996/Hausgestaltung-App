@@ -14,8 +14,8 @@ final class IdeasModel {
         case loaded
     }
 
-    /// (Raumprogramm, Wünsche, Projektbrief) → Konzepte; im Test ersetzbar.
-    typealias Client = (PlanProgram, String, String) async throws -> PlanConceptsResponse
+    /// (Raumprogramm, Wünsche, Projektbrief, Skizze) → Konzepte; im Test ersetzbar.
+    typealias Client = (PlanProgram, String, String, PlanSketch?) async throws -> PlanConceptsResponse
 
     static let keyHint = "Den Schlüssel trägst du auf dem Server in /opt/hausplaner/.env ein."
 
@@ -35,7 +35,7 @@ final class IdeasModel {
         let brief = IdeaStore.briefText(for: project)
         let trimmedWishes = wishes.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            let response = try await client(program, trimmedWishes, brief)
+            let response = try await client(program, trimmedWishes, brief, PlanMapping.sketch(for: project))
             guard mine == generation, !Task.isCancelled else { return }
             usage = response.usage
             if response.results.isEmpty {

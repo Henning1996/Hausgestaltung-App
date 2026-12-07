@@ -1,4 +1,5 @@
 import XCTest
+import SwiftData
 @testable import HausPlaner
 
 final class SketchTests: XCTestCase {
@@ -201,5 +202,110 @@ final class SketchTests: XCTestCase {
             SketchDock(roomID: "b", parentID: "r", side: .top),
         ])
         XCTAssertEqual(SketchLogic.cells(sketch, rooms: rooms, rootID: "r").map(\.roomID), ["r", "a"])
+    }
+}
+
+// MARK: Speichern und Anfrage
+
+@MainActor
+final class SketchStorageTests: XCTestCase {
+    private func makeContext() throws -> ModelContext {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let container = try ModelContainer(
+            for: Project.self, Variant.self, Room.self, OutdoorArea.self, CostItem.self, ProgramRoom.self, ProgramRelation.self, Opening.self, IdeaRecord.self, IdeaStep.self,
+            configurations: config)
+        return ModelContext(container)
+    }
+
+    private func makeProject(_ context: ModelContext, rooms: [(String, RoomType, Double, Int)]) -> Project {
+        let project = Project(name: "P")
+        context.insert(project)
+        for (index, spec) in rooms.enumerated() {
+            let room = ProgramRoom(roomID: spec.0, name: spec.0, type: spec.1, targetArea: spec.2)
+            room.storey = spec.3
+            room.sortIndex = index
+            context.insert(room)
+            project.programRooms?.append(room)
+        }
+        return project
+    }
+
+    func testProjectSketchRoundTrip() throws {
+        let project = Project(name: "P")
+        XCTAssertNil(project.sketchData)
+        XCTAssertEqual(project.sketch, Sketch())
+        let sketch = Sketch(docks: [SketchDock(roomID: "a", parentID: "b", side: .left)], sizeSteps: ["a": 1])
+        project.sketch = sketch
+        XCTAssertNotNil(project.sketchData)
+        XCTAssertEqual(project.sketch, sketch)
+        XCTAssertNil(project.sketchOfferSeen)
+    }
+
+    func testBrokenSketchDataGivesEmptySketch() {
+        let project = Project(name: "P")
+        project.sketchData = Data("kaputt".utf8)
+        XCTAssertEqual(project.sketch, Sketch())
+    }
+
+    func testNoSketchWithoutDocksOrRoot() throws {
+        let context = try makeContext()
+        let project = makeProject(context, rooms: [("diele", .hallway, 9, 0), ("wohnen", .living, 20, 0)])
+        XCTAssertNil(PlanMapping.sketch(for: project))
+        let noRoot = makeProject(context, rooms: [("wohnen", .living, 20, 0)])
+        noRoot.sketch = Sketch(docks: [SketchDock(roomID: "wohnen", parentID: "diele", side: .right)])
+        XCTAssertNil(PlanMapping.sketch(for: noRoot))
+    }
+
+    func testSketchContainsRootAndDockedCells() throws {
+        let context = try makeContext()
+        let project = makeProject(context, rooms: [("diele", .hallway, 9, 0), ("wohnen", .living, 16, 0), ("bad", .bath, 6, 0)])
+        project.sketch = Sketch(docks: [SketchDock(roomID: "wohnen", parentID: "diele", side: .right)])
+        let sketch = try XCTUnwrap(PlanMapping.sketch(for: project))
+        XCTAssertEqual(sketch.rooms.map(\.id), ["diele", "wohnen"])
+        let diele = sketch.rooms[0], wohnen = sketch.rooms[1]
+        XCTAssertEqual(diele.xMm, 0); XCTAssertEqual(diele.yMm, 0)
+        XCTAssertEqual(diele.widthMm, 3000); XCTAssertEqual(diele.depthMm, 3000)
+        XCTAssertEqual(wohnen.xMm, 3000); XCTAssertEqual(wohnen.yMm, 0)
+        XCTAssertEqual(wohnen.widthMm, 4000); XCTAssertEqual(wohnen.depthMm, 4000)
+    }
+
+    func testSketchOriginIsSmallestCorner() throws {
+        let context = try makeContext()
+        let project = makeProject(context, rooms: [("diele", .hallway, 9, 0), ("wohnen", .living, 16, 0)])
+        project.sketch = Sketch(docks: [SketchDock(roomID: "wohnen", parentID: "diele", side: .left)])
+        let sketch = try XCTUnwrap(PlanMapping.sketch(for: project))
+        XCTAssertEqual(sketch.rooms.map(\.xMm), [4000, 0])
+        XCTAssertEqual(sketch.rooms.map(\.yMm), [0, 0])
+    }
+
+    func testUpperFloorRoomsAreNotInSketch() throws {
+        let context = try makeContext()
+        let project = makeProject(context, rooms: [("diele", .hallway, 9, 0), ("schlafen", .bedroom, 14, 1)])
+        project.sketch = Sketch(docks: [SketchDock(roomID: "schlafen", parentID: "diele", side: .right)])
+        XCTAssertNil(PlanMapping.sketch(for: project))
+    }
+
+    func testSizeStepScalesOnlyRequestAreas() throws {
+        let context = try makeContext()
+        let project = makeProject(context, rooms: [("diele", .hallway, 9, 0), ("wohnen", .living, 20, 0), ("bad", .bath, 6, 0)])
+        project.sketch = Sketch(
+            docks: [SketchDock(roomID: "wohnen", parentID: "diele", side: .right)],
+            sizeSteps: ["wohnen": 1, "bad": 1])
+        let program = PlanMapping.program(for: project)
+        let areas = Dictionary(uniqueKeysWithValues: program.rooms.map { ($0.id, $0.targetAreaM2) })
+        XCTAssertEqual(try XCTUnwrap(areas["wohnen"]), 25, accuracy: 0.0001)
+        XCTAssertEqual(areas["diele"], 9)
+        XCTAssertEqual(areas["bad"], 6, "nicht angedockt, bleibt unverändert")
+        XCTAssertEqual(project.sortedProgramRooms.first { $0.roomID == "wohnen" }?.targetArea, 20)
+    }
+
+    func testSmallStepShrinksArea() throws {
+        let context = try makeContext()
+        let project = makeProject(context, rooms: [("diele", .hallway, 10, 0), ("wohnen", .living, 20, 0)])
+        project.sketch = Sketch(docks: [SketchDock(roomID: "wohnen", parentID: "diele", side: .right)], sizeSteps: ["wohnen": -1, "diele": 1])
+        let program = PlanMapping.program(for: project)
+        let areas = Dictionary(uniqueKeysWithValues: program.rooms.map { ($0.id, $0.targetAreaM2) })
+        XCTAssertEqual(try XCTUnwrap(areas["wohnen"]), 16, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(areas["diele"]), 12.5, accuracy: 0.0001)
     }
 }

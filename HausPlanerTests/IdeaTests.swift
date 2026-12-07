@@ -132,6 +132,23 @@ final class IdeaTests: XCTestCase {
         }
     }
 
+    func testConceptsRequestEncodesSketchOnlyWhenPresent() throws {
+        let client = AIServerClient(config: AIServerConfig(info: ["HausPlanerServerURL": "https://x.test", "HausPlanerAppToken": "t"])!)
+        let program = PlanProgram(
+            plot: PlanPlot(widthMm: 20000, depthMm: 30000, northDegrees: 0), envelope: envelope, rooms: [], relationships: [])
+        let without = try client.makeConceptsRequest(program: program, count: 4, wishes: "", brief: "", provider: .standard)
+        let plain = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(without.httpBody)) as? [String: Any])
+        XCTAssertNil(plain["sketch"])
+        let sketch = PlanSketch(rooms: [PlanSketchRoom(id: "diele", xMm: 0, yMm: 0, widthMm: 3000, depthMm: 2500)])
+        let with = try client.makeConceptsRequest(program: program, count: 4, wishes: "", brief: "", provider: .standard, sketch: sketch)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(with.httpBody)) as? [String: Any])
+        let rooms = try XCTUnwrap((body["sketch"] as? [String: Any])?["rooms"] as? [[String: Any]])
+        XCTAssertEqual(rooms.count, 1)
+        XCTAssertEqual(rooms[0]["id"] as? String, "diele")
+        XCTAssertEqual(rooms[0]["widthMm"] as? Int, 3000)
+        XCTAssertEqual(rooms[0]["depthMm"] as? Int, 2500)
+    }
+
     func testUsageDisplayText() {
         XCTAssertEqual(PlanUsage(inputTokens: 1000, outputTokens: 234, provider: "p", model: "m").displayText, "Verbrauch: 1.234 Tokens")
         XCTAssertEqual(PlanUsage(inputTokens: 5, outputTokens: 7, provider: "p", model: "m").displayText, "Verbrauch: 12 Tokens")
@@ -284,11 +301,46 @@ final class IdeasModelTests: XCTestCase {
         return project
     }
 
+    func testGeneratePassesSketchToClient() async throws {
+        let context = try makeContext()
+        let project = makeProject(context)
+        let diele = ProgramRoom(roomID: "diele", name: "Diele", type: .hallway, targetArea: 9)
+        let wohnen = ProgramRoom(roomID: "wohnen", name: "Wohnen", type: .living, targetArea: 20)
+        for room in [diele, wohnen] { context.insert(room); project.programRooms?.append(room) }
+        project.sketch = Sketch(docks: [SketchDock(roomID: "wohnen", parentID: "diele", side: .right)])
+        var received: PlanSketch?
+        var areas: [String: Double] = [:]
+        let model = IdeasModel()
+        await model.generate(project: project, context: context) { program, _, _, sketch in
+            received = sketch
+            areas = Dictionary(uniqueKeysWithValues: program.rooms.map { ($0.id, $0.targetAreaM2) })
+            return PlanConceptsResponse(results: [self.result("A", feasible: true)], dropped: [], usage: self.usage())
+        }
+        XCTAssertEqual(received?.rooms.map(\.id), ["diele", "wohnen"])
+        XCTAssertEqual(areas["wohnen"], 20)
+    }
+
+    func testGenerateSendsNoSketchWithoutDocks() async throws {
+        let context = try makeContext()
+        let project = makeProject(context)
+        let diele = ProgramRoom(roomID: "diele", name: "Diele", type: .hallway, targetArea: 9)
+        context.insert(diele); project.programRooms?.append(diele)
+        var called = false
+        var received: PlanSketch?
+        let model = IdeasModel()
+        await model.generate(project: project, context: context) { _, _, _, sketch in
+            called = true; received = sketch
+            return PlanConceptsResponse(results: [self.result("A", feasible: true)], dropped: [], usage: self.usage())
+        }
+        XCTAssertTrue(called)
+        XCTAssertNil(received)
+    }
+
     func testGenerateStoresBatchAndShowsUsage() async throws {
         let context = try makeContext()
         let project = makeProject(context)
         let model = IdeasModel()
-        await model.generate(project: project, context: context) { _, _, _ in
+        await model.generate(project: project, context: context) { _, _, _, _ in
             PlanConceptsResponse(results: [self.result("A", feasible: true), self.result("B", feasible: true)], dropped: [], usage: self.usage())
         }
         XCTAssertEqual(model.state, .loaded)
@@ -300,7 +352,7 @@ final class IdeasModelTests: XCTestCase {
         let context = try makeContext()
         let project = makeProject(context)
         let model = IdeasModel()
-        await model.generate(project: project, context: context) { _, _, _ in
+        await model.generate(project: project, context: context) { _, _, _, _ in
             PlanConceptsResponse(results: [self.result("A", feasible: false)], dropped: [], usage: self.usage())
         }
         XCTAssertEqual(model.state, .loaded)
@@ -309,7 +361,7 @@ final class IdeasModelTests: XCTestCase {
 
         let empty = IdeasModel()
         let other = makeProject(context)
-        await empty.generate(project: other, context: context) { _, _, _ in
+        await empty.generate(project: other, context: context) { _, _, _, _ in
             PlanConceptsResponse(results: [], dropped: ["x"], usage: self.usage())
         }
         XCTAssertEqual(empty.state, .empty("Es kamen keine brauchbaren Vorschläge zurück."))
@@ -320,14 +372,14 @@ final class IdeasModelTests: XCTestCase {
         let context = try makeContext()
         let project = makeProject(context)
         let model = IdeasModel()
-        await model.generate(project: project, context: context) { _, _, _ in
+        await model.generate(project: project, context: context) { _, _, _, _ in
             throw AIServerError.server("Auf dem Server ist noch kein KI-API-Schlüssel hinterlegt.")
         }
         XCTAssertEqual(model.state, .failed(
             "Auf dem Server ist noch kein KI-API-Schlüssel hinterlegt.\nDen Schlüssel trägst du auf dem Server in /opt/hausplaner/.env ein."))
 
         let other = IdeasModel()
-        await other.generate(project: project, context: context) { _, _, _ in throw AIServerError.unreachable }
+        await other.generate(project: project, context: context) { _, _, _, _ in throw AIServerError.unreachable }
         XCTAssertEqual(other.state, .failed(AIServerError.unreachable.localizedDescription))
     }
 
@@ -337,7 +389,7 @@ final class IdeasModelTests: XCTestCase {
         let model = IdeasModel()
         let started = expectation(description: "gestartet")
         let task = Task { @MainActor in
-            await model.generate(project: project, context: context) { _, _, _ in
+            await model.generate(project: project, context: context) { _, _, _, _ in
                 started.fulfill()
                 try await Task.sleep(for: .milliseconds(200))
                 return PlanConceptsResponse(results: [self.result("A", feasible: true)], dropped: [], usage: self.usage())

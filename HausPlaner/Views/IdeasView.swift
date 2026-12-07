@@ -82,7 +82,7 @@ struct IdeasView: View {
 
     private func generate() {
         guard let config = AIServerConfig.current else {
-            task = Task { await model.generate(project: project, context: context) { _, _, _ in throw AIServerError.notConfigured } }
+            task = Task { await model.generate(project: project, context: context) { _, _, _, _ in throw AIServerError.notConfigured } }
             return
         }
         page = 0
@@ -91,9 +91,9 @@ struct IdeasView: View {
         // Mit den Grundstücksangaben entstehen Haus und Garten zusammen.
         let outdoor = GardenPlanning.brief(for: project)
         task = Task {
-            await model.generate(project: project, context: context) { program, wishes, brief in
+            await model.generate(project: project, context: context) { program, wishes, brief, sketch in
                 try await client.concepts(program: program, wishes: wishes, brief: brief, provider: .standard, outdoor: outdoor,
-                                          requirements: Interview.wishList(project: project))
+                                          requirements: Interview.wishList(project: project), sketch: sketch)
             }
         }
     }

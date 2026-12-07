@@ -123,6 +123,7 @@ struct AIServerClient {
         var provider: String?
         var outdoor: PlanOutdoorBrief?
         var requirements: [PlanWish]?
+        var sketch: PlanSketch?
     }
 
     private struct RefineBody: Encodable {
@@ -142,14 +143,14 @@ struct AIServerClient {
 
     func makeConceptsRequest(
         program: PlanProgram, count: Int, wishes: String, brief: String, provider: AIProviderChoice,
-        outdoor: PlanOutdoorBrief? = nil, requirements: [PlanWish] = []
+        outdoor: PlanOutdoorBrief? = nil, requirements: [PlanWish] = [], sketch: PlanSketch? = nil
     ) throws -> URLRequest {
         var request = try makeJSONRequest(
             path: "v1/plan/concepts",
             body: ConceptsBody(
                 program: program, count: min(max(count, 3), 5), wishes: wishes, brief: brief,
                 provider: provider == .standard ? nil : provider.rawValue, outdoor: outdoor,
-                requirements: requirements.isEmpty ? nil : requirements))
+                requirements: requirements.isEmpty ? nil : requirements, sketch: sketch))
         // Server-Budget: 90 s mit API, 170 s mit Abo-Anbieter (claude-cli/codex-cli) – plus Puffer.
         request.timeoutInterval = 190
         return request
@@ -305,11 +306,11 @@ struct AIServerClient {
 
     func concepts(
         program: PlanProgram, count: Int = 4, wishes: String, brief: String, provider: AIProviderChoice,
-        outdoor: PlanOutdoorBrief? = nil, requirements: [PlanWish] = []
+        outdoor: PlanOutdoorBrief? = nil, requirements: [PlanWish] = [], sketch: PlanSketch? = nil
     ) async throws -> PlanConceptsResponse {
         let data = try await send(try makeConceptsRequest(
             program: program, count: count, wishes: wishes, brief: brief, provider: provider, outdoor: outdoor,
-            requirements: requirements), long: true)
+            requirements: requirements, sketch: sketch), long: true)
         return try decode(PlanConceptsResponse.self, from: data)
     }
 

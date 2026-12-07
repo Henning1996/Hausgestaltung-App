@@ -662,6 +662,12 @@ enum Interview {
 // MARK: Antworten am Projekt
 
 extension Project {
+    /// Die grobe Erdgeschoss-Skizze; fehlende oder kaputte Daten ergeben eine leere Skizze.
+    var sketch: Sketch {
+        get { sketchData.flatMap { try? JSONDecoder().decode(Sketch.self, from: $0) } ?? Sketch() }
+        set { sketchData = try? JSONEncoder().encode(newValue) }
+    }
+
     var interviewAnswers: InterviewAnswers {
         get { interviewData.flatMap { try? JSONDecoder().decode(InterviewAnswers.self, from: $0) } ?? InterviewAnswers() }
         set { interviewData = try? JSONEncoder().encode(newValue) }
