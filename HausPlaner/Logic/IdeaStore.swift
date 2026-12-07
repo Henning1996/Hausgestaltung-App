@@ -94,6 +94,7 @@ enum IdeaStore {
     /// Kompakter Projektbrief für die KI (Raumprogramm, Wünsche, Entscheidungen), höchstens 1500 Zeichen.
     static func briefText(for project: Project) -> String {
         var parts = SiteRules.briefLines(project.siteInput, northDegrees: project.northDegrees)
+        parts += Interview.briefLines(project: project)
         for (title, text) in [("Raumprogramm", project.roomProgram), ("Wünsche", project.wishes), ("Entscheidungen", project.decisions)] {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { parts.append("\(title): \(trimmed)") }

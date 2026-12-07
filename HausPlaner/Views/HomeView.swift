@@ -22,6 +22,7 @@ struct HomeView: View {
     @State private var path = NavigationPath()
     @State private var showGuide = false
     @State private var sheetStep: GuideStep?
+    @State private var openChapter: InterviewChapter?
     @State private var notice: String?
     @State private var pendingProposals = false
 
@@ -58,7 +59,7 @@ struct HomeView: View {
                 Section {
                     NavigationLink(value: HomeRoute.costs) { Label("Kosten im Detail", systemImage: "eurosign.circle") }
                     NavigationLink(value: HomeRoute.advanced) { Label("Erweitert", systemImage: "slider.horizontal.3") }
-                    Button { showGuide = true } label: { Label("Einführung nochmal ansehen", systemImage: "questionmark.circle") }
+                    Button { project.interviewPosition = ""; showGuide = true } label: { Label("Interview von vorn durchgehen", systemImage: "arrow.counterclockwise") }
                 } footer: {
                     Text(versionLabel).frame(maxWidth: .infinity).padding(.top, 8)
                 }
@@ -88,10 +89,13 @@ struct HomeView: View {
                 startProposals()
             }
         }) {
-            GuideView(project: project) { start in
+            InterviewView(project: project) { start in
                 pendingProposals = start
                 showGuide = false
             }
+        }
+        .fullScreenCover(item: $openChapter) { chapter in
+            InterviewView(project: project, only: chapter) { _ in openChapter = nil }
         }
         .sheet(item: $sheetStep) { StepSheet(step: $0, project: project) }
         .alert("Das geht noch nicht", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
@@ -105,15 +109,11 @@ struct HomeView: View {
 
     private var proposalsSection: some View {
         Section {
-            ShapeChooser(project: project)
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             Button(action: startProposals) {
                 VStack(spacing: 4) {
                     HStack(spacing: 8) {
                         Image(systemName: "wand.and.stars").accessibilityHidden(true)
-                        Text("Grundriss-Vorschläge erstellen")
+                        Text(project.proposalsOutdated ? "Vorschläge neu erstellen" : "Grundriss-Vorschläge erstellen")
                     }
                     .font(.headline)
                     if let hint = proposalsHint {
@@ -132,19 +132,21 @@ struct HomeView: View {
                 }
             }
         } footer: {
-            Text("Aus euren Angaben entstehen mehrere unterschiedliche Grundrisse zum Vergleichen. Das dauert etwa eine Minute.")
+            Text(project.proposalsOutdated
+                 ? "Ihr habt Angaben geändert. Die bisherigen Vorschläge passen nicht mehr dazu – euer gewählter Grundriss bleibt unverändert."
+                 : "Aus euren Angaben entstehen mehrere unterschiedliche Grundrisse zum Vergleichen. Das dauert etwa eine Minute.")
         }
     }
 
     private var proposalsHint: String? {
-        if !hasRooms { return "Zuerst Räume anlegen" }
+        if !hasRooms { return "Zuerst die Fragen beantworten" }
         if !serverReady { return "Der KI-Server ist nicht eingerichtet" }
         return nil
     }
 
     private func startProposals() {
         guard hasRooms else {
-            sheetStep = .rooms
+            showGuide = true
             return
         }
         let problems = PlanMapping.programProblems(for: project)
@@ -156,6 +158,7 @@ struct HomeView: View {
             notice = AIServerError.notConfigured.localizedDescription
             return
         }
+        project.proposalsOutdated = false
         path.append(HomeRoute.proposals(generate: true))
     }
 
@@ -163,23 +166,40 @@ struct HomeView: View {
 
     private var stepsSection: some View {
         Section("Eure Angaben") {
-            ForEach(GuideStep.allCases) { step in
-                let status = project.status(of: step)
-                Button { sheetStep = step } label: {
+            ForEach(InterviewChapter.allCases) { chapter in
+                let done = Interview.isAnswered(chapter, project: project)
+                let line = Interview.summaryLine(of: chapter, project: project)
+                Button { openChapter = chapter } label: {
                     HStack(spacing: 12) {
-                        statusIcon(status)
+                        Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(done ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(step.title).foregroundStyle(Color.primary)
-                            Text(status.text)
-                                .font(.subheadline)
-                                .foregroundStyle(isProblem(status) ? AnyShapeStyle(.orange) : AnyShapeStyle(Color.secondary))
+                            Text(chapter.title).foregroundStyle(Color.primary)
+                            Text(line).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(2)
                         }
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                     }
                 }
-                .accessibilityLabel("\(step.title): \(statusWord(status)), \(status.text)")
-                .accessibilityHint("Öffnet diesen Schritt zum Ändern")
+                .accessibilityLabel("\(chapter.title): \(done ? "erledigt" : "noch offen"), \(line)")
+                .accessibilityHint("Öffnet dieses Kapitel zum Ändern")
+            }
+            DisclosureGroup("Genauer einstellen") {
+                ForEach([GuideStep.size, .rooms]) { step in
+                    let status = project.status(of: step)
+                    Button { sheetStep = step } label: {
+                        HStack(spacing: 12) {
+                            statusIcon(status)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(step.title).foregroundStyle(Color.primary)
+                                Text(status.text)
+                                    .font(.subheadline)
+                                    .foregroundStyle(isProblem(status) ? AnyShapeStyle(.orange) : AnyShapeStyle(Color.secondary))
+                            }
+                        }
+                    }
+                    .accessibilityLabel("\(step.title): \(statusWord(status)), \(status.text)")
+                }
             }
         }
     }
@@ -268,71 +288,6 @@ struct HomeView: View {
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
         return "HausPlaner \(version) (\(build)) · Testversion"
-    }
-}
-
-/// Mehrfachauswahl der Hausform; nichts gewählt = die KI entscheidet passend zum Budget.
-private struct ShapeChooser: View {
-    @Bindable var project: Project
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Welche Hausformen wollt ihr sehen?").font(.subheadline.weight(.semibold)).padding(.horizontal, 4)
-            HStack(spacing: 8) {
-                ForEach(HouseShape.allCases) { shape in
-                    let isOn = project.preferredShapes.contains(shape)
-                    Button { toggle(shape) } label: {
-                        VStack(spacing: 6) {
-                            ShapeIcon(shape: shape)
-                                .stroke(isOn ? Color.accentColor : Color.secondary, lineWidth: 2)
-                                .frame(width: 34, height: 28)
-                            Text(shape.label).font(.caption)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(isOn ? Color.accentColor.opacity(0.15) : Color(.secondarySystemGroupedBackground),
-                                    in: RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(isOn ? Color.accentColor : .clear, lineWidth: 1.5))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(shape.label)
-                    .accessibilityAddTraits(isOn ? .isSelected : [])
-                }
-            }
-            Text(hint).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
-        }
-    }
-
-    private var hint: String {
-        let chosen = project.preferredShapes
-        if chosen.isEmpty { return "Nichts gewählt: Die Form richtet sich nach eurem Budget." }
-        if chosen == [.rectangle] { return "Rechtecke sind am günstigsten zu bauen." }
-        return "Die Vorschläge verteilen sich auf eure Auswahl. Jede Ecke mehr kostet – das seht ihr an der Kostenzeile."
-    }
-
-    private func toggle(_ shape: HouseShape) {
-        var set = project.preferredShapes
-        if let index = set.firstIndex(of: shape) { set.remove(at: index) } else { set.append(shape) }
-        project.preferredShapes = set
-    }
-}
-
-/// Umriss der Hausform als kleines Symbol.
-private struct ShapeIcon: Shape {
-    let shape: HouseShape
-
-    func path(in r: CGRect) -> Path {
-        let x = { (f: CGFloat) in r.minX + r.width * f }, y = { (f: CGFloat) in r.minY + r.height * f }
-        let points: [(CGFloat, CGFloat)] = switch shape {
-        case .rectangle: [(0, 0), (1, 0), (1, 1), (0, 1)]
-        case .l: [(0, 0), (0.5, 0), (0.5, 0.5), (1, 0.5), (1, 1), (0, 1)]
-        case .u: [(0, 0), (0.33, 0), (0.33, 0.5), (0.67, 0.5), (0.67, 0), (1, 0), (1, 1), (0, 1)]
-        }
-        var path = Path()
-        path.move(to: CGPoint(x: x(points[0].0), y: y(points[0].1)))
-        for p in points.dropFirst() { path.addLine(to: CGPoint(x: x(p.0), y: y(p.1))) }
-        path.closeSubpath()
-        return path
     }
 }
 

@@ -94,6 +94,11 @@ final class Project {
     var rulesConfirmed: Bool = false
     /// Der geführte Ablauf wurde einmal beendet oder übersprungen.
     var guideFinished: Bool = false
+    /// Architekten-Interview: Antworten (JSON, `InterviewAnswers`), letzter Bildschirm zum Weitermachen,
+    /// und ob sich Angaben seit den letzten Vorschlägen geändert haben.
+    var interviewData: Data?
+    var interviewPosition: String = ""
+    var proposalsOutdated: Bool = false
 
     /// Gespeicherte KI-Ideen (Phase 2b).
     @Relationship(deleteRule: .cascade, inverse: \IdeaRecord.project)
