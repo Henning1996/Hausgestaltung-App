@@ -185,16 +185,69 @@ struct AIServerClient {
     /// Schickt die Anfrage ab und liefert die Antwortdaten; Fehler wie gehabt
     /// als `AIServerError` (Servertext bei Nicht-200, `.unreachable` bei Netzfehlern).
     /// `long`: Die Anfrage dauert lange und soll weiterlaufen, wenn das iPhone gesperrt wird.
+    /// Lange Aufgaben (`long`) laufen als Hintergrund-Aufgabe auf dem Server: Die App startet sie und
+    /// fragt das Ergebnis ab. So muss keine Verbindung minutenlang offen bleiben, und das iPhone darf
+    /// zwischendurch gesperrt sein – das Ergebnis wartet auf dem Server.
     private func send(_ request: URLRequest, long: Bool = false) async throws -> Data {
-        let data: Data
-        let response: URLResponse
-        do {
-            // Im Test (eigene Session) bleibt es beim direkten Weg.
-            if long, session === URLSession.shared {
-                (data, response) = try await BackgroundSender.shared.data(for: request)
-            } else {
-                (data, response) = try await session.data(for: request)
+        guard long else {
+            let (data, status) = try await perform(request)
+            return try Self.checked(data, status: status)
+        }
+        let (started, status) = try await perform(try makeJobRequest(wrapping: request))
+        struct Started: Decodable { var jobId: String }
+        guard status == 202, let job = try? JSONDecoder().decode(Started.self, from: started) else {
+            return try Self.checked(started, status: status == 202 ? 0 : status)
+        }
+        let poll = makeJobPollRequest(id: job.jobId)
+        let deadline = Date().addingTimeInterval(Self.jobPatience)
+        while true {
+            try await Task.sleep(for: .seconds(Self.jobPollSeconds))
+            do {
+                let (data, status) = try await perform(poll)
+                if status != 202 { return try Self.checked(data, status: status) }
+            } catch let error as AIServerError {
+                // Kurze Aussetzer (gesperrtes Gerät, Funkloch) überbrücken: Das Ergebnis bleibt auf dem Server.
+                guard case .server = error else {
+                    if Date() > deadline { throw error }
+                    continue
+                }
+                throw error
             }
+            if Date() > deadline { throw AIServerError.timeout }
+        }
+    }
+
+    /// So lange wartet die App höchstens auf eine Hintergrund-Aufgabe.
+    static let jobPatience: TimeInterval = 600
+    static let jobPollSeconds = 3
+
+    /// Verpackt eine lange Anfrage als Hintergrund-Aufgabe für den Server.
+    func makeJobRequest(wrapping request: URLRequest) throws -> URLRequest {
+        let base = config.baseURL.path
+        var path = request.url?.path ?? ""
+        if path.hasPrefix(base) { path = String(path.dropFirst(base.count)) }
+        if !path.hasPrefix("/") { path = "/" + path }
+        let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data("{}".utf8))
+        var job = URLRequest(url: config.baseURL.appending(path: "v1/jobs"))
+        job.httpMethod = "POST"
+        job.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
+        job.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        job.httpBody = try JSONSerialization.data(withJSONObject: ["path": path, "body": body])
+        job.timeoutInterval = 30
+        return job
+    }
+
+    func makeJobPollRequest(id: String) -> URLRequest {
+        var request = URLRequest(url: config.baseURL.appending(path: "v1/jobs").appending(path: id))
+        request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 20
+        return request
+    }
+
+    private func perform(_ request: URLRequest) async throws -> (Data, Int) {
+        do {
+            let (data, response) = try await session.data(for: request)
+            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as URLError where error.code == .cancelled {
@@ -204,7 +257,9 @@ struct AIServerClient {
         } catch {
             throw AIServerError.unreachable
         }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+    }
+
+    private static func checked(_ data: Data, status: Int) throws -> Data {
         guard status == 200 else {
             struct Failure: Decodable { var error: String }
             let message = (try? JSONDecoder().decode(Failure.self, from: data))?.error

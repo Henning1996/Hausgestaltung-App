@@ -139,6 +139,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "anthropic" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "openai" },
     { name = "ortools" },
     { name = "pydantic" },
@@ -155,6 +156,7 @@ dev = [
 requires-dist = [
     { name = "anthropic" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "openai" },
     { name = "ortools" },
     { name = "pydantic", specifier = ">=2" },

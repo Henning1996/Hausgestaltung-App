@@ -6,16 +6,19 @@ import json
 import logging
 import os
 import re
+import secrets
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Annotated, NamedTuple
 
+import httpx
 from pydantic import BaseModel, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from hausplaner import hardening
@@ -238,6 +241,25 @@ class RefineResponse(ApiModel):
     wishes: list[list[WishResult]] = []
 
 
+JOB_PATHS = frozenset({"/v1/plan/concepts", "/v1/plan/refine", "/v1/site/concepts"})
+# So lange bleibt ein Ergebnis abrufbar (die App darf zwischendurch gesperrt sein).
+JOB_TTL_S = 30 * 60
+MAX_RUNNING_JOBS = 4
+
+
+class JobRequest(ApiModel):
+    path: str
+    body: dict
+
+
+@dataclass
+class Job:
+    created: float
+    status: int = 0
+    content: bytes | None = None
+    task: asyncio.Task | None = None
+
+
 def _with_musts(program: RoomProgram, wishes: list[Wish]) -> RoomProgram:
     """Muss-Nachbarschaften als Pflicht ins Raumprogramm (ersetzt gleiche Wunsch-Paare)."""
     musts = required_relationships(wishes, program)
@@ -356,6 +378,9 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = settings
     app.state.providers = providers
+
+    # Laufende und fertige Aufgaben; nur im Arbeitsspeicher und nur für kurze Zeit.
+    jobs: dict[str, Job] = {}
 
     @app.middleware("http")
     async def limit_body(request: Request, call_next):
@@ -566,6 +591,48 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
 
         result = await run_in_threadpool(run)
         return result.model_dump(mode="json", by_alias=True)
+
+    @app.post("/v1/jobs", dependencies=[Depends(require_token)])
+    async def start_job(request: Request):
+        """Lange Aufgabe im Hintergrund starten: Die App fragt das Ergebnis danach ab, statt
+        minutenlang eine Verbindung offen zu halten (die unterwegs gern getrennt wird)."""
+        req = await _parse_body(request, JobRequest)
+        if req.path not in JOB_PATHS:
+            raise ApiError("Diese Aufgabe gibt es nicht.")
+        now = time.monotonic()
+        for old in [k for k, j in jobs.items() if now - j.created > JOB_TTL_S]:
+            jobs.pop(old).task.cancel()
+        if sum(1 for j in jobs.values() if j.content is None) >= MAX_RUNNING_JOBS:
+            raise ApiError("Es laufen gerade zu viele Aufgaben. Bitte gleich nochmal versuchen.", 429)
+        headers = {"authorization": request.headers.get("authorization", "")}
+
+        async def run(job: Job) -> None:
+            try:
+                transport = httpx.ASGITransport(app=app)
+                async with httpx.AsyncClient(transport=transport, base_url="http://job") as inner:
+                    answer = await inner.post(req.path, json=req.body, headers=headers, timeout=None)
+                job.status, job.content = answer.status_code, answer.content
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("Aufgabe %s ist gescheitert", req.path)
+                job.status = 500
+                job.content = json.dumps({"error": "Der Server hatte ein Problem. Bitte nochmal versuchen."}).encode()
+
+        job_id = secrets.token_urlsafe(16)
+        job = Job(created=now)
+        job.task = asyncio.create_task(run(job))
+        jobs[job_id] = job
+        return JSONResponse({"jobId": job_id}, status_code=202)
+
+    @app.get("/v1/jobs/{job_id}", dependencies=[Depends(require_token)])
+    async def read_job(job_id: str):
+        job = jobs.get(job_id)
+        if job is None or time.monotonic() - job.created > JOB_TTL_S:
+            raise ApiError("Diese Anfrage gibt es nicht mehr. Bitte nochmal versuchen.", 404)
+        if job.content is None:
+            return JSONResponse({"status": "running"}, status_code=202)
+        return Response(content=job.content, status_code=job.status, media_type="application/json")
 
     @app.post("/v1/plan/concepts", dependencies=[Depends(require_token)])
     async def plan_concepts(request: Request):
