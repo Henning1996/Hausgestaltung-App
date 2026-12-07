@@ -291,6 +291,22 @@ def fit_to_program(concept: Concept, program: RoomProgram) -> Concept:
     })
 
 
+GENTLE_STEPS = 3
+
+
+def _pulled(
+    cutouts: list[ConceptRect], old_w: int, old_d: int, width: int, depth: int
+) -> list[ConceptRect]:
+    """Aussparungen an der rechten oder unteren Kante wandern mit der Kante mit."""
+    return [
+        c.model_copy(update={
+            "x_mm": c.x_mm + (width - old_w) if c.x_mm + c.width_mm >= old_w and c.x_mm > 0 else c.x_mm,
+            "y_mm": c.y_mm + (depth - old_d) if c.y_mm + c.depth_mm >= old_d and c.y_mm > 0 else c.y_mm,
+        })
+        for c in cutouts
+    ]
+
+
 def adapt_to_program(concept: Concept, program: RoomProgram) -> tuple[Concept, bool]:
     """Passt ein Konzept an ein geändertes Raumprogramm an: Bezüge auf Räume, die es nicht mehr
     gibt, fallen weg; passt die Hülle nicht mehr zur Erdgeschossfläche (zu klein oder viel zu
@@ -308,6 +324,22 @@ def adapt_to_program(concept: Concept, program: RoomProgram) -> tuple[Concept, b
     net = _net_mm2(width, depth, concept.cutouts)
     if ground_mm2 <= 0 or net <= 0 or ground_mm2 <= net <= ground_mm2 * ENVELOPE_REJECT_ABOVE:
         return concept, False
+    # Kleine Änderung: nur eine Seite um wenige Rasterschritte verschieben. So bleiben die
+    # meisten Räume, wo sie sind (die Hülle wächst rechts oder unten).
+    gentle = [
+        (w, d) for step in range(1, GENTLE_STEPS + 1) for sign in (1, -1)
+        for w, d in ((width + sign * step * GRID_MM, depth), (width, depth + sign * step * GRID_MM))
+        if min(w, d) > 2 * GRID_MM
+        and all(c.x_mm + c.width_mm <= w and c.y_mm + c.depth_mm <= d for c in concept.cutouts)
+        and ground_mm2 <= _net_mm2(w, d, _pulled(concept.cutouts, width, depth, w, d))
+        <= ground_mm2 * ENVELOPE_REJECT_ABOVE
+    ]
+    if gentle:
+        w, d = min(gentle, key=lambda size: size[0] * size[1])
+        return concept.model_copy(update={
+            "envelope_width_mm": w, "envelope_depth_mm": d,
+            "cutouts": _pulled(concept.cutouts, width, depth, w, d),
+        }), True
     width, depth, cutouts = _scaled(concept, math.sqrt(ground_mm2 * ADAPT_RESERVE / net))
     for _ in range(40):
         net = _net_mm2(width, depth, cutouts)

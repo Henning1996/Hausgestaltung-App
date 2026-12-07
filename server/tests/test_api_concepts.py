@@ -203,11 +203,11 @@ def test_concepts_unregistered_provider_message_is_neutral():
 @pytest.mark.parametrize(
     "provider_id,expected",
     [
-        ("claude-cli", (110, 270, 65, 80)),
-        ("codex-cli", (110, 270, 65, 80)),
-        ("anthropic", (45, 140, 30, 40)),
-        ("openai", (45, 140, 30, 40)),
-        ("fake", (45, 140, 30, 40)),
+        ("claude-cli", (110, 270, 65, 90)),
+        ("codex-cli", (110, 270, 65, 90)),
+        ("anthropic", (45, 140, 30, 50)),
+        ("openai", (45, 140, 30, 50)),
+        ("fake", (45, 140, 30, 50)),
     ],
 )
 def test_time_limits_per_provider(provider_id, expected):

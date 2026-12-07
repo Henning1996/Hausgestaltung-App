@@ -75,8 +75,8 @@ Nach jedem Schritt ist die App benutzbar und kann aufs iPhone.
    Grundstücksgrenze stehen (im Grenzabstand, am Ende der Einfahrt), nicht nur als Raum im Haus.
 3. **Der Ablauf:** drei Stufen, Vergleich, gezielte KI-Änderung mit Vorher-Nachher, Kritiker-Durchgang.
    *(gebaut, 0.14.0/0.15.0: drei Stufen, Vergleich, Archiv, „Mit KI ändern“ mit Vorher-Nachher,
-   Kritiker-Durchgang im Server. Noch offen: Die KI ändert oft mehr als das Betroffene; Korrekturen
-   anbieten, wenn eine Änderung einen Wunsch verletzt.)*
+   Kritiker-Durchgang im Server, gezielte Änderung (nicht betroffene Räume bleiben). Noch offen:
+   Korrekturen anbieten, wenn eine Änderung einen Wunsch verletzt.)*
 4. **3D.**
 5. **Innen** mit Lichtplanung.
 6. **Später:** Elektroplan, fotorealistische Bilder, AR, Bauunterlagen hochladen, Nachbarn, Gefälle.

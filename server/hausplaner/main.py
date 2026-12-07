@@ -127,9 +127,9 @@ class TimeLimits(NamedTuple):
 # deshalb längere Budgets. Beim Verfeinern bleiben dem Solver jeweils 10–15 s.
 CLI_PROVIDER_IDS = frozenset({"claude-cli", "codex-cli"})
 TIME_LIMITS: dict[str, TimeLimits] = {
-    "api": TimeLimits(concepts_ai_s=45, concepts_total_s=140, refine_ai_s=30, refine_total_s=40,
+    "api": TimeLimits(concepts_ai_s=45, concepts_total_s=140, refine_ai_s=30, refine_total_s=50,
                       critic_ai_s=35),
-    "cli": TimeLimits(concepts_ai_s=110, concepts_total_s=270, refine_ai_s=65, refine_total_s=80,
+    "cli": TimeLimits(concepts_ai_s=110, concepts_total_s=270, refine_ai_s=65, refine_total_s=90,
                       critic_ai_s=80),
 }
 
@@ -149,6 +149,11 @@ REFINE_PROPOSALS = 2
 CRITIC_ROUNDS = 1
 MIN_CRITIC_S = 5.0
 REFINE_MIN_DIFF = 2
+# Gezielte Änderung: Erst dürfen nicht betroffene Räume nur so viele Rasterschritte (0,5 m)
+# wandern; reicht das nicht, etwas mehr, zuletzt ist alles frei (None).
+REFINE_STAY_STEPS: tuple[int | None, ...] = (1, 3, 6, None)
+GENTLE_SOLVE_S = 4.0
+MIN_GENTLE_S = 0.5
 AI_TIMEOUT_MESSAGE = "Die KI hat nicht rechtzeitig geantwortet. Bitte nochmal versuchen."
 PINS_INFEASIBLE = (
     "Mit diesen festgehaltenen Räumen passt der Rest nicht – "
@@ -319,6 +324,42 @@ def _score(result: "ConceptResult") -> tuple[bool, bool, bool, int]:
         not breaks_must(result.wishes),
         sum(1 for w in result.wishes if w.met),
     )
+
+
+def _affected_rooms(req: "RefineRequest", base: Concept, concept: Concept) -> set[str]:
+    """Räume, die eine Änderung betrifft: neu im Programm, andere Wunschgröße als im Grundriss,
+    oder von der KI mit neuer Fassade oder Beziehung versehen."""
+    placed = {r.id: r for r in req.layout.rooms if r.storey == 0}
+    affected: set[str] = set()
+    for room in req.program.rooms:
+        if room.storey != 0:
+            continue
+        now = placed.get(room.id)
+        if now is None:
+            affected.add(room.id)
+            continue
+        slack = room.target_area_m2 * room.area_tolerance_pct / 100
+        if abs(now.area_m2 - room.target_area_m2) > slack + 1e-6:
+            affected.add(room.id)
+    old_facade = {(w.room_id, w.side) for w in base.facade}
+    affected |= {w.room_id for w in concept.facade if (w.room_id, w.side) not in old_facade}
+    old_rel = {frozenset((r.from_id, r.to_id)) for r in base.relationships}
+    for rel in concept.relationships:
+        if frozenset((rel.from_id, rel.to_id)) not in old_rel:
+            affected |= {rel.from_id, rel.to_id}
+    return affected
+
+
+def _new_facade_met(
+    req: "RefineRequest", base: Concept, concept: Concept, layout: Layout, envelope: Rect
+) -> bool:
+    """Liegen die Räume, denen die KI eine neue Fassadenseite gegeben hat, jetzt dort?"""
+    old = {(w.room_id, w.side) for w in base.facade}
+    new = [w for w in concept.facade if (w.room_id, w.side) not in old]
+    if not new:
+        return True
+    sides = room_sides(layout, envelope, req.program.plot.north_degrees)
+    return all(w.side in sides.get(w.room_id, []) for w in new)
 
 
 def _refined_concept(data: dict, current: Concept, program: RoomProgram) -> Concept:
@@ -975,13 +1016,36 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             )
         else:
             resolved = with_carport_side(with_garage_corner(resolved, req.outdoor), req.outdoor)
-            result = await asyncio.to_thread(
-                solve_filled, resolved.program, candidates=REFINE_PROPOSALS,
-                time_limit_s=min(REFINE_SOLVE_S / 2, remaining),
-                fallback_s=min(REFINE_SOLVE_S, remaining),
-                cutouts=resolved.cutouts, facade=resolved.facade,
-                fixed=pinned, near=req.layout, min_diff=REFINE_MIN_DIFF,
-            )
+            affected = _affected_rooms(req, base, concept)
+            # Wandert die Hülle (sie wird neu aufs Grundstück gesetzt), wandert das Vorlayout mit:
+            # Verglichen wird die Lage im Haus, nicht auf dem Grundstück.
+            dx = resolved.envelope.x_mm - req.envelope.x_mm
+            dy = resolved.envelope.y_mm - req.envelope.y_mm
+            near = Layout(rooms=[
+                r.model_copy(update={"x_mm": r.x_mm + dx, "y_mm": r.y_mm + dy})
+                for r in req.layout.rooms
+            ])
+            # Ein gedrehtes Haus wird ohnehin neu geordnet.
+            steps = (None,) if req.turn else REFINE_STAY_STEPS
+            for stay in steps:
+                remaining = started + limits.refine_total_s - time.monotonic()
+                gentle = stay is not None
+                result = await asyncio.to_thread(
+                    solve_filled, resolved.program, candidates=REFINE_PROPOSALS,
+                    time_limit_s=max(MIN_GENTLE_S, min(
+                        GENTLE_SOLVE_S / 2 if gentle else REFINE_SOLVE_S / 2, remaining)),
+                    fallback_s=max(MIN_GENTLE_S, min(
+                        GENTLE_SOLVE_S if gentle else REFINE_SOLVE_S, remaining)),
+                    cutouts=resolved.cutouts, facade=resolved.facade,
+                    fixed=pinned, near=near, min_diff=REFINE_MIN_DIFF,
+                    stay=stay, free=affected,
+                )
+                if not gentle or (
+                    result.status == SolveStatus.OK and result.candidates
+                    and _new_facade_met(req, base, concept, result.candidates[0].layout,
+                                        resolved.envelope)
+                ):
+                    break
             result_status, candidates, message = result.status, result.candidates, result.message
             with_upper, upper_notes = [], []
             for cand in candidates:

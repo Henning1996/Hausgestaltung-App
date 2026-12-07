@@ -4,7 +4,7 @@ und liefert mehrere unterschiedliche, vom Validator geprüfte Kandidaten."""
 import logging
 import math
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
@@ -167,6 +167,8 @@ def _build_model(
     near: Mapping[str, GridRect] = _NO_FIXED,
     connected: bool = True,
     fill: bool = False,
+    stay: int | None = None,
+    free: Collection[str] = (),
 ) -> tuple[cp_model.CpModel, list[_RoomVars]]:
     model = cp_model.CpModel()
     rooms: list[_RoomVars] = []
@@ -214,6 +216,10 @@ def _build_model(
             model.add_hint(present, 1)
             for var, value in zip((x, y, w, d), near[rid]):
                 model.add_hint(var, value)
+                # Gezielte Änderung: Räume, die nicht betroffen sind, bleiben fast, wo sie sind.
+                if stay is not None and rid not in free:
+                    model.add(var >= value - stay)
+                    model.add(var <= value + stay)
             # Nähe zum Vorlayout: |Δx| + |Δy| + |Δw| + |Δd| Rasterschritte
             for var, value, axis in zip((x, y, w, d), near[rid], "xywd"):
                 move = model.new_int_var(0, max(env_w, env_d) + abs(value), f"mv_{rid}_{axis}")
@@ -453,9 +459,12 @@ def solve(
     min_diff: int | None = None,
     storey: int = 0,
     fill: bool = False,
+    stay: int | None = None,
+    free: Collection[str] = (),
 ) -> SolveResult:
     """`cutouts` und `fixed` in absoluten Grundstücks-mm. `near`: Vorlayout, dem
-    Kandidat 1 möglichst nahe kommen soll. `min_diff`: so viele Räume müssen sich
+    Kandidat 1 möglichst nahe kommen soll. `stay`: Räume aus `near` (außer `free`) dürfen
+    Lage und Maße höchstens um so viele Rasterschritte ändern. `min_diff`: so viele Räume müssen sich
     zwischen Kandidaten unterscheiden (Standard: ein Drittel der Räume). `fill`: die Räume
     müssen die Hausform lückenlos füllen (sonst ist die Lösung unzulässig)."""
     skipped = [r.id for r in program.rooms if r.storey != storey]
@@ -600,6 +609,8 @@ def solve(
         fixed=fixed_grid,
         near=near_grid,
         fill=fill,
+        stay=stay,
+        free=free,
     )
     if min_diff is None:
         min_diff = math.ceil(len(rooms) / 3)
