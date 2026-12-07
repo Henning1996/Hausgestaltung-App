@@ -239,6 +239,7 @@ def test_upper_rooms_shrink_back_when_enlarged_rooms_cannot_be_reached():
     assert unreachable(program, upper, 1) == []
     assert candidate.report.valid
     assert "Im Obergeschoss bleibt Platz frei" in note
+    assert note.count("Im Obergeschoss bleibt Platz frei") == 1
 
 
 def test_upper_scale_ladder_is_not_used_when_full_scale_works():
@@ -289,3 +290,25 @@ def test_upper_scale_ladder_respects_time_budget(monkeypatch):
     monkeypatch.setattr(storeys, "solve_filled", slow)
     add_upper(program, result.candidates[0], time_limit_s=10, open_ids=["carport"])
     assert len(calls) == 1  # danach bleiben weniger als MIN_RUN_S übrig
+
+
+def test_free_space_note_appears_once_when_ladder_follows_a_large_surplus(monkeypatch):
+    program = _program()
+    monkeypatch.setattr(storeys, "MAX_GROW", 1.05)  # die Räume oben füllen das Erdgeschoss nicht ganz
+    result = solve(program, candidates=1, time_limit_s=10)
+    assert result.status == SolveStatus.OK
+    real = storeys.solve_filled
+    calls = []
+
+    def first_fails(sub, **options):
+        calls.append(1)
+        if len(calls) == 1:
+            return type("R", (), {"status": SolveStatus.INFEASIBLE, "candidates": []})()
+        return real(sub, **options)
+
+    monkeypatch.setattr(storeys, "solve_filled", first_fails)
+    candidate, note = add_upper(program, result.candidates[0], time_limit_s=20)
+    assert len(calls) >= 2
+    assert [r for r in candidate.layout.rooms if r.storey == 1]
+    assert note.count("Im Obergeschoss bleibt Platz frei") == 1
+    assert "brauchen nur" in note and "käme man nicht in jedes Zimmer" in note

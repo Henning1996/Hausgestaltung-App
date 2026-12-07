@@ -64,6 +64,20 @@ def test_garden_view_wish_needs_a_real_garden_side():
     assert result.reason == "Schaut nur auf den schmalen Streifen zur Grenze, nicht in den Garten: Küche."
 
 
+def test_garden_view_wish_names_driveway_when_the_side_is_deep_but_taken():
+    # Links 5 m bis zur Grenze, aber Einfahrt und Carport belegen den Streifen: kein "schmaler Streifen".
+    drive = Rect(x_mm=1000, y_mm=20000, width_mm=3000, depth_mm=10000)
+    brief = OutdoorBrief(street_side=EnvSide.BOTTOM, driveway=drive, carport=True)
+    layout = Layout(rooms=[
+        room("kueche", 5000, 15000, 3000, 2000), room("a", 5000, 14000, 10000, 1000),
+        room("b", 8000, 15000, 7000, 2000), room("c", 5000, 17000, 10000, 1000),
+    ])
+    wish = Wish(id="w", kind=WishKind.GARDEN_VIEW, label="Gartenblick", rooms=["kitchen"])
+    result = check_wishes([wish], prog(), layout, brief, None)[0]
+    assert result.met is False
+    assert result.reason == "Schaut auf Einfahrt oder Carport, nicht in den Garten: Küche."
+
+
 def _resolved(facade: list[FacadeRule]) -> ResolvedConcept:
     program = RoomProgram(
         schema_version="1.0", plot=Plot(width_mm=20000, depth_mm=30000),
@@ -103,3 +117,17 @@ def test_kitchen_only_with_kitchen_view():
 def test_wish_already_on_a_garden_side_is_kept():
     resolved = _resolved([FacadeRule("wohnen", EnvSide.RIGHT, Priority.PREFERRED)])
     assert with_garden_side(resolved, BRIEF).facade == resolved.facade
+
+
+def test_kept_rule_survives_and_gets_no_extra_wish():
+    # Ausdrücklicher Wunsch "Wohnen nach oben" (keine Gartenseite) bleibt; Küche wird weiter umgelenkt.
+    resolved = _resolved([
+        FacadeRule("wohnen", EnvSide.TOP, Priority.PREFERRED),
+        FacadeRule("kueche", EnvSide.TOP, Priority.PREFERRED),
+    ])
+    brief = BRIEF.model_copy(update={"kitchen_view": True})
+    out = with_garden_side(resolved, brief, keep=frozenset({("wohnen", EnvSide.TOP)}))
+    rules = {(f.room_id, f.side) for f in out.facade}
+    assert rules == {("wohnen", EnvSide.TOP), ("kueche", EnvSide.RIGHT)}
+    # Ohne keep wird auch Wohnen umgelenkt.
+    assert ("wohnen", EnvSide.TOP) not in {(f.room_id, f.side) for f in with_garden_side(resolved, brief).facade}

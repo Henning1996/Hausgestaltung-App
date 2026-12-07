@@ -344,3 +344,16 @@ def test_refine_with_outdoor_returns_a_garden_per_proposal():
     assert body["outdoors"][0]["result"]["placed"][0]["name"] == "Sonnendeck"
     assert body["outdoors"][0]["hedgeDirections"] == ["W"]
     assert post(client(None)).json()["outdoors"] == []
+
+
+def test_refine_with_outdoor_keeps_a_new_wish_for_a_non_garden_side():
+    # Haus oben im Grundstück, Straße unten: Gartenseite wäre unten (Süden). Der neue Wunsch
+    # "Wohnen nach Norden" bleibt trotzdem erhalten.
+    changed = {**CONCEPT, "facade": [{"roomId": "wohnen", "side": "N", "priority": "preferred"}]}
+    ai = FakeAI(json.dumps({"concept": changed, "explanation": "Wohnen nach Norden gelegt."}))
+    r = post(client(ai), wish="Wohnzimmer nach Norden", outdoor={"streetSide": "bottom"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "OK"
+    layout = Layout.model_validate(body["candidates"][0]["layout"])
+    assert Direction.N in room_sides(layout, PROGRAM.envelope, 0)["wohnen"]

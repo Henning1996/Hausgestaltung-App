@@ -29,10 +29,12 @@ from hausplaner.site.outdoor import (
     _alignment_mm,
     _bbox,
     _exterior_sides,
+    GARDEN_MIN_DEPTH_MM,
     garden_sides,
     _side_of,
     _touching_side,
     carport_outside,
+    side_gaps,
 )
 
 _WORDS = {Direction.N: "Norden", Direction.E: "Osten", Direction.S: "Süden", Direction.W: "Westen"}
@@ -177,12 +179,21 @@ def check_wishes(
                 # Ohne Seite abseits der Straße: Straße oder innen. Sonst fehlt nur der Platz.
                 narrow = [r for r in blind if [s for s in exterior(r) if s != brief.street_side]]
                 street = [r for r in blind if r not in narrow]
+                gaps = side_gaps(program, house)
+                # Schmaler Streifen, wenn eine Außenseite unter 5 m hat; sonst liegen Einfahrt oder Carport davor.
+                strip = [r for r in narrow if any(
+                    gaps[s] < GARDEN_MIN_DEPTH_MM for s in exterior(r) if s != brief.street_side)]
+                taken = [r for r in narrow if r not in strip]
                 reasons = []
                 if street:
                     reasons.append(f"Nur zur Straße oder innen: {_names(street, program)}.")
-                if narrow:
+                if strip:
                     reasons.append(
-                        f"Schaut nur auf den schmalen Streifen zur Grenze, nicht in den Garten: {_names(narrow, program)}."
+                        f"Schaut nur auf den schmalen Streifen zur Grenze, nicht in den Garten: {_names(strip, program)}."
+                    )
+                if taken:
+                    reasons.append(
+                        f"Schaut auf Einfahrt oder Carport, nicht in den Garten: {_names(taken, program)}."
                     )
                 return False, " ".join(reasons)
             case WishKind.GROUND_FLOOR:

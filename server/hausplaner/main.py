@@ -31,9 +31,11 @@ from hausplaner.ai.prompts import (
 )
 from hausplaner.ai.providers import Provider, ProviderError, create_providers
 from hausplaner.ai.tasks import TASKS
+from hausplaner.engine.compass import envelope_side
 from hausplaner.engine.concept import (
     Concept,
     ConceptError,
+    FacadeWish,
     ResolvedConcept,
     adapt_to_program,
     fit_to_program,
@@ -360,12 +362,17 @@ def _affected_rooms(req: "RefineRequest", base: Concept, concept: Concept) -> se
     return affected
 
 
+def _new_facade(base: Concept, concept: Concept) -> list[FacadeWish]:
+    """Fassadenwünsche, die das Konzept gegenüber dem bisherigen neu hat."""
+    old = {(w.room_id, w.side) for w in base.facade}
+    return [w for w in concept.facade if (w.room_id, w.side) not in old]
+
+
 def _new_facade_met(
     req: "RefineRequest", base: Concept, concept: Concept, layout: Layout, envelope: Rect
 ) -> bool:
     """Liegen die Räume, denen die KI eine neue Fassadenseite gegeben hat, jetzt dort?"""
-    old = {(w.room_id, w.side) for w in base.facade}
-    new = [w for w in concept.facade if (w.room_id, w.side) not in old]
+    new = _new_facade(base, concept)
     if not new:
         return True
     sides = room_sides(layout, envelope, req.program.plot.north_degrees)
@@ -1025,8 +1032,13 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 SolveStatus.TIMEOUT, [], "Die Zeit für das Weiterentwickeln ist abgelaufen."
             )
         else:
+            north = req.program.plot.north_degrees
+            wished = frozenset(
+                (w.room_id, envelope_side(w.side, north)) for w in _new_facade(base, concept)
+            )
             resolved = with_garden_side(
-                with_carport_side(with_garage_corner(resolved, req.outdoor), req.outdoor), req.outdoor,
+                with_carport_side(with_garage_corner(resolved, req.outdoor), req.outdoor),
+                req.outdoor, keep=wished,
             )
             affected = _affected_rooms(req, base, concept)
             # Wandert die Hülle (sie wird neu aufs Grundstück gesetzt), wandert das Vorlayout mit:

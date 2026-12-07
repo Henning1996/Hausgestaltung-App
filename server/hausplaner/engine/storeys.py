@@ -17,10 +17,8 @@ from hausplaner.model.schema import (
 # Die Räume oben werden höchstens so stark vergrößert bzw. verkleinert, damit sie den Umriss füllen.
 MAX_GROW = 1.5
 MIN_SHRINK = 0.9
-SHRUNK_NOTE = (
-    "Im Obergeschoss bleibt Platz frei: Mit größeren Räumen käme man nicht in jedes Zimmer, "
-    "ohne durch ein anderes zu gehen."
-)
+SHRUNK_REASON = "Mit größeren Räumen käme man nicht in jedes Zimmer, ohne durch ein anderes zu gehen."
+SHRUNK_NOTE = f"Im Obergeschoss bleibt Platz frei: {SHRUNK_REASON}"
 NO_STAIRS = (
     "Das Obergeschoss wurde nicht geplant: Im Raumprogramm fehlt eine Treppe in beiden Geschossen."
 )
@@ -160,7 +158,8 @@ def add_upper(
         result = attempt(factor, remaining)
         if result.status == SolveStatus.OK and result.candidates:
             if i > 0:
-                note = f"{note} {SHRUNK_NOTE}".strip()
+                # Steht schon "Platz bleibt frei" da, kommt nur der zweite Grund dazu.
+                note = f"{note} {SHRUNK_REASON}" if note else SHRUNK_NOTE
             break
         if result.status != SolveStatus.INFEASIBLE:
             break

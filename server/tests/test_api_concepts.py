@@ -7,8 +7,11 @@ from fastapi.testclient import TestClient
 from hausplaner import main as main_mod
 from hausplaner.ai.prompts import program_block
 from hausplaner.ai.providers import Completion
+from hausplaner.engine.compass import Direction
+from hausplaner.engine.concept import room_sides
 from hausplaner.fixtures import load_fixture
 from hausplaner.main import create_app
+from hausplaner.model.schema import Layout, Rect
 from hausplaner.settings import Settings
 
 AUTH = {"Authorization": "Bearer geheim"}
@@ -326,3 +329,26 @@ def test_concepts_with_carport_keep_it_outside_the_house():
         rect = carports[0]["rect"]
         assert rect["yMm"] + rect["depthMm"] == drive["yMm"], "direkt hinter der Einfahrt"
         assert rect["xMm"] == drive["xMm"]
+
+
+def test_concepts_redirect_a_living_wish_on_a_non_garden_side():
+    # Haus am hinteren Rand, Straße unten: Garten liegt nur vorn (Süden). "Wohnen nach Norden" der KI
+    # wird zur Gartenseite umgelenkt; ohne Gesamtkonzept bleibt der Wunsch, wie er ist.
+    wish = {"roomId": "wohnen", "side": "N", "priority": "preferred"}
+    data = {"concepts": [concept(i, facade=[wish]) for i in range(1, 5)]}
+    outdoor = {"streetSide": "bottom"}
+
+    def living_sides(**extra):
+        r = post(client(FakeAI(json.dumps(data))), **extra)
+        assert r.status_code == 200, r.text
+        results = [res for res in r.json()["results"] if res["candidate"]]
+        assert results
+        return [
+            room_sides(
+                Layout.model_validate(res["candidate"]["layout"]), Rect.model_validate(res["envelope"]), 0
+            )["wohnen"]
+            for res in results
+        ]
+
+    assert all(Direction.N in sides for sides in living_sides())
+    assert all(Direction.S in sides for sides in living_sides(outdoor=outdoor))

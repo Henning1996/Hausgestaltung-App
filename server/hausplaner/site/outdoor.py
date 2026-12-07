@@ -394,15 +394,20 @@ def _side_of(rect: Rect, house: Rect) -> EnvSide | None:
 GARDEN_MIN_DEPTH_MM = 5000
 
 
+def side_gaps(program: RoomProgram, house: Rect) -> dict[EnvSide, int]:
+    """Abstand des Hauses zur Grundstücksgrenze je Seite."""
+    plot = program.plot
+    return {
+        EnvSide.TOP: house.y_mm, EnvSide.BOTTOM: plot.depth_mm - house.bottom,
+        EnvSide.LEFT: house.x_mm, EnvSide.RIGHT: plot.width_mm - house.right,
+    }
+
+
 def garden_sides(program: RoomProgram, house: Rect, brief: OutdoorBrief) -> list[EnvSide]:
     """Hausseiten, an denen wirklich Garten liegt: mindestens 5 m bis zur Grundstücksgrenze und
     Einfahrt samt Carport belegen weniger als die Hälfte des Streifens. Die Straßenseite zählt nur,
     wenn keine andere Seite taugt; taugt gar keine, gelten alle außer der Straßenseite."""
-    plot = program.plot
-    gaps = {
-        EnvSide.TOP: house.y_mm, EnvSide.BOTTOM: plot.depth_mm - house.bottom,
-        EnvSide.LEFT: house.x_mm, EnvSide.RIGHT: plot.width_mm - house.right,
-    }
+    gaps = side_gaps(program, house)
     taken = [r for r in (brief.driveway, carport_rect(brief, program)) if r is not None]
     good = []
     for side in EnvSide:
@@ -420,9 +425,14 @@ def garden_sides(program: RoomProgram, house: Rect, brief: OutdoorBrief) -> list
     return [s for s in EnvSide if s != brief.street_side]
 
 
-def with_garden_side(resolved: ResolvedConcept, brief: OutdoorBrief | None) -> ResolvedConcept:
+def with_garden_side(
+    resolved: ResolvedConcept, brief: OutdoorBrief | None,
+    keep: frozenset[tuple[str, EnvSide]] = frozenset(),
+) -> ResolvedConcept:
     """Weicher Wunsch an den Rechenkern: Wohnen, Essen (und mit Küchenblick die Küche) liegen an der
-    echten Gartenseite. Feste Wünsche bleiben; bei freier Hauslage prüft erst die Verschiebung."""
+    echten Gartenseite. Feste Wünsche bleiben; bei freier Hauslage prüft erst die Verschiebung.
+    Regeln in `keep` (Raum, Seite) sind ausdrückliche Wünsche und bleiben; der Raum bekommt dann
+    keinen zusätzlichen Gartenwunsch."""
     if brief is None or brief.free_placement:
         return resolved
     sides = garden_sides(resolved.program, resolved.envelope, brief)
@@ -443,6 +453,8 @@ def with_garden_side(resolved: ResolvedConcept, brief: OutdoorBrief | None) -> R
     for room_id in first.values():
         if any(f.room_id == room_id and f.priority == Priority.REQUIRED for f in facade):
             continue  # eine feste Vorgabe entscheidet; kein zweiter Wunsch daneben
+        if any(f.room_id == room_id and (f.room_id, f.side) in keep for f in facade):
+            continue  # ausdrücklicher neuer Wunsch des Nutzers
         facade = [f for f in facade if not (
             f.room_id == room_id and f.priority == Priority.PREFERRED and f.side not in sides
         )]
