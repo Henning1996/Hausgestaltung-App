@@ -74,9 +74,9 @@ Nach jedem Schritt ist die App benutzbar und kann aufs iPhone.
 2. **Das eine Bild (gebaut, 0.13.0; iCloud-Abgleich und Mitziehen des Gartens noch offen):** neuer Editor für iPhone, iPad, Mac. Dazu: Garage oder Carport darf an der
    Grundstücksgrenze stehen (im Grenzabstand, am Ende der Einfahrt), nicht nur als Raum im Haus.
 3. **Der Ablauf:** drei Stufen, Vergleich, gezielte KI-Änderung mit Vorher-Nachher, Kritiker-Durchgang.
-   *(gebaut, 0.14.0/0.15.0: drei Stufen, Vergleich, Archiv, „Mit KI ändern“ mit Vorher-Nachher,
-   Kritiker-Durchgang im Server, gezielte Änderung (nicht betroffene Räume bleiben). Noch offen:
-   Korrekturen anbieten, wenn eine Änderung einen Wunsch verletzt.)*
+   *(gebaut, 0.14.0–0.16.0: drei Stufen, Vergleich, Archiv, „Mit KI ändern“ mit Vorher-Nachher,
+   Kritiker-Durchgang im Server, gezielte Änderung (nicht betroffene Räume bleiben),
+   „Korrigieren lassen“, wenn eine Änderung einen Wunsch verletzt.)*
 4. **3D.**
 5. **Innen** mit Lichtplanung.
 6. **Später:** Elektroplan, fotorealistische Bilder, AR, Bauunterlagen hochladen, Nachbarn, Gefälle.

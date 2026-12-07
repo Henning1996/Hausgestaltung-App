@@ -87,6 +87,7 @@ struct RefineView: View {
                                        outdoor: outdoor)
                     }
                     WishSummary(results: IdeaStore.currentWishes(of: idea))
+                    correctionCard
                     controls
                     proposalSection
                     stepsSection
@@ -313,6 +314,35 @@ struct RefineView: View {
         model.note("\(name) entfernt", replacing: "\(name): ")
         selectedID = nil
         removing = nil
+    }
+
+    /// Die letzte Änderung hat Wünsche verletzt: benennen und eine Korrektur anbieten.
+    @ViewBuilder private var correctionCard: some View {
+        let broken = model.brokenWishes
+        if !broken.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Label(broken.count == 1 ? "Die Änderung verletzt einen Wunsch" : "Die Änderung verletzt \(broken.count) Wünsche",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.orange)
+                ForEach(broken) { wish in
+                    Text("• " + wish.label + (wish.must ? " (Muss)" : "")).font(.footnote)
+                }
+                Text("Die KI stellt das wieder her und lässt den Rest möglichst stehen. Ihr seht das Ergebnis als Vorher/Nachher und könnt jederzeit zurück.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button {
+                    model.wish = WishCorrection.text(for: broken)
+                    recompute()
+                } label: {
+                    Label("Korrigieren lassen", systemImage: "wand.and.stars").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(model.state == .loading)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        }
     }
 
     private var controls: some View {

@@ -36,6 +36,8 @@ final class RefineModel {
     private(set) var currentCandidate: PlanCandidate?
     /// Stand vor der letzten Änderung – für Vorher-Nachher (nil ohne Änderung).
     private(set) var before: (layout: PlanLayout, envelope: PlanRect)?
+    /// Geprüfte Wünsche zum Stand vor der letzten Änderung.
+    private(set) var wishesBefore: [PlanWishResult] = []
     /// Der Schritt, dessen Vorschläge gerade angezeigt werden.
     private var activeStep: IdeaStep?
     private var generation = 0
@@ -66,20 +68,29 @@ final class RefineModel {
         return PlanDiff.entries(before: before.layout, after: layout)
     }
 
+    /// Wünsche, die vor der letzten Änderung erfüllt waren und es jetzt nicht mehr sind (Muss zuerst).
+    var brokenWishes: [PlanWishResult] {
+        guard before != nil else { return [] }
+        let wasMet = Set(wishesBefore.filter { $0.met == true }.map(\.id))
+        let broken = IdeaStore.currentWishes(of: idea).filter { $0.met == false && wasMet.contains($0.id) }
+        return broken.filter(\.must) + broken.filter { !$0.must }
+    }
+
     /// Der Stand direkt vor einem Schritt: der gewählte Vorschlag des Schritts davor, sonst die Idee selbst.
-    private func baseline(before step: IdeaStep) -> (layout: PlanLayout, envelope: PlanRect)? {
+    private func baseline(before step: IdeaStep) -> (layout: PlanLayout, envelope: PlanRect, wishes: [PlanWishResult])? {
         let steps = Self.sortedSteps(of: idea)
         let index = steps.firstIndex { $0 === step } ?? steps.count
         let decoder = JSONDecoder()
         for earlier in steps[..<index].reversed() {
             if let response = try? decoder.decode(PlanRefineResponse.self, from: earlier.responseData),
                response.candidates.indices.contains(earlier.chosenIndex) {
-                return (response.candidates[earlier.chosenIndex].layout, response.envelope)
+                let wishes = response.wishes.flatMap { $0.indices.contains(earlier.chosenIndex) ? $0[earlier.chosenIndex] : nil } ?? []
+                return (response.candidates[earlier.chosenIndex].layout, response.envelope, wishes)
             }
         }
         guard let result = try? decoder.decode(PlanConceptResult.self, from: idea.resultData),
               let candidate = result.candidate else { return nil }
-        return (candidate.layout, result.envelope)
+        return (candidate.layout, result.envelope, result.wishes ?? [])
     }
 
     func togglePin(_ roomID: String) {
@@ -194,7 +205,9 @@ final class RefineModel {
     private func apply(step: IdeaStep, response: PlanRefineResponse) {
         let index = response.candidates.indices.contains(step.chosenIndex) ? step.chosenIndex : 0
         activeStep = step
-        before = baseline(before: step)
+        let base = baseline(before: step)
+        before = base.map { ($0.layout, $0.envelope) }
+        wishesBefore = base?.wishes ?? []
         proposals = response.candidates
         selected = index
         notes = response.notes
@@ -216,5 +229,15 @@ final class RefineModel {
             if rect.applying(transform).contains(point) { return room.id }
         }
         return nil
+    }
+}
+
+/// Der Auftrag an die KI, wenn eine Änderung Wünsche verletzt hat.
+enum WishCorrection {
+    static func text(for wishes: [PlanWishResult]) -> String {
+        let items = wishes.map { wish in
+            wish.reason.isEmpty ? wish.label : "\(wish.label) (\(wish.reason))"
+        }
+        return "Bitte wieder erfüllen: " + items.joined(separator: "; ") + ". Alles andere soll so bleiben."
     }
 }
