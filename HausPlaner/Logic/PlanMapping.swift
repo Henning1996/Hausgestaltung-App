@@ -28,14 +28,27 @@ enum PlanMapping {
         return "\(slug)-\(n)"
     }
 
+    /// Der Eingangsraum (Diele im Erdgeschoss) und alle Erdgeschoss-Räume als Skizzen-Räume; `nil` ohne Diele.
+    static func groundSketchRooms(for project: Project) -> (rootID: String, rooms: [SketchRoomInfo])? {
+        let ground = project.sortedProgramRooms.filter { $0.storey == 0 }
+        guard let root = ground.first(where: { $0.typeRaw == RoomType.hallway.rawValue }) else { return nil }
+        let infos = ground.map { SketchRoomInfo(id: $0.roomID, name: $0.name, type: $0.type, area: $0.targetArea) }
+        return (root.roomID, infos)
+    }
+
+    /// Wie viele Erdgeschoss-Räume (ohne die Diele) in der Skizze liegen, von wie vielen möglichen.
+    static func sketchProgress(for project: Project) -> (placed: Int, placeable: Int) {
+        guard let ground = groundSketchRooms(for: project) else { return (0, 0) }
+        let placed = sketchState(for: project).cells.count - 1
+        return (max(0, placed), ground.rooms.count - 1)
+    }
+
     /// Die Kästchen der Skizze (Eingangsraum plus alles Angedockte); leer, wenn nichts angedockt ist
     /// oder es keinen Eingangsraum im Erdgeschoss gibt.
     private static func sketchState(for project: Project) -> (sketch: Sketch, cells: [SketchCell]) {
-        let ground = project.sortedProgramRooms.filter { $0.storey == 0 }
-        guard let root = ground.first(where: { $0.typeRaw == RoomType.hallway.rawValue }) else { return (Sketch(), []) }
-        let infos = ground.map { SketchRoomInfo(id: $0.roomID, name: $0.name, type: $0.type, area: $0.targetArea) }
-        let sketch = SketchLogic.pruned(project.sketch, rooms: infos, rootID: root.roomID)
-        let cells = SketchLogic.cells(sketch, rooms: infos, rootID: root.roomID)
+        guard let ground = groundSketchRooms(for: project) else { return (Sketch(), []) }
+        let sketch = SketchLogic.pruned(project.sketch, rooms: ground.rooms, rootID: ground.rootID)
+        let cells = SketchLogic.cells(sketch, rooms: ground.rooms, rootID: ground.rootID)
         return cells.count > 1 ? (sketch, cells) : (Sketch(), [])
     }
 

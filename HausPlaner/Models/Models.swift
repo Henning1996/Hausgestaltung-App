@@ -216,8 +216,10 @@ final class Project {
     }
 
     func status(of step: GuideStep) -> StepStatus {
-        SiteRules.status(of: step, input: siteInput, roomCount: (programRooms ?? []).count,
-                         groundFloorRoomArea: groundFloorRoomArea, budget: budgetTotal)
+        let sketched = PlanMapping.sketchProgress(for: self)
+        return SiteRules.status(of: step, input: siteInput, roomCount: (programRooms ?? []).count,
+                                groundFloorRoomArea: groundFloorRoomArea, budget: budgetTotal,
+                                sketchPlaced: sketched.placed, sketchPlaceable: sketched.placeable)
     }
 }
 

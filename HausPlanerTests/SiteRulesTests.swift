@@ -134,6 +134,29 @@ final class SiteRulesTests: XCTestCase {
         if case .open = SiteRules.status(of: .budget, input: input(), roomCount: 1, groundFloorRoomArea: 1, budget: 0) {} else { XCTFail() }
     }
 
+    func testGuideStepOrderAndTitles() {
+        XCTAssertEqual(GuideStep.allCases, [.plot, .rules, .placement, .size, .rooms, .sketch, .budget])
+        XCTAssertEqual(GuideStep.sketch.title, "Skizze")
+    }
+
+    func testStatusSketchOpenWithoutDockedRooms() {
+        let status = SiteRules.status(of: .sketch, input: input(), roomCount: 8, groundFloorRoomArea: 50, budget: 1,
+                                      sketchPlaced: 0, sketchPlaceable: 8)
+        XCTAssertEqual(status, .open("Freiwillig: Räume grob anordnen"))
+    }
+
+    func testStatusSketchDoneCountsDockedRooms() {
+        let status = SiteRules.status(of: .sketch, input: input(), roomCount: 12, groundFloorRoomArea: 50, budget: 1,
+                                      sketchPlaced: 3, sketchPlaceable: 8)
+        XCTAssertEqual(status, .done("3 von 8 Räumen gelegt"))
+    }
+
+    func testStatusSketchSingularRoom() {
+        let status = SiteRules.status(of: .sketch, input: input(), roomCount: 4, groundFloorRoomArea: 50, budget: 1,
+                                      sketchPlaced: 1, sketchPlaceable: 1)
+        XCTAssertEqual(status, .done("1 von 1 Raum gelegt"))
+    }
+
     func testStarterRooms() {
         for (area, storeys) in [(90.0, 1), (140.0, 2), (200.0, 2), (140.0, 1)] {
             let rooms = SiteRules.starterRooms(livingArea: area, storeys: storeys)

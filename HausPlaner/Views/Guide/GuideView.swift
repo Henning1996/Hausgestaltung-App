@@ -9,6 +9,7 @@ func stepView(_ step: GuideStep, project: Project) -> some View {
     case .placement: PlacementStepView(project: project)
     case .size: SizeStepView(project: project)
     case .rooms: RoomsStepView(project: project)
+    case .sketch: SketchStepView(project: project)
     case .budget: BudgetStepView(project: project)
     }
 }

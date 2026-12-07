@@ -1,13 +1,12 @@
 import SwiftData
 import SwiftUI
 
-/// Schritt 5: Raumliste (mit fertigem Vorschlag), Nachbarschaften und Wünsche.
+/// Schritt 5: Raumliste (mit fertigem Vorschlag) und Wünsche.
 struct RoomsStepView: View {
     @Environment(\.modelContext) private var context
     @Bindable var project: Project
 
     @State private var openRoom: ProgramRoom?
-    @State private var editingRelation: ProgramRelation?
     @State private var askNewRoom = false
     @State private var newRoomName = ""
     @State private var confirmReplace = false
@@ -21,7 +20,6 @@ struct RoomsStepView: View {
             StepHeader(question: "Welche Räume braucht ihr?",
                        explanation: "Startet mit einem fertigen Vorschlag und passt ihn an. Größen sind Wunschgrößen, die Vorschläge dürfen leicht abweichen.")
             roomsSection
-            relationsSection
             Section {
                 TextEditor(text: $project.wishes)
                     .frame(minHeight: 100)
@@ -33,7 +31,6 @@ struct RoomsStepView: View {
             }
         }
         .navigationDestination(item: $openRoom) { ProgramRoomEditor(room: $0) }
-        .sheet(item: $editingRelation) { ProgramRelationEditor(project: project, relation: $0) }
         .alert("Raum hinzufügen", isPresented: $askNewRoom) {
             TextField("Name", text: $newRoomName)
             Button("Hinzufügen") { addRoom(named: newRoomName) }
@@ -115,41 +112,6 @@ struct RoomsStepView: View {
         }
     }
 
-    private var relationsSection: some View {
-        Section {
-            ForEach(project.programRelations ?? []) { relation in
-                Button { editingRelation = relation } label: {
-                    HStack {
-                        Text("\(roomName(relation.fromID)) ↔ \(roomName(relation.toID)) · \(relation.typeRaw == "open_connection" ? "offen ineinander" : "nebeneinander") · \(relation.isRequired ? "Muss" : "Wäre schön")")
-                            .foregroundStyle(Color.primary)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-            }
-            .onDelete { offsets in
-                let current = project.programRelations ?? []
-                for index in offsets {
-                    let relation = current[index]
-                    project.programRelations?.removeAll { $0 === relation }
-                    context.delete(relation)
-                }
-            }
-            Button("Hinzufügen", systemImage: "plus", action: addRelation)
-                .disabled(rooms.count < 2)
-        } header: {
-            Text("Was soll nebeneinander liegen?")
-        } footer: {
-            Text("Freiwillig. Zum Beispiel: Küche und Essen offen ineinander.")
-        }
-    }
-
-    private func roomName(_ id: String) -> String {
-        rooms.first { $0.roomID == id }?.name ?? id
-    }
-
     private func addRoom(named rawName: String) {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
@@ -159,14 +121,6 @@ struct RoomsStepView: View {
         context.insert(room)
         project.programRooms?.append(room)
         openRoom = room
-    }
-
-    private func addRelation() {
-        guard rooms.count >= 2 else { return }
-        let relation = ProgramRelation(fromID: rooms[0].roomID, toID: rooms[1].roomID)
-        context.insert(relation)
-        project.programRelations?.append(relation)
-        editingRelation = relation
     }
 
     /// Ersetzt Räume und Nachbarschaften durch die lokale Start-Raumliste.

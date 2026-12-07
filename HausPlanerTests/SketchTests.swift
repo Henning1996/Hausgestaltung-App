@@ -342,4 +342,12 @@ final class SketchStorageTests: XCTestCase {
         let wohnen = try XCTUnwrap(PlanMapping.program(for: project).rooms.first { $0.id == "wohnen" })
         XCTAssertEqual(wohnen.targetAreaM2, 20, accuracy: 0.0001)
     }
+
+    func testProjectStatusCountsDockedRoomsOnGroundFloor() throws {
+        let context = try makeContext()
+        let project = makeProject(context, rooms: [("diele", .hallway, 10, 0), ("wohnen", .living, 20, 0), ("kueche", .kitchen, 12, 0), ("schlafen", .bedroom, 14, 1)])
+        XCTAssertEqual(project.status(of: .sketch), .open("Freiwillig: Räume grob anordnen"))
+        project.sketch = Sketch(docks: [SketchDock(roomID: "wohnen", parentID: "diele", side: .right)])
+        XCTAssertEqual(project.status(of: .sketch), .done("1 von 2 Räumen gelegt"))
+    }
 }

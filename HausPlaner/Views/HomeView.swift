@@ -28,6 +28,9 @@ struct HomeView: View {
     @State private var showGuide = false
     @State private var notice: String?
     @State private var pendingProposals = false
+    @State private var offerSketch = false
+    @State private var showSketch = false
+    @State private var launchAfterSketch = false
 
     private var serverReady: Bool { AIServerConfig.current != nil }
     private var hasRooms: Bool { !(project.programRooms ?? []).isEmpty }
@@ -110,6 +113,22 @@ struct HomeView: View {
             InterviewView(project: project) { start in
                 pendingProposals = start
                 showGuide = false
+            }
+        }
+        .confirmationDialog("Wollt ihr die Räume erst grob anordnen?", isPresented: $offerSketch, titleVisibility: .visible) {
+            Button("Skizze öffnen") { showSketch = true }
+            Button("Ohne Skizze erstellen") { launchProposals() }
+            Button("Abbrechen", role: .cancel) {}
+        }
+        .sheet(isPresented: $showSketch, onDismiss: {
+            if launchAfterSketch {
+                launchAfterSketch = false
+                launchProposals()
+            }
+        }) {
+            SketchOfferSheet(project: project) {
+                launchAfterSketch = true
+                showSketch = false
             }
         }
         .alert("Das geht noch nicht", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
@@ -231,6 +250,21 @@ struct HomeView: View {
             notice = AIServerError.notConfigured.localizedDescription
             return
         }
+        if shouldOfferSketch {
+            project.sketchOfferSeen = true
+            offerSketch = true
+            return
+        }
+        launchProposals()
+    }
+
+    /// Die Skizze wird einmal angeboten: vor den ersten Vorschlägen, solange noch nichts gelegt ist und es eine Diele gibt.
+    private var shouldOfferSketch: Bool {
+        !hasIdeas && project.sketchOfferSeen != true && project.sketch.docks.isEmpty
+            && PlanMapping.groundSketchRooms(for: project) != nil
+    }
+
+    private func launchProposals() {
         project.proposalsOutdated = false
         path.append(HomeRoute.proposals(generate: true))
     }

@@ -85,7 +85,7 @@ struct RuleFinding: Equatable {
 }
 
 enum GuideStep: Int, CaseIterable, Identifiable {
-    case plot, rules, placement, size, rooms, budget
+    case plot, rules, placement, size, rooms, sketch, budget
 
     var id: Int { rawValue }
 
@@ -96,6 +96,7 @@ enum GuideStep: Int, CaseIterable, Identifiable {
         case .placement: "Haus & Einfahrt"
         case .size: "Größe"
         case .rooms: "Räume & Wünsche"
+        case .sketch: "Skizze"
         case .budget: "Budget"
         }
     }
@@ -256,7 +257,8 @@ enum SiteRules {
     }
 
     /// Stand eines Schritts für die Liste „Eure Angaben“.
-    static func status(of step: GuideStep, input: SiteInput, roomCount: Int, groundFloorRoomArea: Double, budget: Double) -> StepStatus {
+    static func status(of step: GuideStep, input: SiteInput, roomCount: Int, groundFloorRoomArea: Double, budget: Double,
+                       sketchPlaced: Int = 0, sketchPlaceable: Int = 0) -> StepStatus {
         switch step {
         case .plot:
             guard input.plotArea > 0 else { return .open("Größe fehlt noch") }
@@ -277,6 +279,9 @@ enum SiteRules {
                 return .problem("Die Räume im Erdgeschoss (\(f(groundFloorRoomArea)) m²) passen nicht ins Haus (\(f(input.houseArea)) m²).")
             }
             return .done(roomCount == 1 ? "1 Raum" : "\(roomCount) Räume")
+        case .sketch:
+            guard sketchPlaced > 0 else { return .open("Freiwillig: Räume grob anordnen") }
+            return .done("\(sketchPlaced) von \(sketchPlaceable) \(sketchPlaceable == 1 ? "Raum" : "Räumen") gelegt")
         case .budget:
             guard budget.isFinite, budget > 0 else { return .open("Noch kein Budget") }
             return .done(PromptBuilder.formatEuro(budget))

@@ -49,7 +49,7 @@ struct AnswersView: View {
             }
             Section {
                 DisclosureGroup("Genauer einstellen") {
-                    ForEach([GuideStep.size, .rooms]) { step in
+                    ForEach([GuideStep.size, .rooms, .sketch]) { step in
                         let status = project.status(of: step)
                         Button { sheetStep = step } label: {
                             HStack(spacing: 12) {
