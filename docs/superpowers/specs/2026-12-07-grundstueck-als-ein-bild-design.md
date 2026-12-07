@@ -69,9 +69,10 @@ Bauantrag.
 
 Nach jedem Schritt ist die App benutzbar und kann aufs iPhone.
 
-1. **Verlass:** Fest bleibt fest (Hauslage), Sonnen-Bewertung richtig, Garage an die Einfahrt, Wünsche als
+1. **Verlass (gebaut, 0.12.0):** Fest bleibt fest (Hauslage), Sonnen-Bewertung richtig, Garage an die Einfahrt, Wünsche als
    geprüfte Liste am Entwurf, Architekten-Rolle und Arbeitsweise im Prompt, Regeln im Server.
-2. **Das eine Bild:** neuer Editor für iPhone, iPad, Mac.
+2. **Das eine Bild:** neuer Editor für iPhone, iPad, Mac. Dazu: Garage oder Carport darf an der
+   Grundstücksgrenze stehen (im Grenzabstand, am Ende der Einfahrt), nicht nur als Raum im Haus.
 3. **Der Ablauf:** drei Stufen, Vergleich, gezielte KI-Änderung mit Vorher-Nachher, Kritiker-Durchgang.
 4. **3D.**
 5. **Innen** mit Lichtplanung.
