@@ -1,6 +1,6 @@
 # Puzzeln vor dem Generieren – Entwurf
 
-Stand: 8.12.2026 (L-Form für den Skizzen-Vorschlag ergänzt, von Henning so gewünscht) · Schritt 2 von 3 (nach „Laufwege + Gartenseite“, vor „Oberfläche entschlacken“)
+Stand: 8.12.2026 (L-Form für den Skizzen-Vorschlag ergänzt, von Henning so gewünscht; Lage über Richtungen statt Vorlage, nach Versuchen mit Teil-Skizzen) · Schritt 2 von 3 (nach „Laufwege + Gartenseite“, vor „Oberfläche entschlacken“)
 
 ## Warum
 
@@ -98,15 +98,20 @@ Henning hat das Wie mir überlassen; gewählt ist Ansatz 2.
   IDs sind ein Eingabefehler.
 - **Nachbarschaften:** Zwei Kästchen mit gemeinsamer Kante sind Nachbarn. Diese Paare gehen als
   Wunsch-Beziehungen in das Programm aller Ideen und als Datenfeld in den Prompt.
-- **Vorschlag „Eure Skizze“:** entsteht ohne KI und steht an erster Stelle. Die Hülle folgt dem
-  Umriss der Skizze: das umschließende Rechteck im Seitenverhältnis der Skizze, in der Fläche
-  passend zum Raumprogramm und innerhalb des Baufensters; freie Ecken der Skizze werden zu
-  Aussparungen (L-Form, versetzte Form – dieselben Formen, die auch KI-Ideen haben dürfen,
-  höchstens zwei Aussparungen). Kleine freie Ecken (unter einem halben Raum) zählen nicht.
-  Lässt sich der Umriss so nicht abbilden (mehr als zwei Aussparungen, Loch in der Mitte), wird
-  die nächstliegende erlaubte Form genommen und das im Vorschlag gesagt. Die Skizze wird auf die Hülle skaliert und dient dem Rechner als Vorlage, an
-  der er nah bleibt (dieselbe Technik wie beim Weiterentwickeln); die Nachbarschaften gelten hier
-  als Pflicht. Geht das nicht auf, folgt ein zweiter Versuch, in dem die Nachbarschaften nur Wunsch sind; der Vorschlag sagt dann, dass nicht alle zu halten waren. Scheitert auch der, erscheint der Vorschlag wie andere gescheiterte Ideen mit Grund.
+- **Vorschlag „Eure Skizze“:** entsteht ohne KI und steht an erster Stelle. Die Lage wird über
+  **Richtungen** gehalten: Was in der Skizze rechts an der Diele liegt, muss auch im Grundriss
+  rechts an der Diele liegen (gemeinsame Wand, mindestens Türbreite). Das gilt für jedes Paar
+  benachbarter Kästchen und funktioniert auch, wenn nur drei Räume gelegt sind.
+  - **Fast vollständige Skizze** (die gelegten Räume machen mindestens 85 % der Erdgeschossfläche
+    aus): Die Hausform folgt dem Umriss der Skizze – das umschließende Rechteck, freie Ecken
+    werden zu Aussparungen (L-Form, versetzte Form; höchstens zwei, kleine Ecken unter 8 % zählen
+    nicht). Lässt sich der Umriss so nicht abbilden, wird die nächstliegende erlaubte Form
+    genommen und das im Vorschlag gesagt. Zusätzlich dient die skalierte Skizze als Vorlage.
+  - **Teil-Skizze:** Die Hausform ist das Rechteck aus den Angaben zum Haus; die übrigen Räume
+    verteilt der Rechner.
+  - Gehen die Richtungen als Pflicht nicht auf, folgt ein zweiter Versuch, in dem sie nur Wunsch
+    sind; der Vorschlag sagt dann, dass nicht alle zu halten waren. Scheitert auch der, erscheint
+    der Vorschlag wie andere gescheiterte Ideen mit Grund.
 - **Freie Ideen:** wie bisher von der KI, mindestens zwei. Sie dürfen spiegeln, drehen und die
   Hausform ändern; die Nachbarschaften sind für sie starke Wünsche.
 - Die Größenstufen kommen als angepasste Zielflächen im Programm der Anfrage an.
