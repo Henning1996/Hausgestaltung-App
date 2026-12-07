@@ -59,9 +59,10 @@ def plan(brief=BRIEF, lay=None, elements=TERRACE, move=False, prog=None):
     return plan_site(prog or program(), lay or layout(), ENVELOPE, [], brief, elements, [Direction.N], move=move)
 
 
-def test_driveway_is_extended_to_the_garage():
-    site = plan()
-    assert site.outdoor.driveway == Rect(x_mm=12000, y_mm=16000, width_mm=4000, depth_mm=14000)
+def test_driveway_stays_exactly_as_set():
+    assert plan().outdoor.driveway == DRIVE
+    assert plan(move=True, brief=BRIEF.model_copy(update={
+        "buildable": Rect(x_mm=3000, y_mm=3000, width_mm=14000, depth_mm=24000)})).outdoor.driveway == DRIVE
 
 
 def test_path_leads_from_driveway_to_front_door_without_crossing_the_house():
@@ -100,12 +101,11 @@ def test_terrace_away_from_living_is_reported():
     assert any("Wohn- oder Essbereich" in n for n in site.outdoor.notes)
 
 
-def test_driveway_moves_to_the_garage_when_the_house_cannot():
+def test_garage_not_in_front_of_driveway_is_reported_and_driveway_kept():
     drive = Rect(x_mm=4000, y_mm=25000, width_mm=3000, depth_mm=5000)
     site = plan(brief=BRIEF.model_copy(update={"driveway": drive}))
-    assert site.outdoor.driveway == Rect(x_mm=12500, y_mm=16000, width_mm=3000, depth_mm=14000)
-    assert any("Einfahrt an der Straße vor die Garage verlegt" in n for n in site.outdoor.notes)
-    assert not any("Flucht der Einfahrt" in n for n in site.outdoor.notes)
+    assert site.outdoor.driveway == drive
+    assert any("nicht vor eurer Einfahrt" in n for n in site.outdoor.notes)
 
 
 def test_garage_behind_other_rooms_is_reported():
@@ -176,7 +176,7 @@ def test_house_moves_so_garage_meets_driveway():
     assert site.envelope.x_mm == envelope.x_mm + dx and site.envelope.y_mm == envelope.y_mm + dy
     assert all(window.x_mm <= r.x_mm and r.right <= window.right for r in site.layout.rooms)
     assert any("gerückt" in n for n in site.outdoor.notes)
-    assert not any("Flucht" in n for n in site.outdoor.notes)
+    assert not any("nicht vor eurer Einfahrt" in n for n in site.outdoor.notes)
 
 
 def test_house_stays_without_building_window():

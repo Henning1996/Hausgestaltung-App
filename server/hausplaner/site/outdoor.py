@@ -74,7 +74,7 @@ class OutdoorPlan(ApiModel):
     result: GardenResult
     # Weg von der Einfahrt zur Haustür.
     paths: list[Rect]
-    # Einfahrt, falls nötig bis zur Garage verlängert.
+    # Einfahrt, unverändert wie von den Bauherren festgelegt.
     driveway: Rect | None
     # Grundstücksseiten (auf dem Plan) mit Hecke.
     hedges: list[EnvSide]
@@ -390,28 +390,6 @@ def _alignment_mm(garage: Rect, driveway: Rect, street: EnvSide) -> tuple[int, i
     return min(g1, d1) - max(g0, d0), min(g1 - g0, d1 - d0, 2500)
 
 
-def _beside(driveway: Rect, garage: Rect, street: EnvSide, plot: Rect) -> Rect:
-    """Einfahrt entlang der Straße vor die Garage verlegt (gleiche Breite und Länge)."""
-    if _horizontal(street):
-        x = _clamp(garage.x_mm + (garage.width_mm - driveway.width_mm) // 2 // GRID_MM * GRID_MM,
-                   0, plot.width_mm - driveway.width_mm)
-        return Rect(x_mm=x, y_mm=driveway.y_mm, width_mm=driveway.width_mm, depth_mm=driveway.depth_mm)
-    y = _clamp(garage.y_mm + (garage.depth_mm - driveway.depth_mm) // 2 // GRID_MM * GRID_MM,
-               0, plot.depth_mm - driveway.depth_mm)
-    return Rect(x_mm=driveway.x_mm, y_mm=y, width_mm=driveway.width_mm, depth_mm=driveway.depth_mm)
-
-
-def _reach(driveway: Rect, garage: Rect, street: EnvSide) -> Rect:
-    """Einfahrt von der Straße bis an die Garage (verlängert oder gekürzt)."""
-    if street == EnvSide.BOTTOM:
-        return _rect(driveway.x_mm, min(garage.bottom, driveway.bottom - GRID_MM), driveway.right, driveway.bottom) or driveway
-    if street == EnvSide.TOP:
-        return _rect(driveway.x_mm, driveway.y_mm, driveway.right, max(garage.y_mm, driveway.y_mm + GRID_MM)) or driveway
-    if street == EnvSide.RIGHT:
-        return _rect(min(garage.right, driveway.right - GRID_MM), driveway.y_mm, driveway.right, driveway.bottom) or driveway
-    return _rect(driveway.x_mm, driveway.y_mm, max(garage.x_mm, driveway.x_mm + GRID_MM), driveway.bottom) or driveway
-
-
 # MARK: Hauslage
 
 
@@ -442,16 +420,18 @@ def best_shift(program: RoomProgram, layout: Layout, envelope: Rect, brief: Outd
     }
 
     def blocks_driveway(dx: int, dy: int) -> bool:
-        # Zur Straße bleibt die Länge der Einfahrt frei: Platz für ein Auto vor Garage oder Haus.
+        # Die Einfahrt bleibt frei, und zur Straße bleibt Platz für ein Auto (höchstens 5 m nötig).
         if brief.driveway is None:
             return False
-        need = brief.driveway.depth_mm if _horizontal(brief.street_side) else brief.driveway.width_mm
+        if any(overlap_area_mm2(_shift(r, dx, dy), brief.driveway) for r in ground):
+            return True
+        length = brief.driveway.depth_mm if _horizontal(brief.street_side) else brief.driveway.width_mm
         house = _shift(_bbox(ground), dx, dy)
         free = {
             EnvSide.TOP: house.y_mm, EnvSide.BOTTOM: plot.depth_mm - house.bottom,
             EnvSide.LEFT: house.x_mm, EnvSide.RIGHT: plot.width_mm - house.right,
         }[brief.street_side]
-        return free < need
+        return free < min(length, 5000)
 
     def score(x: int, y: int) -> float:
         free = {
@@ -515,8 +495,8 @@ def _checks(
         elif driveway is not None:
             have, need = _alignment_mm(garage, driveway, brief.street_side)
             if have < need:
-                notes.append("Die Garage liegt nicht in der Flucht der Einfahrt. Verschiebt die Einfahrt "
-                             "oder das Haus, bis beide voreinander liegen.")
+                notes.append("Die Garage liegt nicht vor eurer Einfahrt. Über „Anpassen“ könnt ihr die Garage "
+                             "dorthin legen lassen.")
         neighbours = {types.get(r.id) for r in rooms if r.id != garage.id and shared_wall_mm(garage, r) >= MIN_WALL_MM}
         if not neighbours & {RoomType.HALLWAY, RoomType.UTILITY}:
             notes.append("Von der Garage kommt man nicht direkt in Diele oder Hauswirtschaft – "
@@ -565,20 +545,8 @@ def plan_site(
     rooms = [r for r in layout.rooms if r.storey == 0]
     names = {r.id: r for r in program.rooms}
 
+    # Die Einfahrt haben die Bauherren festgelegt: Sie bleibt genau dort.
     driveway = brief.driveway
-    garage = _garage(program, rooms)
-    if driveway is not None and garage is not None:
-        have, need = _alignment_mm(garage, driveway, brief.street_side)
-        if have < need and brief.street_side in _exterior_sides(garage, rooms):
-            # Das Haus ließ sich nicht weit genug rücken: Dann kommt die Einfahrt zur Garage.
-            plot = Rect(x_mm=0, y_mm=0, width_mm=program.plot.width_mm, depth_mm=program.plot.depth_mm)
-            moved = _reach(_beside(driveway, garage, brief.street_side, plot), garage, brief.street_side)
-            if not any(overlap_area_mm2(moved, r) for r in rooms):
-                driveway, have = moved, need
-                notes.append("Ich habe die Einfahrt an der Straße vor die Garage verlegt. Ist eure Zufahrt "
-                             "festgelegt, sagt es mir über „Anpassen“ – dann plane ich die Garage dorthin.")
-        elif have >= need:
-            driveway = _reach(driveway, garage, brief.street_side)
     paths, path_note = entrance_path(program, rooms, brief, driveway)
     if path_note:
         notes.append(path_note)

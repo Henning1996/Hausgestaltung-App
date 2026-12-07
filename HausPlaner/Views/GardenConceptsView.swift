@@ -291,8 +291,9 @@ struct GardenSketch: View {
             }
             for room in rooms {
                 let r = room.rect.applying(t)
-                ctx.fill(Path(r), with: .color(Color(.systemBackground)))
-                ctx.stroke(Path(r), with: .color(.primary), lineWidth: 1)
+                // Immer hell mit dunkler Schrift, auch im dunklen Modus.
+                ctx.fill(Path(r), with: .color(.white))
+                ctx.stroke(Path(r), with: .color(.black), lineWidth: 1)
                 label(room.name, in: r, ctx: &ctx)
             }
             ctx.stroke(Path(plotRect), with: .color(.primary.opacity(0.6)), lineWidth: 1)
