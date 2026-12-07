@@ -267,7 +267,7 @@ def test_candidate_report_has_no_duplicates_and_matches_full_validate():
     result = solve(prog)
     assert result.candidates
     c = result.candidates[0]
-    rep = validate(prog, c.layout)
+    rep = validate(prog, c.layout, circulation=False)  # der Solver kennt die Laufwege noch nicht
     assert rep.valid
     assert rep == c.report
     keys = [(r.rule_id, tuple(r.element_ids)) for r in rep.results if r.element_ids]

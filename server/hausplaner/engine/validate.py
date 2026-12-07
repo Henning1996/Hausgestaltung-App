@@ -5,6 +5,7 @@ from enum import StrEnum
 from itertools import combinations
 
 from hausplaner.engine.budget import form_limits
+from hausplaner.engine.circulation import living_at_hall, unreachable
 from hausplaner.engine.geometry import (
     components,
     contains,
@@ -91,6 +92,7 @@ def validate(
     previous: Layout | None = None,
     locked_ids: Sequence[str] = (),
     cutouts: Sequence[Rect] = (),
+    circulation: bool = True,  # Task 3 entfernt den Parameter wieder, sobald der Solver die Laufwege kennt
 ) -> ValidationReport:
     results: list[CheckResult] = []
 
@@ -232,6 +234,40 @@ def validate(
             add("layout.connected", CheckStatus.FAIL, ids,
                 f"Die Räume im Geschoss {storey} hängen nicht zusammen "
                 f"(mindestens {MIN_SHARED_WALL_MM} mm gemeinsame Wand nötig): {loose}.")
+
+    if circulation:
+        names = {r.id: r.name for r in program.rooms}
+        for storey, rooms in sorted(by_storey.items()):
+            missing = unreachable(program, rooms, storey)
+            if missing is None:
+                add("circulation.reachable", CheckStatus.NOT_CHECKED, [],
+                    f"Laufwege im Geschoss {storey} nicht geprüft: Der Eingangsraum fehlt.")
+            elif not missing:
+                add("circulation.reachable", CheckStatus.PASS,
+                    sorted(r.id for r in rooms if r.id in names),
+                    f"Jeder Raum im Geschoss {storey} ist von Diele oder Flur aus erreichbar.")
+            else:
+                parts = []
+                for rid in missing:
+                    room = next(r for r in rooms if r.id == rid)
+                    near = sorted(
+                        names[o.id] for o in rooms
+                        if o.id != rid and o.id in names
+                        and shared_wall_mm(room, o) >= MIN_SHARED_WALL_MM
+                    )
+                    if near:
+                        through = " oder ".join(f"„{n}“" for n in near)
+                        parts.append(f"In „{names[rid]}“ kommt man nur durch {through}.")
+                    else:
+                        parts.append(f"„{names[rid]}“ hat keine Wand zu Diele oder Flur.")
+                add("circulation.reachable", CheckStatus.FAIL, missing, " ".join(parts))
+        at_hall = living_at_hall(program, by_storey.get(0, []))
+        if at_hall is True:
+            add("circulation.living", CheckStatus.PASS, [],
+                "Der Wohn- oder Essbereich liegt direkt an der Diele.")
+        elif at_hall is False:
+            add("circulation.living", CheckStatus.FAIL, [],
+                "Von der Haustür kommt man nicht direkt in den Wohn- oder Essbereich.")
 
     ground = by_storey.get(0, [])
     stats = footprint_stats(ground)

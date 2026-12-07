@@ -184,7 +184,8 @@ def test_validator_reports_missing_upper_room_once_upper_storey_is_planned():
 
 def test_validator_warns_about_unused_upper_area():
     program, layout = _manual_layout()
-    report = validate(program, layout)
+    # Das Schlafzimmer liegt hier nur an der Treppe; dieser Test prüft nur die Fläche, nicht die Laufwege.
+    report = validate(program, layout, circulation=False)
     # oben fehlen 4 × 3,5 m über der Küche (Bad ist nur 2,5 tief) → Warnung, kein Fehler
     assert _status(report, "storey.footprint") == {CheckStatus.WARNING}
     assert report.valid

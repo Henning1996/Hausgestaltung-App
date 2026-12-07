@@ -843,7 +843,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                     )
                     if site.moved:
                         moved = item.program.model_copy(update={"envelope": site.envelope})
-                        report = validate(moved, site.layout, cutouts=site.cutouts)
+                        report = validate(moved, site.layout, cutouts=site.cutouts, circulation=False)
                         candidate = Candidate(layout=site.layout, report=report)
                         envelope, cutouts = site.envelope, site.cutouts
                     outdoor = site.outdoor

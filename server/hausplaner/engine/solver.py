@@ -700,6 +700,7 @@ def solve(
             previous=fixed_layout,
             locked_ids=tuple(sorted(fixed)),
             cutouts=cutouts,
+            circulation=False,
         )
         if dropped:
             report = report.model_copy(update={"results": [
