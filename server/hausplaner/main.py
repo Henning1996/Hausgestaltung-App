@@ -28,6 +28,7 @@ from hausplaner.ai.prompts import (
     critic_prompt,
     program_block,
     refine_prompt,
+    sketch_prompt,
 )
 from hausplaner.ai.providers import Provider, ProviderError, create_providers
 from hausplaner.ai.tasks import TASKS
@@ -48,6 +49,7 @@ from hausplaner.engine.concept import (
     turned_rect,
 )
 from hausplaner.engine.geometry import contains, overlap_area_mm2
+from hausplaner.engine.sketch import Sketch, check_sketch, near_layout, neighbours, sketch_concept
 from hausplaner.engine.storeys import add_upper
 from hausplaner.engine.solver import Candidate, SolveStatus, solve, solve_filled
 from hausplaner.engine.validate import validate
@@ -57,6 +59,8 @@ from hausplaner.model.schema import (
     Layout,
     Priority,
     Rect,
+    Relationship,
+    RelationType,
     RoomProgram,
     RoomType,
     Usage,
@@ -221,6 +225,8 @@ class ConceptsRequest(ApiModel):
     outdoor: OutdoorBrief | None = None
     # Wünsche als prüfbare Anforderungen (muss / wäre schön).
     requirements: list[Wish] = Field(default=[], max_length=40)
+    # Grobe Skizze des Erdgeschosses: daraus entsteht „Eure Skizze“, ihre Nachbarschaften gelten für alle Ideen.
+    sketch: Sketch | None = None
 
 
 class ConceptResult(ApiModel):
@@ -303,6 +309,30 @@ def _with_musts(program: RoomProgram, wishes: list[Wish]) -> RoomProgram:
     kept = [r for r in program.relationships if frozenset((r.from_id, r.to_id)) not in pairs]
     return program.model_copy(update={"relationships": [*kept, *musts]})
 
+
+def _with_neighbours(
+    program: RoomProgram, pairs: list[tuple[str, str]], priority: Priority
+) -> RoomProgram:
+    """Nachbarschaften aus der Skizze ins Programm. Paare, die das Programm schon nennt, bleiben,
+    wie sie sind; bei `REQUIRED` werden nur Wünsche zur Pflicht (Pflichten und Art bleiben)."""
+    wanted = {frozenset(pair) for pair in pairs}
+    kept = [
+        r for r in program.relationships
+        if priority != Priority.REQUIRED or r.priority == Priority.REQUIRED
+        or frozenset((r.from_id, r.to_id)) not in wanted
+    ]
+    named = {frozenset((r.from_id, r.to_id)) for r in kept}
+    added = [
+        Relationship.model_validate(
+            {"from": a, "to": b, "type": RelationType.ADJACENT, "priority": priority})
+        for a, b in pairs
+        if frozenset((a, b)) not in named
+    ]
+    return program.model_copy(update={"relationships": [*kept, *added]}) if added else program
+
+
+SKETCH_FALLBACK = " Nicht alle Nachbarschaften aus eurer Skizze ließen sich halten."
+SKETCH_SIMPLIFIED = " Die Hausform wurde vereinfacht."
 
 UPPER_MISSING = "Das Obergeschoss fehlt."
 UPPER_LOST = "Der bisherige Stand bleibt, denn ein Haus ohne Obergeschoss zeigen wir nicht."
@@ -754,64 +784,45 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
         brief = req.brief.strip()[:MAX_BRIEF_CHARS]
         wishes = all_wishes(req.requirements, req.program)
         program = _with_musts(req.program, wishes)
-        try:
-            completion = await asyncio.wait_for(
-                provider.complete(
-                    TASKS["concepts"]["system"],
-                    concepts_prompt(min(req.count + EXTRA_IDEAS, MAX_IDEAS), req.wishes)
-                    + (outdoor_prompt(req.outdoor, req.program) if req.outdoor else "")
-                    + wishes_prompt(wishes),
-                    cache_prefix=program_block(req.program, brief),
-                ),
-                limits.concepts_ai_s,
-            )
-        except TimeoutError:
-            raise ApiError(AI_TIMEOUT_MESSAGE, 504) from None
-        usage = Usage(
-            input_tokens=completion.input_tokens,
-            output_tokens=completion.output_tokens,
-            provider=provider_id,
-            model=completion.model,
-        )
-        try:
-            data = extract_json(completion.text)
-            gardens = split_outdoor(data) if req.outdoor else {}
-            concepts, dropped = parse_concepts(data, req.program)
-        except ConceptError as exc:
-            raise ApiError(str(exc), 502) from None
+        sketch = req.sketch if req.sketch is not None and req.sketch.rooms else None
+        pairs = neighbours(sketch) if sketch is not None else []
+        if sketch is not None:
+            try:
+                check_sketch(sketch, req.program)
+            except ConceptError as exc:
+                raise ApiError(str(exc), 422) from None
+            program = _with_neighbours(program, pairs, Priority.PREFERRED)
         open_ids = open_parking_ids(req.program, req.outdoor)
 
-        def resolve_one(concept: Concept, notes: list[str] | None = None):
+        def resolve_one(
+            concept: Concept, notes: list[str] | None = None, base: RoomProgram | None = None,
+            fail: bool = False,
+        ):
+            base = base or program
             try:
                 item = resolve(
-                    concept, program, anchor=req.program.envelope, keep_position=False
+                    concept, base, anchor=req.program.envelope, keep_position=False
                 )
             except ConceptError as exc:
+                if fail:
+                    raise
                 if notes is not None:
                     notes.append(f"Idee „{concept.title}“ verworfen: {exc}")
                 return None
             # Hülle passgenau zur Erdgeschossfläche: Dann füllen die Räume die Form ganz.
             try:
                 item = resolve(
-                    fit_to_program(concept, req.program), program,
+                    fit_to_program(concept, req.program), base,
                     anchor=req.program.envelope, keep_position=False,
                 )
             except ConceptError:
                 pass
             return with_garden_side(with_carport_side(item, req.outdoor), req.outdoor)
 
-        resolved = []
-        for concept in concepts:
-            if len(resolved) >= min(req.count + EXTRA_IDEAS, MAX_IDEAS):
-                break
-            item = resolve_one(concept, dropped)
-            if item is not None:
-                resolved.append(item)
-
         deadline = started + limits.concepts_total_s
         gate = asyncio.Semaphore(MAX_PARALLEL_SOLVES)
 
-        async def build(item) -> ConceptResult:
+        async def build(item, drawn: Sketch | None = None) -> ConceptResult:
             async with gate:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -822,6 +833,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                     )
                 # Erst mit der Garage fest am Hausrand vor der Einfahrt; geht das mit dieser
                 # Hausform nicht, als Wunsch (dann steht es als nicht erfüllt in der Liste).
+                near = near_layout(drawn, item.envelope) if drawn is not None else None
                 strict = with_garage_corner(item, req.outdoor, Priority.REQUIRED)
                 result = None
                 if strict is not item:
@@ -829,7 +841,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                         solve_filled, item.program, candidates=1,
                         time_limit_s=min(CONCEPT_SOLVE_S, remaining),
                         fallback_s=min(CONCEPT_SOLVE_S, remaining),
-                        cutouts=item.cutouts, facade=strict.facade,
+                        cutouts=item.cutouts, facade=strict.facade, near=near,
                     )
                     remaining = deadline - time.monotonic()
                 if result is None or not (result.status == SolveStatus.OK and result.candidates):
@@ -837,7 +849,8 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                         solve_filled, item.program, candidates=1,
                         time_limit_s=max(1.0, min(CONCEPT_SOLVE_S, remaining)),
                         fallback_s=max(1.0, min(2 * CONCEPT_SOLVE_S, remaining)),
-                        cutouts=item.cutouts, facade=with_garage_corner(item, req.outdoor).facade,
+                        cutouts=item.cutouts, near=near,
+                        facade=with_garage_corner(item, req.outdoor).facade,
                     )
                 ok = result.status == SolveStatus.OK and result.candidates
                 candidate, message = (result.candidates[0] if ok else None), result.message
@@ -874,6 +887,85 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 wishes=checked,
                 complete=candidate is None or not _lacks_upper(item.program, candidate.layout),
             )
+
+        gardens: dict = {}
+        sketch_task = None
+        if sketch is not None:
+            # Früh prüfen, damit eine unmögliche Skizze sofort eine klare Antwort bekommt.
+            try:
+                concept, exact = sketch_concept(sketch)
+                strict = resolve_one(
+                    concept, base=_with_neighbours(program, pairs, Priority.REQUIRED), fail=True
+                )
+                loose = resolve_one(concept, fail=True)
+            except ConceptError as exc:
+                raise ApiError(str(exc), 422) from None
+            except ValidationError as exc:
+                raise ApiError(_german_message(exc), 422) from None
+
+            async def build_sketch() -> ConceptResult:
+                """„Eure Skizze“: ohne KI aus den Kästchen; erst mit den Nachbarschaften als Pflicht,
+                geht das nicht, mit ihnen als Wunsch."""
+                result = await build(strict, sketch)
+                if result.status != SolveStatus.OK or result.candidate is None:
+                    second = await build(loose, sketch)
+                    if second.status == SolveStatus.OK and second.candidate is not None:
+                        result = second.model_copy(
+                            update={"message": second.message + SKETCH_FALLBACK}
+                        )
+                if not exact:
+                    result = result.model_copy(
+                        update={"message": result.message + SKETCH_SIMPLIFIED}
+                    )
+                return result
+
+            sketch_task = asyncio.create_task(build_sketch())
+
+        try:
+            try:
+                completion = await asyncio.wait_for(
+                    provider.complete(
+                        TASKS["concepts"]["system"],
+                        concepts_prompt(min(req.count + EXTRA_IDEAS, MAX_IDEAS), req.wishes)
+                        + (outdoor_prompt(req.outdoor, req.program) if req.outdoor else "")
+                        + wishes_prompt(wishes)
+                        + sketch_prompt(pairs),
+                        cache_prefix=program_block(req.program, brief),
+                    ),
+                    limits.concepts_ai_s,
+                )
+            except TimeoutError:
+                raise ApiError(AI_TIMEOUT_MESSAGE, 504) from None
+            usage = Usage(
+                input_tokens=completion.input_tokens,
+                output_tokens=completion.output_tokens,
+                provider=provider_id,
+                model=completion.model,
+            )
+            try:
+                data = extract_json(completion.text)
+                gardens = split_outdoor(data) if req.outdoor else {}
+                concepts, dropped = parse_concepts(data, req.program)
+            except ConceptError as exc:
+                raise ApiError(str(exc), 502) from None
+        except (ApiError, ProviderError) as exc:
+            if sketch_task is None:
+                raise
+            # Die Skizze braucht die KI nicht: Sie steht allein da, mit dem Grund der KI-Panne.
+            return ConceptsResponse(
+                results=[await sketch_task], dropped=[exc.message],
+                usage=Usage(
+                    input_tokens=0, output_tokens=0, provider=provider_id,
+                    model=getattr(provider, "model", ""),
+                ),
+            ).model_dump(mode="json", by_alias=True)
+        resolved = []
+        for concept in concepts:
+            if len(resolved) >= min(req.count + EXTRA_IDEAS, MAX_IDEAS):
+                break
+            item = resolve_one(concept, dropped)
+            if item is not None:
+                resolved.append(item)
 
         results = list(await asyncio.gather(*(build(item) for item in resolved)))
 
@@ -927,6 +1019,8 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             key=lambda r: (r.candidate is None, not r.complete, -sum(1 for w in r.wishes if w.met))
         )
         results = results[: req.count]
+        if sketch_task is not None:
+            results = [await sketch_task, *results]
         log.info(
             "concepts via %s: %d Ideen, %d verworfen, %d vom Kritiker verbessert, %d/%d Tokens, %d ms",
             provider_id, len(results), len(dropped), improved, usage.input_tokens,

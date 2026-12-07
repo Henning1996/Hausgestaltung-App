@@ -91,6 +91,14 @@ def program_block(program: RoomProgram, brief: str) -> str:
     return text
 
 
+def sketch_prompt(neighbours: list[tuple[str, str]]) -> str:
+    """Zusatz zum Ideen-Auftrag: welche Räume die Bauherren in ihrer Skizze nebeneinander gelegt haben."""
+    if not neighbours:
+        return ""
+    data = {"skizze": {"nachbarn": [list(pair) for pair in neighbours]}}
+    return "\nAngaben der Bauherren:\n" + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
 def concepts_prompt(count: int, wishes: str) -> str:
     text = (
         f"Entwirf {count} verschiedene Ideen für das Erdgeschoss. "

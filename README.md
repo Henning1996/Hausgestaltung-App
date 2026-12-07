@@ -87,6 +87,7 @@ Python-Dienst (FastAPI) mit zwei Aufgaben: die KI direkt anfragen (Claude und/od
 - `POST /v1/plan/solve` – `{ "program": {…}, "candidates": 1–5, "timeLimitS": 1–30 }` → Status `OK`/`INFEASIBLE`/`TIMEOUT`, Kandidaten mit Prüfbericht
 - `POST /v1/plan/validate` – `{ "program": {…}, "layout": {…}, "previousLayout"?, "lockedIds"? }` → Prüfbericht
 - `GET /v1/plan/fixtures`, `GET /v1/plan/fixtures/{id}` – Test-Raumprogramme (`klein`, `referenz-eg`, `zu-gross`, `zu-schmal`)
+- `POST /v1/plan/concepts` nimmt optional `sketch` (`{ "rooms": [{ "id", "xMm", "yMm", "widthMm", "depthMm" }] }`, eine grobe Skizze des Erdgeschosses) an: Daraus entsteht ohne KI der Vorschlag „Eure Skizze“ als erstes Ergebnis, und die Nachbarschaften der Skizze gelten als Wunsch für alle Ideen der KI.
 
 Datenmodell (`server/hausplaner/model/schema.py`): ganzzahlige Millimeter, feste Raum-IDs, Pflicht/Wunsch, Raumbeziehungen. Phase 1 platziert nur das Erdgeschoss; Wände, Türen, Treppen und Baugrenzen sind noch nicht geprüft und stehen im Bericht als `NOT_CHECKED`. Laufwege werden geprüft (`circulation.reachable`, `circulation.living`) und vom Solver eingehalten: Kein Weg führt durch Schlaf-, Kinder- oder Badezimmer, und Wohnen oder Essen liegt direkt an der Diele. Als Gartenseite zählt eine Hausseite erst ab 5 m freier Tiefe, ohne Carport und Einfahrt.
 

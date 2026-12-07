@@ -23,3 +23,9 @@ def test_example_relationship_types_are_valid():
     valid = {t.value for t in RelationType}
     for found in re.findall(r'"type": "([a-z_]+)"', prompts._ONE_CONCEPT):
         assert found in valid
+
+
+def test_sketch_prompt_is_data_only():
+    assert prompts.sketch_prompt([]) == ""
+    text = prompts.sketch_prompt([("diele", "wohnen"), ("kueche", "wohnen")])
+    assert '"skizze":{"nachbarn":[["diele","wohnen"],["kueche","wohnen"]]}' in text

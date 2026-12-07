@@ -21,14 +21,15 @@ from hausplaner.model.schema import (
 MAX_SKETCH_ROOMS = 30
 MIN_CUTOUT_SHARE = 0.08  # freie Ecken unter diesem Anteil des Rahmens zählen nicht
 MAX_CUTOUTS = 2
+MAX_COORD_MM = 100_000  # 100 m: weit mehr als jedes Grundstück, schützt vor absurden Zahlen
 
 
 class SketchRoom(ApiModel):
     id: str
-    x_mm: int
-    y_mm: int
-    width_mm: int = Field(gt=0)
-    depth_mm: int = Field(gt=0)
+    x_mm: int = Field(ge=-MAX_COORD_MM, le=MAX_COORD_MM)
+    y_mm: int = Field(ge=-MAX_COORD_MM, le=MAX_COORD_MM)
+    width_mm: int = Field(gt=0, le=MAX_COORD_MM)
+    depth_mm: int = Field(gt=0, le=MAX_COORD_MM)
 
     @property
     def right(self) -> int:

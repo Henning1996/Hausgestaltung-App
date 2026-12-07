@@ -1,0 +1,97 @@
+import json
+
+import pytest
+
+from hausplaner.ai.providers import ProviderError
+from hausplaner.engine.sketch import Sketch, SketchRoom
+from tests.test_api_concepts import FOUR, FakeAI, client, post
+
+
+def box(room_id: str, x: float, y: float, w: float, d: float) -> dict:
+    return {"id": room_id, "xMm": round(x * 1000), "yMm": round(y * 1000),
+            "widthMm": round(w * 1000), "depthMm": round(d * 1000)}
+
+
+# Ein L-förmiges Erdgeschoss, das alle acht Räume lückenlos füllt (Küche links, Diele in der Mitte).
+SKETCH = {"rooms": [
+    box("wohnen", 2.5, 0, 7.5, 4.5), box("kueche", 0, 3.5, 2.5, 4.5),
+    box("speisekammer", 2.5, 4.5, 2, 2), box("wc", 2.5, 6.5, 2, 1.5),
+    box("diele", 4.5, 4.5, 3, 3.5), box("hauswirtschaft", 7.5, 4.5, 2.5, 3.5),
+    box("buero-1", 0, 8, 5, 2.5), box("buero-2", 5, 8, 5, 2.5),
+]}
+
+
+def test_sketch_result_comes_first_and_keeps_the_layout_roughly():
+    r = post(client(FakeAI(json.dumps(FOUR))), sketch=SKETCH).json()["results"]
+    assert r[0]["concept"]["title"] == "Eure Skizze" and r[0]["status"] == "OK"
+    rooms = {x["id"]: x for x in r[0]["candidate"]["layout"]["rooms"]}
+    assert rooms["kueche"]["xMm"] < rooms["wohnen"]["xMm"]        # Küche links vom Wohnen
+    assert rooms["diele"]["yMm"] > rooms["wohnen"]["yMm"]          # Diele unter dem Wohnen
+    assert rooms["buero-1"]["yMm"] > rooms["diele"]["yMm"]         # Büros ganz unten
+    assert len(r) >= 3
+
+
+def test_all_ideas_get_the_neighbours_as_wishes():
+    ai = FakeAI(json.dumps(FOUR))
+    post(client(ai), sketch=SKETCH)
+    prompt = ai.calls[0]["prompt"]
+    assert '"skizze"' in prompt and '"nachbarn"' in prompt
+    assert '["diele","wohnen"]' in prompt
+
+
+def test_without_sketch_nothing_changes():
+    ai = FakeAI(json.dumps(FOUR))
+    plain = post(client(ai)).json()
+    assert "skizze" not in ai.calls[0]["prompt"]
+    assert all(r["concept"]["title"] != "Eure Skizze" for r in plain["results"])
+    empty = post(client(FakeAI(json.dumps(FOUR))), sketch={"rooms": []}).json()
+    assert empty["results"] == plain["results"] and empty["dropped"] == plain["dropped"]
+
+
+def test_empty_sketch_is_like_no_sketch():
+    ai = FakeAI(json.dumps(FOUR))
+    r = post(client(ai), sketch={"rooms": []})
+    assert r.status_code == 200 and "skizze" not in ai.calls[0]["prompt"]
+
+
+def test_unknown_room_in_sketch_is_422():
+    bad = {"rooms": [box("gibtsnicht", 0, 0, 3, 3)]}
+    r = post(client(FakeAI(json.dumps(FOUR))), sketch=bad)
+    assert r.status_code == 422 and "gibtsnicht" in r.json()["error"]
+
+
+def test_sketch_too_big_for_the_plot_is_422_not_500():
+    huge = {"rooms": [box("wohnen", 0, 0, 90, 90)]}
+    r = post(client(FakeAI(json.dumps(FOUR))), sketch=huge)
+    assert r.status_code == 422 and r.json()["error"]
+
+
+def test_sketch_survives_an_ai_failure():
+    class Broken(FakeAI):
+        async def complete(self, *a, **k):
+            raise ProviderError("Die KI ist gerade nicht erreichbar.")
+
+    r = post(client(Broken("")), sketch=SKETCH)
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body["results"]) == 1 and body["results"][0]["concept"]["title"] == "Eure Skizze"
+    assert any("KI" in d for d in body["dropped"])
+
+
+def test_unholdable_neighbours_fall_back_to_wishes():
+    # Das WC soll an Wohnen, beiden Büros und der Küche liegen: Als Pflicht geht das nicht.
+    crowded = {"rooms": [
+        box("wohnen", 3, 0, 6, 3), box("buero-1", 0, 3, 3, 3), box("wc", 3, 3, 1.5, 1.5),
+        box("buero-2", 4.5, 3, 3, 3), box("kueche", 3, 4.5, 1.5, 3), box("diele", 0, 6, 3, 3),
+    ]}
+    r = post(client(FakeAI(json.dumps(FOUR))), sketch=crowded).json()["results"][0]
+    assert r["concept"]["title"] == "Eure Skizze"
+    assert r["status"] == "OK" and "Nicht alle Nachbarschaften" in r["message"]
+
+
+def test_sketch_room_coordinates_are_bounded():
+    with pytest.raises(ValueError):
+        SketchRoom(id="a", x_mm=200_000, y_mm=0, width_mm=1000, depth_mm=1000)
+    with pytest.raises(ValueError):
+        SketchRoom(id="a", x_mm=0, y_mm=0, width_mm=200_000, depth_mm=1000)
+    Sketch(rooms=[SketchRoom(id="a", x_mm=-100_000, y_mm=100_000, width_mm=100_000, depth_mm=1000)])
