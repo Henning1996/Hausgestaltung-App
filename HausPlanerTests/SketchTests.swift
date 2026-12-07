@@ -308,4 +308,38 @@ final class SketchStorageTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(areas["wohnen"]), 16, accuracy: 0.0001)
         XCTAssertEqual(try XCTUnwrap(areas["diele"]), 12.5, accuracy: 0.0001)
     }
+
+    func testStaleDocksAndStepsAreDropped() throws {
+        let context = try makeContext()
+        let project = makeProject(context, rooms: [("diele", .hallway, 9, 0), ("wohnen", .living, 16, 0), ("schlafen", .bedroom, 14, 1)])
+        project.sketch = Sketch(
+            docks: [SketchDock(roomID: "wohnen", parentID: "diele", side: .right),
+                    SketchDock(roomID: "schlafen", parentID: "diele", side: .bottom),
+                    SketchDock(roomID: "geloescht", parentID: "diele", side: .top)],
+            sizeSteps: ["wohnen": 1, "schlafen": 1, "geloescht": 1])
+        XCTAssertEqual(PlanMapping.sketch(for: project)?.rooms.map(\.id), ["diele", "wohnen"])
+        let areas = Dictionary(uniqueKeysWithValues: PlanMapping.program(for: project).rooms.map { ($0.id, $0.targetAreaM2) })
+        XCTAssertEqual(try XCTUnwrap(areas["wohnen"]), 20, accuracy: 0.0001)
+        XCTAssertEqual(areas["schlafen"], 14)
+        XCTAssertNil(areas["geloescht"])
+    }
+
+    func testRootOnlyHasNoSketchAndNoScaling() throws {
+        let context = try makeContext()
+        let project = makeProject(context, rooms: [("diele", .hallway, 9, 0), ("wohnen", .living, 16, 0)])
+        project.sketch = Sketch(docks: [], sizeSteps: ["diele": 1, "wohnen": 1])
+        XCTAssertNil(PlanMapping.sketch(for: project))
+        let areas = Dictionary(uniqueKeysWithValues: PlanMapping.program(for: project).rooms.map { ($0.id, $0.targetAreaM2) })
+        XCTAssertEqual(areas["diele"], 9)
+        XCTAssertEqual(areas["wohnen"], 16)
+    }
+
+    /// Entscheidung: Die Größenstufe steckt im Programm selbst, also rechnen auch Prüfen und Weiterentwickeln damit.
+    func testProgramCarriesSizeStepForValidateAndRefine() throws {
+        let context = try makeContext()
+        let project = makeProject(context, rooms: [("diele", .hallway, 9, 0), ("wohnen", .living, 16, 0)])
+        project.sketch = Sketch(docks: [SketchDock(roomID: "wohnen", parentID: "diele", side: .right)], sizeSteps: ["wohnen": 1])
+        let wohnen = try XCTUnwrap(PlanMapping.program(for: project).rooms.first { $0.id == "wohnen" })
+        XCTAssertEqual(wohnen.targetAreaM2, 20, accuracy: 0.0001)
+    }
 }

@@ -30,34 +30,36 @@ enum PlanMapping {
 
     /// Die Kästchen der Skizze (Eingangsraum plus alles Angedockte); leer, wenn nichts angedockt ist
     /// oder es keinen Eingangsraum im Erdgeschoss gibt.
-    private static func sketchCells(for project: Project) -> [SketchCell] {
+    private static func sketchState(for project: Project) -> (sketch: Sketch, cells: [SketchCell]) {
         let ground = project.sortedProgramRooms.filter { $0.storey == 0 }
-        guard let root = ground.first(where: { $0.typeRaw == RoomType.hallway.rawValue }) else { return [] }
+        guard let root = ground.first(where: { $0.typeRaw == RoomType.hallway.rawValue }) else { return (Sketch(), []) }
         let infos = ground.map { SketchRoomInfo(id: $0.roomID, name: $0.name, type: $0.type, area: $0.targetArea) }
         let sketch = SketchLogic.pruned(project.sketch, rooms: infos, rootID: root.roomID)
         let cells = SketchLogic.cells(sketch, rooms: infos, rootID: root.roomID)
-        return cells.count > 1 ? cells : []
+        return cells.count > 1 ? (sketch, cells) : (Sketch(), [])
     }
 
     /// Die Skizze für die Vorschläge; `nil`, wenn nichts angedockt ist. Ursprung = kleinste x/y der Kästchen.
     static func sketch(for project: Project) -> PlanSketch? {
-        let cells = sketchCells(for: project)
+        let cells = sketchState(for: project).cells
         guard let minX = cells.map(\.x).min(), let minY = cells.map(\.y).min() else { return nil }
         return PlanSketch(rooms: cells.map {
             PlanSketchRoom(id: $0.roomID, xMm: $0.x - minX, yMm: $0.y - minY, widthMm: $0.width, depthMm: $0.depth)
         })
     }
 
+    /// Die Größenstufen der Skizze gelten für jede Anfrage, die aus dem Programm gebaut wird (Vorschläge, Prüfen,
+    /// Weiterentwickeln), damit alles an denselben Zielgrößen gemessen wird. Die gespeicherte Raumliste ändert sich nie.
     static func program(for project: Project) -> PlanProgram {
-        // Größenstufen gelten nur in der Anfrage und nur für Räume der Skizze.
-        let sketchRooms = Set(sketchCells(for: project).map(\.roomID))
-        let steps = project.sketch.sizeSteps
-        var rooms = project.sortedProgramRooms.map {
-            PlanRoomRequirement(
-                id: $0.roomID, name: $0.name, type: $0.typeRaw, storey: $0.storey,
-                targetAreaM2: sketchRooms.contains($0.roomID) ? $0.targetArea * SketchLogic.factor(step: steps[$0.roomID] ?? 0) : $0.targetArea,
-                areaTolerancePct: $0.tolerancePercent,
-                minWidthMm: mm($0.minWidth), priority: $0.isRequired ? "required" : "preferred")
+        let state = sketchState(for: project)
+        let sketchRooms = Set(state.cells.map(\.roomID))
+        var rooms = project.sortedProgramRooms.map { room in
+            let scale = sketchRooms.contains(room.roomID) ? SketchLogic.factor(step: state.sketch.sizeSteps[room.roomID] ?? 0) : 1
+            return PlanRoomRequirement(
+                id: room.roomID, name: room.name, type: room.typeRaw, storey: room.storey,
+                targetAreaM2: room.targetArea * scale,
+                areaTolerancePct: room.tolerancePercent,
+                minWidthMm: mm(room.minWidth), priority: room.isRequired ? "required" : "preferred")
         }
         var relations = relationships(of: project)
         addStairs(to: &rooms, relations: &relations)
