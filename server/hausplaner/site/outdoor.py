@@ -74,7 +74,7 @@ class OutdoorPlan(ApiModel):
     result: GardenResult
     # Weg von der Einfahrt zur Haustür.
     paths: list[Rect]
-    # Einfahrt, unverändert wie von den Bauherren festgelegt.
+    # Einfahrt: Lage und Breite wie festgelegt, Länge bis zur Garage angepasst.
     driveway: Rect | None
     # Grundstücksseiten (auf dem Plan) mit Hecke.
     hedges: list[EnvSide]
@@ -390,6 +390,17 @@ def _alignment_mm(garage: Rect, driveway: Rect, street: EnvSide) -> tuple[int, i
     return min(g1, d1) - max(g0, d0), min(g1 - g0, d1 - d0, 2500)
 
 
+def _reach(driveway: Rect, garage: Rect, street: EnvSide) -> Rect:
+    """Einfahrt an derselben Stelle und gleich breit, in der Länge bis an die Garage angepasst."""
+    if street == EnvSide.BOTTOM:
+        return _rect(driveway.x_mm, min(garage.bottom, driveway.bottom - GRID_MM), driveway.right, driveway.bottom) or driveway
+    if street == EnvSide.TOP:
+        return _rect(driveway.x_mm, driveway.y_mm, driveway.right, max(garage.y_mm, driveway.y_mm + GRID_MM)) or driveway
+    if street == EnvSide.RIGHT:
+        return _rect(min(garage.right, driveway.right - GRID_MM), driveway.y_mm, driveway.right, driveway.bottom) or driveway
+    return _rect(driveway.x_mm, driveway.y_mm, max(garage.x_mm, driveway.x_mm + GRID_MM), driveway.bottom) or driveway
+
+
 # MARK: Hauslage
 
 
@@ -545,8 +556,14 @@ def plan_site(
     rooms = [r for r in layout.rooms if r.storey == 0]
     names = {r.id: r for r in program.rooms}
 
-    # Die Einfahrt haben die Bauherren festgelegt: Sie bleibt genau dort.
+    # Lage und Breite der Einfahrt haben die Bauherren festgelegt; nur die Länge passt sich an.
     driveway = brief.driveway
+    garage = _garage(program, rooms)
+    if driveway is not None and garage is not None:
+        have, need = _alignment_mm(garage, driveway, brief.street_side)
+        reached = _reach(driveway, garage, brief.street_side)
+        if have >= need and not any(overlap_area_mm2(reached, r) for r in rooms):
+            driveway = reached
     paths, path_note = entrance_path(program, rooms, brief, driveway)
     if path_note:
         notes.append(path_note)

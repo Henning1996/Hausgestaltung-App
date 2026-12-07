@@ -59,10 +59,10 @@ def plan(brief=BRIEF, lay=None, elements=TERRACE, move=False, prog=None):
     return plan_site(prog or program(), lay or layout(), ENVELOPE, [], brief, elements, [Direction.N], move=move)
 
 
-def test_driveway_stays_exactly_as_set():
-    assert plan().outdoor.driveway == DRIVE
-    assert plan(move=True, brief=BRIEF.model_copy(update={
-        "buildable": Rect(x_mm=3000, y_mm=3000, width_mm=14000, depth_mm=24000)})).outdoor.driveway == DRIVE
+def test_driveway_keeps_place_and_width_but_reaches_the_garage():
+    drive = plan().outdoor.driveway
+    assert drive == Rect(x_mm=12000, y_mm=16000, width_mm=4000, depth_mm=14000)
+    assert (drive.x_mm, drive.width_mm, drive.bottom) == (DRIVE.x_mm, DRIVE.width_mm, DRIVE.bottom)
 
 
 def test_path_leads_from_driveway_to_front_door_without_crossing_the_house():
