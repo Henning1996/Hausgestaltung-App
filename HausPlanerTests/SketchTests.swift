@@ -1,0 +1,151 @@
+import XCTest
+@testable import HausPlaner
+
+final class SketchTests: XCTestCase {
+    private func info(_ id: String, _ type: RoomType = .living, area: Double = 16) -> SketchRoomInfo {
+        SketchRoomInfo(id: id, name: id, type: type, area: area)
+    }
+
+    private func overlap(_ a: SketchCell, _ b: SketchCell) -> Bool {
+        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.depth && b.y < a.y + a.depth
+    }
+
+    func testSizePerStep() {
+        XCTAssertEqual(SketchLogic.factor(step: -1), 0.8)
+        XCTAssertEqual(SketchLogic.factor(step: 0), 1.0)
+        XCTAssertEqual(SketchLogic.factor(step: 1), 1.25)
+        let normal = SketchLogic.size(area: 20, step: 0)
+        XCTAssertEqual(normal.width, 4500); XCTAssertEqual(normal.depth, 4500)
+        let big = SketchLogic.size(area: 20, step: 1)
+        XCTAssertEqual(big.width, 5000); XCTAssertEqual(big.depth, 5000)
+        let small = SketchLogic.size(area: 20, step: -1)
+        XCTAssertEqual(small.width, 4000); XCTAssertEqual(small.depth, 4000)
+    }
+
+    func testSizeHasMinimum() {
+        let tiny = SketchLogic.size(area: 1, step: -1)
+        XCTAssertEqual(tiny.width, 1500); XCTAssertEqual(tiny.depth, 1500)
+    }
+
+    func testRootAtOriginAndDockedRoomTouchesIt() {
+        let rooms = [info("r", .hallway, area: 16), info("a", area: 16)]
+        let sketch = Sketch(docks: [SketchDock(roomID: "a", parentID: "r", side: .right)])
+        let cells = SketchLogic.cells(sketch, rooms: rooms, rootID: "r")
+        XCTAssertEqual(cells.first, SketchCell(roomID: "r", x: 0, y: 0, width: 4000, depth: 4000))
+        XCTAssertEqual(cells.last, SketchCell(roomID: "a", x: 4000, y: -3000, width: 4000, depth: 4000)) // erste Stelle: -(4000 - 1000)
+    }
+
+    func testTwoRoomsOnSameSideDoNotOverlap() {
+        let rooms = [info("r"), info("a"), info("b")]
+        let sketch = Sketch(docks: [
+            SketchDock(roomID: "a", parentID: "r", side: .top),
+            SketchDock(roomID: "b", parentID: "r", side: .top),
+        ])
+        let cells = SketchLogic.cells(sketch, rooms: rooms, rootID: "r")
+        XCTAssertEqual(cells.count, 3)
+        for i in cells.indices { for j in cells.indices where i < j {
+            XCTAssertFalse(overlap(cells[i], cells[j]), "\(cells[i]) / \(cells[j])")
+        } }
+        let a = cells.first { $0.roomID == "a" }!, b = cells.first { $0.roomID == "b" }!
+        XCTAssertEqual(a.y + a.depth, 0)
+        XCTAssertEqual(b.y + b.depth, 0)
+    }
+
+    func testCanDockFalseWhenSideIsFull() {
+        // Wurzel 4000 mm breit, Räume 4000 mm breit: Startpositionen -3000 ... 3000.
+        // a landet bei -3000, b bei 1000, für c bleibt keine Stelle mit ≥ 1000 mm Kante.
+        let rooms = [info("r"), info("a"), info("b"), info("c")]
+        var sketch = Sketch()
+        for id in ["a", "b"] {
+            XCTAssertTrue(SketchLogic.canDock(id, to: "r", side: .top, in: sketch, rooms: rooms, rootID: "r"), id)
+            sketch.docks.append(SketchDock(roomID: id, parentID: "r", side: .top))
+        }
+        XCTAssertEqual(SketchLogic.cells(sketch, rooms: rooms, rootID: "r").count, 3)
+        XCTAssertFalse(SketchLogic.canDock("c", to: "r", side: .top, in: sketch, rooms: rooms, rootID: "r"))
+        XCTAssertTrue(SketchLogic.canDock("c", to: "r", side: .bottom, in: sketch, rooms: rooms, rootID: "r"))
+    }
+
+    func testCanDockFalseForMissingRoomOrParent() {
+        let rooms = [info("r"), info("a")]
+        XCTAssertFalse(SketchLogic.canDock("zzz", to: "r", side: .left, in: Sketch(), rooms: rooms, rootID: "r"))
+        XCTAssertFalse(SketchLogic.canDock("a", to: "zzz", side: .left, in: Sketch(), rooms: rooms, rootID: "r"))
+        XCTAssertTrue(SketchLogic.canDock("a", to: "r", side: .left, in: Sketch(), rooms: rooms, rootID: "r"))
+    }
+
+    func testRemovingTakesDependantsAlong() {
+        let sketch = Sketch(docks: [
+            SketchDock(roomID: "a", parentID: "r", side: .right),
+            SketchDock(roomID: "b", parentID: "a", side: .right),
+            SketchDock(roomID: "c", parentID: "b", side: .bottom),
+            SketchDock(roomID: "d", parentID: "r", side: .left),
+        ], sizeSteps: ["a": 1])
+        XCTAssertEqual(SketchLogic.dependants(of: "a", in: sketch), ["b", "c"])
+        let result = SketchLogic.removing("a", from: sketch)
+        XCTAssertEqual(result.docks.map(\.roomID), ["d"])
+    }
+
+    func testPrunedDropsUnknownRooms() {
+        let rooms = [info("r"), info("a"), info("c")]
+        let sketch = Sketch(docks: [
+            SketchDock(roomID: "a", parentID: "r", side: .right),
+            SketchDock(roomID: "x", parentID: "a", side: .right),
+            SketchDock(roomID: "c", parentID: "x", side: .bottom),
+        ], sizeSteps: ["a": 1, "x": -1])
+        let result = SketchLogic.pruned(sketch, rooms: rooms, rootID: "r")
+        XCTAssertEqual(result.docks.map(\.roomID), ["a"])
+        XCTAssertEqual(result.sizeSteps, ["a": 1])
+    }
+
+    func testGuestWCWarning() {
+        let rooms = [info("r", .living), info("w", .wc, area: 4), info("h", .hallway, area: 9)]
+        let far = Sketch(docks: [SketchDock(roomID: "w", parentID: "r", side: .right)])
+        let cellsFar = SketchLogic.cells(far, rooms: rooms, rootID: "r")
+        XCTAssertEqual(SketchLogic.warnings(cells: cellsFar, rooms: rooms, rootID: "r")["w"], "Das Gäste-WC gehört an die Diele.")
+        let near = Sketch(docks: [SketchDock(roomID: "h", parentID: "r", side: .right),
+                                  SketchDock(roomID: "w", parentID: "h", side: .bottom)])
+        let cellsNear = SketchLogic.cells(near, rooms: rooms, rootID: "r")
+        XCTAssertNil(SketchLogic.warnings(cells: cellsNear, rooms: rooms, rootID: "r")["w"])
+    }
+
+    func testNoWindowWarning() {
+        // Wohnraum in der Mitte, von vier Räumen umschlossen.
+        let rooms = [info("r", .hallway), info("m", .living, area: 4)] + ["t", "b", "l", "p"].map { info($0, .storage) }
+        let sketch = Sketch(docks: [
+            SketchDock(roomID: "m", parentID: "r", side: .right),
+        ])
+        // Nur an einer Seite angedockt: Außenkanten frei.
+        let open = SketchLogic.cells(sketch, rooms: rooms, rootID: "r")
+        XCTAssertNil(SketchLogic.warnings(cells: open, rooms: rooms, rootID: "r")["m"])
+        // Umschlossen: 4 Meter Diele (links), Räume oben/unten/rechts.
+        let cells = [
+            SketchCell(roomID: "m", x: 0, y: 0, width: 2000, depth: 2000),
+            SketchCell(roomID: "r", x: -4000, y: -1000, width: 4000, depth: 4000),
+            SketchCell(roomID: "t", x: 0, y: -2000, width: 2000, depth: 2000),
+            SketchCell(roomID: "b", x: 0, y: 2000, width: 2000, depth: 2000),
+            SketchCell(roomID: "l", x: 2000, y: -1000, width: 2000, depth: 4000),
+        ]
+        let warnings = SketchLogic.warnings(cells: cells, rooms: rooms, rootID: "r")
+        XCTAssertEqual(warnings["m"], "Dieser Raum bekäme kein Fenster.")
+        XCTAssertNil(warnings["t"]) // Abstellraum ist kein Aufenthaltsraum
+    }
+
+    func testDeterministic() {
+        let rooms = [info("r"), info("a"), info("b"), info("c", area: 25)]
+        let sketch = Sketch(docks: [
+            SketchDock(roomID: "a", parentID: "r", side: .top),
+            SketchDock(roomID: "b", parentID: "r", side: .top),
+            SketchDock(roomID: "c", parentID: "a", side: .left),
+        ], sizeSteps: ["b": 1, "c": -1])
+        let first = SketchLogic.cells(sketch, rooms: rooms, rootID: "r")
+        for _ in 0..<20 { XCTAssertEqual(SketchLogic.cells(sketch, rooms: rooms, rootID: "r"), first) }
+    }
+
+    func testSkipsDockWithMissingParentOrRoom() {
+        let rooms = [info("r"), info("a")]
+        let sketch = Sketch(docks: [
+            SketchDock(roomID: "a", parentID: "ghost", side: .top),
+            SketchDock(roomID: "ghost2", parentID: "r", side: .top),
+        ])
+        XCTAssertEqual(SketchLogic.cells(sketch, rooms: rooms, rootID: "r").map(\.roomID), ["r"])
+    }
+}
