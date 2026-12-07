@@ -76,11 +76,15 @@ struct House3DView: View {
     private func space(_ index: Int) -> WalkSpace? {
         guard levels.indices.contains(index) else { return nil }
         let floor = levels[index]
-        return WalkSpace(rooms: variant.planRooms(floor: floor), openings: (variant.openings ?? []).filter { $0.floor == floor }.map(\.spec))
+        return WalkSpace(rooms: variant.planRooms(floor: floor), openings: specs(floor: floor))
+    }
+
+    private func specs(floor: Int) -> [OpeningSpec] {
+        (variant.openings ?? []).filter { $0.floor == floor }.map(\.spec)
     }
 
     private func enter() {
-        guard let floor = levels.first, let start = WalkSpace.start(in: variant.planRooms(floor: floor)) else { return }
+        guard let floor = levels.first, let start = WalkSpace.start(in: variant.planRooms(floor: floor), openings: specs(floor: floor)) else { return }
         (position, level, yaw, pitch, stick) = (start.point, 0, start.yaw, 0, .zero)
         inside = true
         stage.setVisible(upper: true, roof: true)
@@ -97,7 +101,7 @@ struct House3DView: View {
 
     private func jump(to room: PlanRoom, level index: Int) {
         (position, level) = (CGPoint(x: room.rect.midX, y: room.rect.midY), index)
-        yaw = room.rect.width > room.rect.height ? -.pi / 2 : 0
+        yaw = WalkSpace.viewYaw(in: room, openings: specs(floor: levels[index]))
         pitch = 0
         placeCamera()
     }
@@ -140,6 +144,7 @@ struct House3DView: View {
             } label: {
                 Label("In einen Raum springen", systemImage: "figure.walk").frame(maxWidth: .infinity)
             }
+            .menuOrder(.fixed)
             .buttonStyle(.bordered)
             Text("Durch Türen und Durchgänge geht ihr einfach hindurch. Ins andere Geschoss kommt ihr über „In einen Raum springen“. Möbel und Treppe sind noch nicht zu sehen.")
                 .font(.caption).foregroundStyle(.secondary)

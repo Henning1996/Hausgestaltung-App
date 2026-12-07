@@ -50,10 +50,32 @@ struct WalkSpace {
                         dy: (forward.z * Double(stick.dy) + right.z * Double(stick.dx)) * distance)
     }
 
-    /// Startpunkt: der Wohnraum, sonst der größte Raum. Blick entlang der langen Raumseite.
-    static func start(in rooms: [PlanRoom]) -> (point: CGPoint, yaw: Double)? {
+    /// Startpunkt: der Wohnraum, sonst der größte Raum. Blick zum Fenster.
+    static func start(in rooms: [PlanRoom], openings: [OpeningSpec] = []) -> (point: CGPoint, yaw: Double)? {
         let room = rooms.first { $0.type == .living } ?? rooms.max { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height }
         guard let room else { return nil }
-        return (CGPoint(x: room.rect.midX, y: room.rect.midY), room.rect.width > room.rect.height ? -.pi / 2 : 0)
+        return (CGPoint(x: room.rect.midX, y: room.rect.midY), viewYaw(in: room, openings: openings))
+    }
+
+    /// Blickrichtung beim Betreten eines Raums: zum breitesten Fenster, sonst zur Tür, sonst entlang der langen Seite.
+    static func viewYaw(in room: PlanRoom, openings: [OpeningSpec]) -> Double {
+        let r = room.rect, near: CGFloat = 0.35
+        func yaw(to spec: OpeningSpec) -> Double? {
+            let c = spec.center
+            if spec.axis == .horizontal, c.x > r.minX, c.x < r.maxX {
+                if abs(c.y - r.minY) < near { return 0 }
+                if abs(c.y - r.maxY) < near { return .pi }
+            }
+            if spec.axis == .vertical, c.y > r.minY, c.y < r.maxY {
+                if abs(c.x - r.minX) < near { return .pi / 2 }
+                if abs(c.x - r.maxX) < near { return -.pi / 2 }
+            }
+            return nil
+        }
+        let sorted = openings.sorted { $0.width > $1.width }
+        for group in [sorted.filter { $0.kind == .window }, sorted.filter { $0.kind != .window }] {
+            if let found = group.lazy.compactMap(yaw).first { return found }
+        }
+        return r.width > r.height ? -.pi / 2 : 0
     }
 }

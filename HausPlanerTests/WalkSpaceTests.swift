@@ -62,6 +62,22 @@ final class WalkSpaceTests: XCTestCase {
         XCTAssertNil(WalkSpace.start(in: []))
     }
 
+    func testViewTurnsToTheWidestWindowThenTheDoor() {
+        let room = PlanRoom(key: "w", name: "Wohnen", type: .living, rect: CGRect(x: 0, y: 0, width: 6, height: 4))
+        func spec(_ kind: OpeningKind, _ center: CGPoint, _ axis: Axis, _ width: CGFloat) -> OpeningSpec {
+            OpeningSpec(kind: kind, center: center, axis: axis, width: width, swingSign: 1, hingeAtStart: true)
+        }
+        let door = spec(.door, CGPoint(x: 0, y: 2), .vertical, 0.9)
+        let small = spec(.window, CGPoint(x: 3, y: 0), .horizontal, 1.0)
+        let wide = spec(.window, CGPoint(x: 3, y: 4), .horizontal, 2.4)
+        let elsewhere = spec(.window, CGPoint(x: 9, y: 4), .horizontal, 3.0)
+        XCTAssertEqual(WalkSpace.viewYaw(in: room, openings: [door, small, wide, elsewhere]), .pi, accuracy: 1e-9)
+        XCTAssertEqual(WalkSpace.viewYaw(in: room, openings: [door, small]), 0, accuracy: 1e-9)
+        XCTAssertEqual(WalkSpace.viewYaw(in: room, openings: [door, elsewhere]), .pi / 2, accuracy: 1e-9)
+        XCTAssertEqual(WalkSpace.viewYaw(in: room, openings: []), -.pi / 2, accuracy: 1e-9)
+        XCTAssertEqual(WalkSpace.start(in: [room], openings: [wide])?.yaw ?? 0, .pi, accuracy: 1e-9)
+    }
+
     func testTinyRoomsStayWalkable() {
         let tiny = [PlanRoom(key: "s", name: "Speis", type: .storage, rect: CGRect(x: 0, y: 0, width: 0.4, height: 2))]
         XCTAssertTrue(WalkSpace(rooms: tiny, openings: []).canStand(at: CGPoint(x: 0.2, y: 1)))
