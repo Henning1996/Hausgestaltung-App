@@ -28,7 +28,7 @@ struct IdeasView: View {
                 VStack(spacing: 14) {
                     ProgressView()
                     Text("Vorschläge werden entworfen …").foregroundStyle(.secondary)
-                    Text("Das kann bis zu einer Minute dauern.").font(.caption).foregroundStyle(.tertiary)
+                    Text("Das dauert ein bis zwei Minuten. Ihr könnt das iPhone solange sperren.").font(.caption).foregroundStyle(.tertiary)
                     Button("Abbrechen") {
                         task?.cancel()
                         model.cancel()

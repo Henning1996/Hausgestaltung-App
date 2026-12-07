@@ -181,12 +181,20 @@ struct AIServerClient {
 
     /// Schickt die Anfrage ab und liefert die Antwortdaten; Fehler wie gehabt
     /// als `AIServerError` (Servertext bei Nicht-200, `.unreachable` bei Netzfehlern).
-    private func send(_ request: URLRequest) async throws -> Data {
+    /// `long`: Die Anfrage dauert lange und soll weiterlaufen, wenn das iPhone gesperrt wird.
+    private func send(_ request: URLRequest, long: Bool = false) async throws -> Data {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            // Im Test (eigene Session) bleibt es beim direkten Weg.
+            if long, session === URLSession.shared {
+                (data, response) = try await BackgroundSender.shared.data(for: request)
+            } else {
+                (data, response) = try await session.data(for: request)
+            }
         } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch let error as URLError where error.code == .timedOut {
             throw AIServerError.timeout
@@ -242,7 +250,7 @@ struct AIServerClient {
         outdoor: PlanOutdoorBrief? = nil
     ) async throws -> PlanConceptsResponse {
         let data = try await send(try makeConceptsRequest(
-            program: program, count: count, wishes: wishes, brief: brief, provider: provider, outdoor: outdoor))
+            program: program, count: count, wishes: wishes, brief: brief, provider: provider, outdoor: outdoor), long: true)
         return try decode(PlanConceptsResponse.self, from: data)
     }
 
@@ -275,7 +283,7 @@ struct AIServerClient {
     func gardenConcepts(
         site: GardenSite, wishes: [String], style: String, notes: String, provider: AIProviderChoice
     ) async throws -> GardenResponse {
-        let data = try await send(try makeGardenRequest(site: site, wishes: wishes, style: style, notes: notes, provider: provider))
+        let data = try await send(try makeGardenRequest(site: site, wishes: wishes, style: style, notes: notes, provider: provider), long: true)
         return try decode(GardenResponse.self, from: data)
     }
 
@@ -286,7 +294,7 @@ struct AIServerClient {
     ) async throws -> PlanRefineResponse {
         let data = try await send(try makeRefineRequest(
             program: program, concept: concept, envelope: envelope, layout: layout,
-            pinned: pinned, wish: wish, brief: brief, provider: provider, turn: turn, outdoor: outdoor))
+            pinned: pinned, wish: wish, brief: brief, provider: provider, turn: turn, outdoor: outdoor), long: true)
         return try decode(PlanRefineResponse.self, from: data)
     }
 
