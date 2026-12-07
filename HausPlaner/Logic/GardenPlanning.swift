@@ -196,6 +196,7 @@ enum GardenPlanning {
             streetSide: project.streetSide.rawValue, driveway: planRect(drivewayRect(for: project)),
             buildable: planRect(SiteRules.buildableRect(plotWidth: project.plotWidth, plotDepth: project.plotDepth,
                                                         boundaryDistance: project.ruleBoundaryDistance)),
+            freePlacement: project.houseFreePlacement,
             maxSealedShare: share > 0 && share <= 1 ? share : 0.6, poolSize: project.poolSize.rawValue,
             wishes: project.gardenWishes.map(\.prompt), style: project.gardenStyle.label, sun: sun,
             carport: project.parking == .carport, kitchenView: (choices["blick"] ?? []).contains("kueche"),

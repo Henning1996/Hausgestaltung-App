@@ -56,6 +56,7 @@ struct IdeaCard: View {
                 CostLine(project: project, costs: project.estimate(layout: current.candidate.layout, program: plan, exteriorCorners: metrics.exteriorCorners))
                 if let outdoor {
                     OutdoorSummary(project: project, outdoor: outdoor)
+                    WishSummary(results: IdeaStore.currentWishes(of: idea))
                 }
                 NavigationLink {
                     ReportView(report: current.candidate.report, roomNames: names)
@@ -141,6 +142,54 @@ private struct AdoptIdeaModifier: ViewModifier {
             ? "„\(name)“ ist jetzt euer Entwurf."
             : "„\(name)“ ist jetzt euer Entwurf – mit Garten."
         shown = true
+    }
+}
+
+/// „Eure Wünsche: 10 von 12 erfüllt“ – offene Punkte mit Grund, erfüllte zum Aufklappen.
+struct WishSummary: View {
+    let results: [PlanWishResult]
+
+    static func counts(_ results: [PlanWishResult]) -> (met: Int, total: Int) {
+        let judged = results.filter { $0.met != nil }
+        return (judged.filter { $0.met == true }.count, judged.count)
+    }
+
+    var body: some View {
+        let counts = Self.counts(results)
+        let open = results.filter { $0.met == false }
+        let met = results.filter { $0.met == true }
+        if counts.total > 0 {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Eure Wünsche: \(counts.met) von \(counts.total) erfüllt",
+                      systemImage: open.isEmpty ? "checkmark.seal.fill" : "checklist")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(open.isEmpty ? AnyShapeStyle(.green) : AnyShapeStyle(Color.primary))
+                ForEach(open) { wish in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Label(wish.label + (wish.must ? " (Muss)" : ""), systemImage: "xmark.circle")
+                            .foregroundStyle(wish.must ? AnyShapeStyle(.red) : AnyShapeStyle(.orange))
+                        if !wish.reason.isEmpty {
+                            Text(wish.reason).foregroundStyle(.secondary).padding(.leading, 28)
+                        }
+                    }
+                    .font(.footnote)
+                }
+                if !met.isEmpty {
+                    DisclosureGroup("Erfüllt (\(met.count))") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(met) { wish in
+                                Label(wish.label, systemImage: "checkmark.circle")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .font(.footnote)
+                }
+            }
+            .accessibilityElement(children: .contain)
+        }
     }
 }
 

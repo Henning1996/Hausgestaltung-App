@@ -28,7 +28,7 @@ struct IdeasView: View {
                 VStack(spacing: 14) {
                     ProgressView()
                     Text("Vorschläge werden entworfen …").foregroundStyle(.secondary)
-                    Text("Das dauert ein bis zwei Minuten. Ihr könnt das iPhone solange sperren.").font(.caption).foregroundStyle(.tertiary)
+                    Text("Das dauert zwei bis drei Minuten. Ihr könnt das iPhone solange sperren.").font(.caption).foregroundStyle(.tertiary)
                     Button("Abbrechen") {
                         task?.cancel()
                         model.cancel()
@@ -92,7 +92,8 @@ struct IdeasView: View {
         let outdoor = GardenPlanning.brief(for: project)
         task = Task {
             await model.generate(project: project, context: context) { program, wishes, brief in
-                try await client.concepts(program: program, wishes: wishes, brief: brief, provider: .standard, outdoor: outdoor)
+                try await client.concepts(program: program, wishes: wishes, brief: brief, provider: .standard, outdoor: outdoor,
+                                          requirements: Interview.wishList(project: project))
             }
         }
     }

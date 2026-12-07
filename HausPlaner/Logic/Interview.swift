@@ -78,6 +78,8 @@ struct InterviewAnswers: Codable, Equatable {
     var adjustments: [RoomAdjustment] = []
     /// Übernommene Wünsche fürs Entwerfen (ein Satz je Wunsch).
     var wishes: [String] = []
+    /// Je Wunsch (ID aus `Interview.wishList`): vom Standard abweichend „muss“ oder „wäre schön“.
+    var mustOverrides: [String: Bool] = [:]
 
     init() {}
 
@@ -87,6 +89,7 @@ struct InterviewAnswers: Codable, Equatable {
         notes = try container.decodeIfPresent([String: String].self, forKey: .notes) ?? [:]
         adjustments = try container.decodeIfPresent([RoomAdjustment].self, forKey: .adjustments) ?? []
         wishes = try container.decodeIfPresent([String].self, forKey: .wishes) ?? []
+        mustOverrides = try container.decodeIfPresent([String: Bool].self, forKey: .mustOverrides) ?? [:]
     }
 }
 
@@ -444,6 +447,60 @@ enum Interview {
                 return !project.interviewChoice(id).isEmpty
             }
         }
+    }
+
+    /// Die Antworten als prüfbare Anforderungen: Der Server prüft jede am fertigen Entwurf.
+    static func wishList(project: Project) -> [PlanWish] {
+        let choices = project.interviewChoices
+        let garden = project.gardenWishes
+        var list: [PlanWish] = []
+        func add(_ id: String, _ kind: String, _ label: String, must: Bool, rooms: [RoomType] = [], others: [RoomType] = []) {
+            list.append(PlanWish(id: id, kind: kind, label: label, must: must,
+                                 rooms: rooms.map(\.rawValue), others: others.map(\.rawValue)))
+        }
+        if !one("kochen", choices).isEmpty {
+            add("kochen", "adjacent", "Küche direkt am Essplatz", must: true, rooms: [.kitchen], others: [.dining, .living])
+        }
+        if one("alter", choices) == "ja" {
+            add("alter", "ground_floor", "Schlafen und Bad im Erdgeschoss", must: true, rooms: [.bedroom, .bath])
+        }
+        let views: [(String, String, RoomType)] = [("wohnen", "Wohnen", .living), ("essen", "Essplatz", .dining),
+                                                   ("kueche", "Küche", .kitchen), ("arbeiten", "Arbeitszimmer", .office)]
+        for (id, name, type) in views where (choices["blick"] ?? []).contains(id) {
+            add("blick-\(id)", "garden_view", "Blick in den Garten aus: \(name)", must: false, rooms: [type])
+        }
+        if (choices["tiere"] ?? []).contains("hund") {
+            add("hund", "exterior", "Hauswirtschaft mit Tür nach draußen (Hund)", must: false, rooms: [.utility])
+        }
+        if project.parking != .none {
+            let name = project.parking == .carport ? "Carport" : "Garage"
+            add("garage-einfahrt", "garage_at_driveway", "\(name) am Hausrand vor der Einfahrt", must: true)
+            add("garage-haus", "garage_to_house",
+                "\(project.parking == .carport ? "Vom Carport" : "Von der Garage") direkt in Diele oder Hauswirtschaft", must: false)
+        }
+        if garden.contains(.terrace) {
+            add("terrasse-wohnen", "terrace_at_living", "Terrasse direkt am Wohn- oder Essbereich", must: true)
+            let sun = ["morgens": "Morgensonne", "mittags": "Mittagssonne", "abends": "Abendsonne"][one("abends", choices)]
+            add("terrasse-sonne", "terrace_sun", "Terrasse zur \(sun ?? "Sonne (Süden oder Westen)")", must: false)
+        }
+        if garden.contains(.pool) {
+            add("pool-sonne", "pool_sun", "Pool in der Sonne, nicht im Hausschatten", must: false)
+            add("pool-sicht", "pool_visible", "Pool vom Wohnbereich aus sichtbar", must: false)
+        }
+        let overrides = project.interviewAnswers.mustOverrides
+        return list.map { wish in
+            var wish = wish
+            if let must = overrides[wish.id] { wish.must = must }
+            return wish
+        }
+    }
+
+    /// Schaltet einen Wunsch zwischen „muss“ und „wäre schön“ um.
+    static func setMust(_ must: Bool, wishID: String, project: Project) {
+        var answers = project.interviewAnswers
+        answers.mustOverrides[wishID] = must
+        project.interviewAnswers = answers
+        project.proposalsOutdated = true
     }
 
     /// Eine Zeile für die Startseite: wie weit die Angaben sind.

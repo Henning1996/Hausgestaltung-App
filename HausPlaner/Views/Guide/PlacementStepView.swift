@@ -18,6 +18,13 @@ struct PlacementStepView: View {
                 RuleFindingsList(findings: findings, okText: "Das Haus steht richtig.")
             }
             Section {
+                Toggle("Haus beliebig platzieren", isOn: $project.houseFreePlacement)
+            } footer: {
+                Text(project.houseFreePlacement
+                     ? "Die Entwürfe dürfen das Haus verschieben: Es rückt möglichst nach Norden, damit der Garten im Süden und Westen groß und sonnig bleibt."
+                     : "Das Haus bleibt in jedem Entwurf dort, wo ihr es hingeschoben habt. Ändert sich die Hausgröße, bleibt die Ecke stehen, die am nächsten an der Grundstücksgrenze liegt.")
+            }
+            Section {
                 Picker("Haustür", selection: $project.entranceSide) {
                     ForEach(EntranceSide.allCases) { Text($0.label).tag($0) }
                 }

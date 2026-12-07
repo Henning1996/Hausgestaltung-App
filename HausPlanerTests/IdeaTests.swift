@@ -96,7 +96,7 @@ final class IdeaTests: XCTestCase {
         let program = PlanProgram(
             plot: PlanPlot(widthMm: 20000, depthMm: 30000, northDegrees: 0), envelope: envelope, rooms: [], relationships: [])
         let c = try client.makeConceptsRequest(program: program, count: 4, wishes: "w", brief: "b", provider: .standard)
-        XCTAssertEqual(c.timeoutInterval, 135)
+        XCTAssertEqual(c.timeoutInterval, 190)
         XCTAssertEqual(c.url?.path, "/v1/plan/concepts")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(c.httpBody)) as? [String: Any])
         XCTAssertNil(body["provider"])
@@ -214,7 +214,11 @@ final class IdeaTests: XCTestCase {
         project.roomProgram = String(repeating: "R", count: 1000)
         project.wishes = String(repeating: "W", count: 1000)
         project.decisions = String(repeating: "D", count: 1000)
-        XCTAssertLessThanOrEqual(IdeaStore.briefText(for: project).count, 1500)
+        // Übliche Längen kommen vollständig an …
+        XCTAssertTrue(IdeaStore.briefText(for: project).hasSuffix(String(repeating: "D", count: 1000)))
+        // … erst sehr lange Texte werden gekürzt.
+        project.decisions = String(repeating: "D", count: 9000)
+        XCTAssertLessThanOrEqual(IdeaStore.briefText(for: project).count, 6000)
         let small = Project(name: "Q")
         small.wishes = "Garten"
         XCTAssertTrue(IdeaStore.briefText(for: small).contains("Garten"))

@@ -122,6 +122,7 @@ struct AIServerClient {
         var brief: String
         var provider: String?
         var outdoor: PlanOutdoorBrief?
+        var requirements: [PlanWish]?
     }
 
     private struct RefineBody: Encodable {
@@ -136,26 +137,28 @@ struct AIServerClient {
         /// Vierteldrehungen im Uhrzeigersinn; fehlt ohne Drehung.
         var turn: Int?
         var outdoor: PlanOutdoorBrief?
+        var requirements: [PlanWish]?
     }
 
     func makeConceptsRequest(
         program: PlanProgram, count: Int, wishes: String, brief: String, provider: AIProviderChoice,
-        outdoor: PlanOutdoorBrief? = nil
+        outdoor: PlanOutdoorBrief? = nil, requirements: [PlanWish] = []
     ) throws -> URLRequest {
         var request = try makeJSONRequest(
             path: "v1/plan/concepts",
             body: ConceptsBody(
                 program: program, count: min(max(count, 3), 5), wishes: wishes, brief: brief,
-                provider: provider == .standard ? nil : provider.rawValue, outdoor: outdoor))
-        // Server-Budget: 60 s mit API, 120 s mit Abo-Anbieter (claude-cli/codex-cli) – plus Puffer.
-        request.timeoutInterval = 135
+                provider: provider == .standard ? nil : provider.rawValue, outdoor: outdoor,
+                requirements: requirements.isEmpty ? nil : requirements))
+        // Server-Budget: 90 s mit API, 170 s mit Abo-Anbieter (claude-cli/codex-cli) – plus Puffer.
+        request.timeoutInterval = 190
         return request
     }
 
     func makeRefineRequest(
         program: PlanProgram, concept: PlanConcept, envelope: PlanRect, layout: PlanLayout,
         pinned: [String], wish: String, brief: String, provider: AIProviderChoice, turn: Int = 0,
-        outdoor: PlanOutdoorBrief? = nil
+        outdoor: PlanOutdoorBrief? = nil, requirements: [PlanWish] = []
     ) throws -> URLRequest {
         var request = try makeJSONRequest(
             path: "v1/plan/refine",
@@ -163,7 +166,7 @@ struct AIServerClient {
                 program: program, concept: concept, envelope: envelope, layout: layout,
                 pinned: pinned, wish: wish, brief: brief,
                 provider: provider == .standard ? nil : provider.rawValue, turn: turn > 0 ? turn % 4 : nil,
-                outdoor: outdoor))
+                outdoor: outdoor, requirements: requirements.isEmpty ? nil : requirements))
         // Server-Budget: 40 s mit API, 80 s mit Abo-Anbieter – plus Puffer.
         request.timeoutInterval = 95
         return request
@@ -247,10 +250,11 @@ struct AIServerClient {
 
     func concepts(
         program: PlanProgram, count: Int = 4, wishes: String, brief: String, provider: AIProviderChoice,
-        outdoor: PlanOutdoorBrief? = nil
+        outdoor: PlanOutdoorBrief? = nil, requirements: [PlanWish] = []
     ) async throws -> PlanConceptsResponse {
         let data = try await send(try makeConceptsRequest(
-            program: program, count: count, wishes: wishes, brief: brief, provider: provider, outdoor: outdoor), long: true)
+            program: program, count: count, wishes: wishes, brief: brief, provider: provider, outdoor: outdoor,
+            requirements: requirements), long: true)
         return try decode(PlanConceptsResponse.self, from: data)
     }
 
@@ -290,11 +294,12 @@ struct AIServerClient {
     func refine(
         program: PlanProgram, concept: PlanConcept, envelope: PlanRect, layout: PlanLayout,
         pinned: [String], wish: String, brief: String, provider: AIProviderChoice, turn: Int = 0,
-        outdoor: PlanOutdoorBrief? = nil
+        outdoor: PlanOutdoorBrief? = nil, requirements: [PlanWish] = []
     ) async throws -> PlanRefineResponse {
         let data = try await send(try makeRefineRequest(
             program: program, concept: concept, envelope: envelope, layout: layout,
-            pinned: pinned, wish: wish, brief: brief, provider: provider, turn: turn, outdoor: outdoor), long: true)
+            pinned: pinned, wish: wish, brief: brief, provider: provider, turn: turn, outdoor: outdoor,
+            requirements: requirements), long: true)
         return try decode(PlanRefineResponse.self, from: data)
     }
 

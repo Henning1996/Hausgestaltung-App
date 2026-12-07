@@ -309,11 +309,13 @@ struct RefineView: View {
         let turn = model.turns
         // Hatte die Idee einen Garten, wird er zum neuen Grundriss neu gesetzt.
         let outdoor = IdeaStore.currentOutdoor(of: idea).flatMap { GardenPlanning.brief(for: project, current: $0) }
+        let requirements = Interview.wishList(project: project)
         model.start(project: project, context: context) { program, concept, envelope, layout, pinned, wish, brief in
             try await client.refine(program: program, concept: concept, envelope: envelope, layout: layout,
                                     pinned: pinned, wish: wish, brief: brief, provider: .standard, turn: turn,
-                                    outdoor: outdoor)
+                                    outdoor: outdoor, requirements: requirements)
         }
+                    WishSummary(results: IdeaStore.currentWishes(of: idea))
     }
 
     private func adopt() {

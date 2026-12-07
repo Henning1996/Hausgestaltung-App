@@ -34,6 +34,20 @@ struct AnswersView: View {
                 Text("Tippt ein Kapitel an, um eure Antworten zu ändern.")
             }
             Section {
+                NavigationLink {
+                    WishesView(project: project)
+                } label: {
+                    let wishes = Interview.wishList(project: project)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Eure Wünsche")
+                        Text("\(wishes.filter(\.must).count) Muss, \(wishes.filter { !$0.must }.count) wäre schön")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            } footer: {
+                Text("Jeder Entwurf wird daran geprüft. Hier legt ihr fest, was sein muss.")
+            }
+            Section {
                 DisclosureGroup("Genauer einstellen") {
                     ForEach([GuideStep.size, .rooms]) { step in
                         let status = project.status(of: step)
@@ -86,5 +100,44 @@ struct AnswersView: View {
         case .open: Image(systemName: "circle").foregroundStyle(.secondary)
         case .problem: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
         }
+    }
+}
+
+/// Die Wünsche aus den Antworten: je Wunsch „muss“ oder „wäre schön“.
+struct WishesView: View {
+    @Bindable var project: Project
+
+    var body: some View {
+        let wishes = Interview.wishList(project: project)
+        List {
+            Section {
+                ForEach(wishes) { wish in
+                    Toggle(isOn: Binding(
+                        get: { wish.must },
+                        set: { Interview.setMust($0, wishID: wish.id, project: project) }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(wish.label)
+                            Text(wish.must ? "Muss" : "Wäre schön").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } footer: {
+                Text(wishes.isEmpty
+                     ? "Sobald ihr die Fragen beantwortet habt, stehen hier eure Wünsche."
+                     : "Eingeschaltet heißt „muss“: Entwürfe, die das nicht schaffen, zeigen wir nicht. Je mehr sein muss, desto weniger verschiedene Entwürfe sind möglich. Die Wünsche selbst ändert ihr in den Kapiteln.")
+            }
+            Section {
+                Label("Jeder Aufenthaltsraum hat ein Fenster nach draußen", systemImage: "checkmark.shield")
+                Label("Die Treppe liegt an der Diele", systemImage: "checkmark.shield")
+                Label("Garage oder Carport liegt am Hausrand vor der Einfahrt", systemImage: "checkmark.shield")
+            } header: {
+                Text("Gilt immer")
+            } footer: {
+                Text("Diese Regeln eines Architekten prüft der Server bei jedem Entwurf.")
+            }
+        }
+        .navigationTitle("Eure Wünsche")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

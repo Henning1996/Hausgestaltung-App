@@ -162,6 +162,31 @@ struct PlanConceptResult: Codable, Equatable {
     var cutouts: [PlanRect]
     /// Garten, Weg und Einfahrt passend zu diesem Grundriss (fehlt bei älteren Vorschlägen).
     var outdoor: PlanOutdoor?
+    /// Geprüfte Wünsche und Architekten-Regeln (fehlt bei älteren Vorschlägen).
+    var wishes: [PlanWishResult]?
+}
+
+/// Ein Wunsch als prüfbare Anforderung an den Entwurf.
+struct PlanWish: Codable, Equatable, Identifiable {
+    var id: String
+    var kind: String
+    var label: String
+    var must: Bool
+    /// Betroffene Raumtypen (`RoomType`).
+    var rooms: [String] = []
+    var others: [String] = []
+}
+
+/// Ergebnis der Prüfung eines Wunsches am fertigen Entwurf.
+struct PlanWishResult: Codable, Equatable, Identifiable {
+    var id: String
+    var label: String
+    var must: Bool
+    /// nil = ließ sich an diesem Entwurf nicht prüfen.
+    var met: Bool?
+    var reason: String
+    /// Feste Architekten-Regel (nicht selbst gewählt).
+    var rule: Bool
 }
 
 /// Ein Gartenelement, wie die KI es sich wünscht (ohne Koordinaten).
@@ -179,6 +204,8 @@ struct PlanOutdoorBrief: Codable, Equatable {
     var driveway: PlanRect?
     /// Baufenster: Darin darf der Server das Haus verschieben (fehlt = Haus bleibt, wo es ist).
     var buildable: PlanRect?
+    /// Nur dann rückt der Server das Haus zur besten Lage; sonst bleibt es, wo es gesetzt wurde.
+    var freePlacement: Bool?
     var maxSealedShare: Double
     var poolSize: String
     var wishes: [String]
@@ -223,4 +250,6 @@ struct PlanRefineResponse: Codable, Equatable {
     var usage: PlanUsage?
     /// Garten je Vorschlag (gleiche Reihenfolge wie `candidates`).
     var outdoors: [PlanOutdoor]?
+    /// Geprüfte Wünsche je Vorschlag (gleiche Reihenfolge wie `candidates`).
+    var wishes: [[PlanWishResult]]?
 }

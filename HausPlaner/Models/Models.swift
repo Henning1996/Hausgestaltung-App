@@ -99,6 +99,8 @@ final class Project {
     var interviewData: Data?
     var interviewPosition: String = ""
     var proposalsOutdated: Bool = false
+    /// Darf der Server das Haus auf dem Grundstück zur besten Lage rücken? Standard: Es bleibt, wo es gesetzt wurde.
+    var houseFreePlacement: Bool = false
 
     /// Gespeicherte KI-Ideen (Phase 2b).
     @Relationship(deleteRule: .cascade, inverse: \IdeaRecord.project)

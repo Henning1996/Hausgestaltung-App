@@ -180,7 +180,17 @@ def check_wishes(
                 if brief.driveway is None:
                     return True, ""
                 have, need = _alignment_mm(garage, brief.driveway, brief.street_side)
-                return have >= need, "" if have >= need else "Sie liegt nicht vor eurer Einfahrt."
+                if have >= need:
+                    return True, ""
+                if brief.buildable is not None:
+                    # Wie viel der Einfahrt liegt überhaupt vor dem Baufenster?
+                    possible, _ = _alignment_mm(brief.buildable, brief.driveway, brief.street_side)
+                    if possible < need:
+                        return False, (
+                            "Eure Einfahrt liegt im Grenzabstand neben dem Baufenster – dort darf das "
+                            "Haus nicht stehen. Rückt die Einfahrt weiter zur Grundstücksmitte."
+                        )
+                return False, "Sie liegt nicht vor eurer Einfahrt."
             case WishKind.GARAGE_TO_HOUSE:
                 if garage is None:
                     return None, ""

@@ -3,7 +3,7 @@ import SwiftData
 
 /// Reine Logik rund um gespeicherte Ideen (Konzepte) und ihre Weiterentwicklung.
 enum IdeaStore {
-    static let briefLimit = 1500
+    static let briefLimit = 6000
 
     /// Speichert alle Ergebnisse einer Ideen-Runde unter einer neuen `batchID`.
     /// Ohne Ergebnisse wird nichts gespeichert.
@@ -86,6 +86,22 @@ enum IdeaStore {
             }
         }
         return (try? decoder.decode(PlanConceptResult.self, from: idea.resultData))?.outdoor
+    }
+
+    /// Geprüfte Wünsche zum aktuellen Stand einer Idee (leer bei älteren Vorschlägen).
+    static func currentWishes(of idea: IdeaRecord) -> [PlanWishResult] {
+        let decoder = JSONDecoder()
+        let steps = (idea.steps ?? []).enumerated().sorted {
+            ($0.element.createdAt, $0.offset) < ($1.element.createdAt, $1.offset)
+        }.map(\.element)
+        for step in steps.reversed() {
+            if let response = try? decoder.decode(PlanRefineResponse.self, from: step.responseData),
+               response.candidates.indices.contains(step.chosenIndex) {
+                guard let all = response.wishes, all.indices.contains(step.chosenIndex) else { return [] }
+                return all[step.chosenIndex]
+            }
+        }
+        return (try? decoder.decode(PlanConceptResult.self, from: idea.resultData))?.wishes ?? []
     }
 
     /// Hängt einen Weiterentwickeln-Schritt an; nil (und nichts gespeichert) ohne Kandidaten.

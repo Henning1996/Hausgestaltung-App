@@ -18,6 +18,60 @@ final class InterviewTests: XCTestCase {
         Interview.rooms(choices: choices, storeys: storeys).map(\.name)
     }
 
+    func testWishListTurnsAnswersIntoCheckableRequirements() throws {
+        let (project, _) = try makeProject()
+        project.setInterviewChoice("kochen", ["offen"])
+        project.setInterviewChoice("alter", ["ja"])
+        project.setInterviewChoice("blick", ["kueche", "wohnen"])
+        project.setInterviewChoice("abends", ["abends"])
+        project.setInterviewChoice("flaechen", [GardenWish.terrace.rawValue, GardenWish.pool.rawValue])
+        project.parking = .carport
+        let wishes = Interview.wishList(project: project)
+        let byID = Dictionary(uniqueKeysWithValues: wishes.map { ($0.id, $0) })
+        XCTAssertEqual(byID["kochen"]?.kind, "adjacent")
+        XCTAssertEqual(byID["kochen"]?.rooms, ["kitchen"])
+        XCTAssertEqual(byID["kochen"]?.must, true)
+        XCTAssertEqual(byID["alter"]?.rooms, ["bedroom", "bath"])
+        XCTAssertEqual(byID["blick-kueche"]?.must, false)
+        XCTAssertNotNil(byID["blick-wohnen"])
+        XCTAssertNil(byID["blick-essen"])
+        XCTAssertEqual(byID["garage-einfahrt"]?.label, "Carport am Hausrand vor der Einfahrt")
+        XCTAssertEqual(byID["garage-haus"]?.label, "Vom Carport direkt in Diele oder Hauswirtschaft")
+        XCTAssertEqual(byID["terrasse-sonne"]?.label, "Terrasse zur Abendsonne")
+        XCTAssertNotNil(byID["pool-sonne"])
+        XCTAssertNotNil(byID["pool-sicht"])
+        XCTAssertLessThanOrEqual(wishes.map(\.label.count).max() ?? 0, 120)
+    }
+
+    func testMustCanBeSwitchedPerWish() throws {
+        let (project, _) = try makeProject()
+        project.setInterviewChoice("blick", ["kueche"])
+        project.proposalsOutdated = false
+        Interview.setMust(true, wishID: "blick-kueche", project: project)
+        XCTAssertEqual(Interview.wishList(project: project).first { $0.id == "blick-kueche" }?.must, true)
+        XCTAssertTrue(project.proposalsOutdated)
+        Interview.setMust(false, wishID: "kochen", project: project)
+        XCTAssertEqual(Interview.wishList(project: project).first { $0.id == "kochen" }?.must, false)
+    }
+
+    func testWishSummaryCountsOnlyJudgedWishes() {
+        func result(_ id: String, _ met: Bool?) -> PlanWishResult {
+            PlanWishResult(id: id, label: id, must: false, met: met, reason: "", rule: false)
+        }
+        let counts = WishSummary.counts([result("a", true), result("b", false), result("c", nil), result("d", true)])
+        XCTAssertEqual(counts.met, 2)
+        XCTAssertEqual(counts.total, 3)
+    }
+
+    func testFreePlacementIsOffByDefaultAndSentToTheServer() throws {
+        let (project, _) = try makeProject()
+        project.plotWidth = 19
+        project.plotDepth = 25
+        XCTAssertEqual(GardenPlanning.brief(for: project)?.freePlacement, false)
+        project.houseFreePlacement = true
+        XCTAssertEqual(GardenPlanning.brief(for: project)?.freePlacement, true)
+    }
+
     func testOverviewLineCountsAnsweredChapters() throws {
         let (project, context) = try makeProject()
         let total = InterviewChapter.allCases.count

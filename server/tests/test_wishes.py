@@ -143,3 +143,12 @@ def test_strict_garage_rule_demands_street_side_and_driveway_corner():
     strict = with_garage_corner(item, BRIEF, Priority.REQUIRED)
     rules = {(f.side, f.priority) for f in strict.facade if f.room_id == "garage"}
     assert rules == {(EnvSide.BOTTOM, Priority.REQUIRED), (EnvSide.RIGHT, Priority.REQUIRED)}
+
+
+def test_driveway_beside_the_building_window_is_explained():
+    lay = layout()
+    side_drive = Rect(x_mm=17000, y_mm=20000, width_mm=3000, depth_mm=10000)
+    brief = OutdoorBrief(street_side=EnvSide.BOTTOM, driveway=side_drive,
+                         buildable=Rect(x_mm=3000, y_mm=3000, width_mm=14000, depth_mm=24000))
+    result = check(wish(WishKind.GARAGE_AT_DRIVEWAY, must=True), lay=lay, brief=brief)
+    assert result.met is False and "Grenzabstand" in result.reason
