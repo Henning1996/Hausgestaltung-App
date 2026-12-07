@@ -43,6 +43,14 @@ from hausplaner.engine.validate import validate
 from hausplaner.fixtures import FIXTURE_IDS, load_fixture
 from hausplaner.model.schema import ApiModel, Layout, Rect, RoomProgram, Usage
 from hausplaner.settings import Settings
+from hausplaner.interview import SYSTEM as ADVICE_SYSTEM
+from hausplaner.interview import (
+    AdviceError,
+    AdviceRequest,
+    AdviceResponse,
+    advice_prompt,
+    parse_advice,
+)
 from hausplaner.site.garden import place as place_garden
 from hausplaner.site.garden_ai import (
     SYSTEM as GARDEN_SYSTEM,
@@ -62,6 +70,8 @@ MAX_PLOT_LABEL_CHARS = 40
 IMAGE_MAGIC = {"image/jpeg": b"\xff\xd8", "image/png": b"\x89PNG\r\n\x1a\n"}
 SITE_READ_AI_S = {"api": 60.0, "cli": 150.0}
 GARDEN_AI_S = {"api": 60.0, "cli": 150.0}
+# Rat am Kapitelende: kurz, sonst geht das Interview ohne ihn weiter.
+ADVICE_AI_S = {"api": 20.0, "cli": 45.0}
 IMAGE_UNREADABLE = "Das Bild konnte nicht gelesen werden."
 NO_IMAGE_PROVIDER = "Auf dem Server kann gerade keine KI Bilder lesen."
 
@@ -332,7 +342,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
 
     def default_provider(task: str) -> str | None:
         configured = settings.task_provider(task)
-        if not configured and task == "garden":
+        if not configured and task in ("garden", "advice"):
             # Ohne eigene Einstellung nimmt der Garten dieselbe KI wie die Grundriss-Vorschläge.
             configured = settings.task_provider("concepts")
         if configured and configured in providers:
@@ -762,6 +772,36 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             "dropped": dropped,
             "usage": usage.model_dump(mode="json", by_alias=True),
         }
+
+    @app.post("/v1/interview/advice", dependencies=[Depends(require_token)])
+    async def interview_advice(request: Request):
+        """Rat des Architekten am Ende eines Interview-Kapitels (Text + geprüfte Vorschläge)."""
+        started = time.monotonic()
+        req = await _parse_body(request, AdviceRequest)
+        provider_id, provider = pick_provider("advice", req.provider)
+        try:
+            completion = await asyncio.wait_for(
+                provider.complete(ADVICE_SYSTEM, advice_prompt(req)),
+                ADVICE_AI_S["cli" if provider_id in CLI_PROVIDER_IDS else "api"],
+            )
+        except TimeoutError:
+            raise ApiError(AI_TIMEOUT_MESSAGE, 504) from None
+        try:
+            text, suggestions = parse_advice(extract_json(completion.text), req)
+        except (AdviceError, ConceptError) as exc:
+            raise ApiError(f"{exc} Bitte nochmal versuchen.", 502) from None
+        usage = Usage(
+            input_tokens=completion.input_tokens, output_tokens=completion.output_tokens,
+            provider=provider_id, model=completion.model,
+        )
+        log.info(
+            "advice via %s: %d Vorschläge, %d/%d Tokens, %d ms", provider_id, len(suggestions),
+            completion.input_tokens, completion.output_tokens,
+            (time.monotonic() - started) * 1000,
+        )
+        return AdviceResponse(
+            text=text, suggestions=suggestions, usage=usage
+        ).model_dump(mode="json", by_alias=True, exclude_none=True)
 
     @app.get("/v1/plan/fixtures", dependencies=[Depends(require_token)])
     async def plan_fixtures():

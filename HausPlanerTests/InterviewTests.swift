@@ -163,4 +163,67 @@ final class InterviewTests: XCTestCase {
         XCTAssertTrue(Interview.consequences(of: .daily, project: project).contains { $0.hasPrefix("Arbeitszimmer mit 9 m²") })
         XCTAssertEqual(Interview.summaryLine(of: .people, project: project), "Noch offen")
     }
+
+    // MARK: Rat des Architekten
+
+    func testAcceptedSuggestionsChangeTheRoomList() throws {
+        let (project, context) = try makeProject()
+        project.storeyCount = 2
+        project.setInterviewChoice("homeoffice", ["regelmaessig"])
+        Interview.applyRooms(to: project, context: context)
+        Interview.accept(.init(title: "Speisekammer", reason: "r", action: "add_room", roomName: "Speisekammer", roomType: "storage", areaM2: 3, storey: 0), project: project)
+        Interview.accept(.init(title: "Büro", reason: "r", action: "resize_room", roomName: "Arbeiten", areaM2: 11), project: project)
+        Interview.accept(.init(title: "Büro", reason: "r", action: "resize_room", roomName: "Arbeiten", areaM2: 12), project: project)
+        Interview.accept(.init(title: "WC", reason: "r", action: "remove_room", roomName: "WC"), project: project)
+        Interview.accept(.init(title: "Blick", reason: "r", action: "wish", wish: "Küche mit Blick in den Garten."), project: project)
+        let rooms = Interview.rooms(for: project)
+        XCTAssertEqual(rooms.first { $0.name == "Speisekammer" }?.type, .storage)
+        XCTAssertEqual(rooms.first { $0.name == "Arbeiten" }?.area, 12)
+        XCTAssertFalse(rooms.contains { $0.name == "WC" })
+        XCTAssertEqual(project.interviewAnswers.adjustments.filter { $0.kind == .resize }.count, 1)
+        XCTAssertTrue(IdeaStore.briefText(for: project).contains("Küche mit Blick in den Garten."))
+        // Die Raumliste folgt erst beim Übernehmen ins Programm.
+        XCTAssertFalse(Interview.programMatches(project))
+        Interview.applyRooms(to: project, context: context)
+        XCTAssertTrue(Interview.programMatches(project))
+        XCTAssertTrue(PlanMapping.programProblems(for: project).isEmpty)
+    }
+
+    func testAdjustmentsForMissingRoomsAreIgnored() {
+        let rooms = Interview.rooms(choices: [:], storeys: 1, adjustments: [
+            .init(kind: .resize, name: "Gibt es nicht", area: 10),
+            .init(kind: .remove, name: "Gibt es nicht"),
+            .init(kind: .add, name: "Küche", area: 20),
+            .init(kind: .add, name: "Hobby", area: 10, storey: 1),
+        ])
+        XCTAssertEqual(rooms.filter { $0.name == "Küche" }.count, 1)
+        XCTAssertEqual(rooms.first { $0.name == "Hobby" }?.storey, 0)
+    }
+
+    func testAdviceRequestCarriesAnswersAsPlainText() throws {
+        let (project, _) = try makeProject()
+        project.setInterviewChoice("homeoffice", ["regelmaessig"])
+        project.setInterviewNote("homeoffice", "viele Videocalls")
+        let body = Interview.adviceRequest(chapter: .daily, project: project)
+        XCTAssertEqual(body.chapter, "Euer Alltag")
+        XCTAssertEqual(body.answers.first, .init(question: "Arbeitet jemand von zu Hause?", answers: ["Regelmäßig"], note: "viele Videocalls"))
+        XCTAssertTrue(body.rooms.contains { $0.name == "Arbeiten" && $0.areaM2 == 9 })
+        XCTAssertTrue(body.site.contains("Straße"))
+        let json = String(decoding: try JSONEncoder().encode(body), as: UTF8.self)
+        XCTAssertTrue(json.contains("\"areaM2\""))
+    }
+
+    func testAdviceResponseDecodesServerJSON() throws {
+        let json = #"{"text":"Rat.","suggestions":[{"title":"Speisekammer","reason":"Vorräte.","action":"add_room","roomName":"Speisekammer","roomType":"storage","areaM2":3.0,"storey":0},{"title":"Blick","reason":"r","action":"wish","wish":"Küche zum Garten."}],"usage":{"inputTokens":1,"outputTokens":2,"provider":"x","model":"y"}}"#
+        let response = try JSONDecoder().decode(AdviceResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(response.suggestions.map(\.action), ["add_room", "wish"])
+        XCTAssertEqual(response.suggestions[0].areaM2, 3)
+    }
+
+    func testOldAnswersWithoutNewFieldsStillLoad() throws {
+        let (project, _) = try makeProject()
+        project.interviewData = Data(#"{"choices":{"kinder":["3"]},"notes":{}}"#.utf8)
+        XCTAssertEqual(project.interviewChoice("kinder"), ["3"])
+        XCTAssertEqual(project.interviewAnswers.adjustments, [])
+    }
 }

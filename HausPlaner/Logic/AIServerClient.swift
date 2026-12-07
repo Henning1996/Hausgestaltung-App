@@ -252,6 +252,19 @@ struct AIServerClient {
         return request
     }
 
+    func makeAdviceRequest(_ body: AdviceRequestBody) throws -> URLRequest {
+        var request = try makeJSONRequest(path: "v1/interview/advice", body: body)
+        // Der Rat ist ein Zusatz: lieber ohne ihn weiter als lange warten.
+        request.timeoutInterval = 50
+        return request
+    }
+
+    /// Rat des Architekten am Ende eines Interview-Kapitels.
+    func interviewAdvice(_ body: AdviceRequestBody) async throws -> AdviceResponse {
+        let data = try await send(try makeAdviceRequest(body))
+        return try decode(AdviceResponse.self, from: data)
+    }
+
     /// Grundstückskonzepte: Die KI entwirft, der Server setzt die Flächen maßgenau.
     func gardenConcepts(
         site: GardenSite, wishes: [String], style: String, notes: String, provider: AIProviderChoice

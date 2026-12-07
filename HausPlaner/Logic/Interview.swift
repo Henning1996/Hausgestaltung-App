@@ -74,6 +74,70 @@ enum InterviewScreen: Hashable, Identifiable {
 struct InterviewAnswers: Codable, Equatable {
     var choices: [String: [String]] = [:]
     var notes: [String: String] = [:]
+    /// Übernommene Vorschläge des Architekten: Änderungen an der Raumliste, in dieser Reihenfolge.
+    var adjustments: [RoomAdjustment] = []
+    /// Übernommene Wünsche fürs Entwerfen (ein Satz je Wunsch).
+    var wishes: [String] = []
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        choices = try container.decodeIfPresent([String: [String]].self, forKey: .choices) ?? [:]
+        notes = try container.decodeIfPresent([String: String].self, forKey: .notes) ?? [:]
+        adjustments = try container.decodeIfPresent([RoomAdjustment].self, forKey: .adjustments) ?? []
+        wishes = try container.decodeIfPresent([String].self, forKey: .wishes) ?? []
+    }
+}
+
+/// Eine übernommene Änderung an der Raumliste aus den Antworten.
+struct RoomAdjustment: Codable, Equatable {
+    enum Kind: String, Codable { case add, resize, remove }
+    var kind: Kind
+    var name: String
+    var type: String = RoomType.other.rawValue
+    var area: Double = 0
+    var storey: Int = 0
+}
+
+/// Vorschlag des Architekten am Kapitelende (vom Server geprüft).
+struct AdviceSuggestion: Codable, Equatable, Identifiable {
+    var title: String
+    var reason: String
+    /// `add_room`, `resize_room`, `remove_room` oder `wish`.
+    var action: String
+    var roomName: String?
+    var roomType: String?
+    var areaM2: Double?
+    var storey: Int?
+    var wish: String?
+
+    var id: String { "\(action)|\(roomName ?? "")|\(wish ?? "")|\(areaM2 ?? 0)" }
+}
+
+struct AdviceResponse: Codable, Equatable {
+    var text: String
+    var suggestions: [AdviceSuggestion]
+}
+
+struct AdviceRequestBody: Encodable, Equatable {
+    struct Answer: Encodable, Equatable {
+        var question: String
+        var answers: [String]
+        var note: String
+    }
+    struct Room: Encodable, Equatable {
+        var name: String
+        var type: String
+        var areaM2: Double
+        var storey: Int
+    }
+    var chapter: String
+    var answers: [Answer]
+    var rooms: [Room]
+    var storeys: Int
+    var site: String
+    var provider: String?
 }
 
 enum Interview {
@@ -215,7 +279,7 @@ enum Interview {
     }
 
     /// Raumliste aus den Antworten (feste Faustregeln, ohne Server).
-    static func rooms(choices: [String: [String]], storeys: Int) -> [StarterRoom] {
+    static func rooms(choices: [String: [String]], storeys: Int, adjustments: [RoomAdjustment] = []) -> [StarterRoom] {
         let upper = storeys >= 2 ? 1 : 0
         let adults = Int(one("erwachsene", choices)) ?? 2
         let children = min(4, max(0, Int(one("kinder", choices)) ?? 0))
@@ -256,10 +320,25 @@ enum Interview {
         }
         if children >= 3 && !groundLiving { rooms.append(("Duschbad", .bath, 5, upper)) }
 
+        for change in adjustments {
+            let index = rooms.firstIndex { $0.0 == change.name }
+            switch (change.kind, index) {
+            case (.add, nil): rooms.append((change.name, RoomType(lenient: change.type), change.area, storeys >= 2 ? min(1, max(0, change.storey)) : 0))
+            case (.resize, let index?): rooms[index].2 = change.area
+            case (.remove, let index?): rooms.remove(at: index)
+            default: break
+            }
+        }
+
         return rooms.map { name, type, area, storey in
             let minWidth = [2.0, 1.5, 1.0].first { SiteRules.roomSizeFits(area: area, tolerancePercent: 10, minWidth: $0) } ?? 1
             return StarterRoom(name: name, type: type, area: area, storey: storey, minWidth: minWidth)
         }
+    }
+
+    /// Raumliste des Projekts: Antworten plus übernommene Vorschläge.
+    static func rooms(for project: Project) -> [StarterRoom] {
+        rooms(choices: project.interviewChoices, storeys: project.storeyCount, adjustments: project.interviewAnswers.adjustments)
     }
 
     /// Wohnfläche zur Raumliste: Räume plus rund 8 % für Wände und Verkehrsfläche, auf 5 m² gerundet.
@@ -271,7 +350,7 @@ enum Interview {
     /// Was aus den Antworten eines Kapitels folgt – die Zeilen am Kapitelende.
     static func consequences(of chapter: InterviewChapter, project: Project) -> [String] {
         let choices = project.interviewChoices
-        let rooms = rooms(choices: choices, storeys: project.storeyCount)
+        let rooms = rooms(for: project)
         func room(_ name: String) -> StarterRoom? { rooms.first { $0.name == name } }
         func size(_ room: StarterRoom) -> String { "\(PromptBuilder.format(room.area)) m²" }
         var lines: [String] = []
@@ -396,6 +475,7 @@ enum Interview {
         if (choices["tiere"] ?? []).contains("hund") { lines.append("Hund: Hauswirtschaft mit Zugang von draußen.") }
         let wishes = project.gardenWishes
         if !wishes.isEmpty { lines.append("Garten: \(wishes.map(\.prompt).joined(separator: ", ")); Stil \(project.gardenStyle.label).") }
+        lines += project.interviewAnswers.wishes
         for (id, note) in project.interviewAnswers.notes.sorted(by: { $0.key < $1.key }) {
             let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty, let question = question(id) { lines.append("\(question.text) \(trimmed)") }
@@ -419,11 +499,54 @@ enum Interview {
         return choices
     }
 
+    // MARK: Rat des Architekten
+
+    /// Anfrage für den Rat am Kapitelende: Fragen mit Antworten im Klartext und die aktuelle Raumliste.
+    static func adviceRequest(chapter: InterviewChapter, project: Project) -> AdviceRequestBody {
+        let answers: [AdviceRequestBody.Answer] = screens(of: chapter, project: project).compactMap { screen in
+            guard case .question(let id) = screen, let question = question(id) else { return nil }
+            let chosen = project.interviewChoice(id)
+            let labels = question.options.filter { chosen.contains($0.id) }.map(\.label)
+            return .init(question: question.text, answers: labels, note: String(project.interviewNote(id).prefix(400)))
+        }
+        let rooms = rooms(for: project).map {
+            AdviceRequestBody.Room(name: $0.name, type: $0.type.rawValue, areaM2: $0.area, storey: $0.storey)
+        }
+        let site = SiteRules.briefLines(project.siteInput, northDegrees: project.northDegrees).joined(separator: " ")
+        return AdviceRequestBody(chapter: chapter.title, answers: answers, rooms: rooms,
+                                 storeys: min(2, max(1, project.storeyCount)), site: String(site.prefix(600)), provider: nil)
+    }
+
+    /// Übernimmt einen Vorschlag: als Änderung der Raumliste oder als Wunsch fürs Entwerfen.
+    static func accept(_ suggestion: AdviceSuggestion, project: Project) {
+        var answers = project.interviewAnswers
+        switch suggestion.action {
+        case "add_room":
+            guard let name = suggestion.roomName, let area = suggestion.areaM2 else { return }
+            answers.adjustments.append(.init(kind: .add, name: name, type: suggestion.roomType ?? RoomType.other.rawValue,
+                                             area: area, storey: suggestion.storey ?? 0))
+        case "resize_room":
+            guard let name = suggestion.roomName, let area = suggestion.areaM2 else { return }
+            answers.adjustments.removeAll { $0.kind == .resize && $0.name == name }
+            answers.adjustments.append(.init(kind: .resize, name: name, area: area))
+        case "remove_room":
+            guard let name = suggestion.roomName else { return }
+            answers.adjustments.append(.init(kind: .remove, name: name))
+        case "wish":
+            guard let wish = suggestion.wish, !answers.wishes.contains(wish) else { return }
+            answers.wishes.append(wish)
+        default:
+            return
+        }
+        project.interviewAnswers = answers
+        if !(project.ideas ?? []).isEmpty { project.proposalsOutdated = true }
+    }
+
     // MARK: Übernehmen
 
     /// Stimmt die Raumliste des Projekts mit der aus den Antworten überein (Name, Größe, Geschoss)?
     static func programMatches(_ project: Project) -> Bool {
-        let derived = rooms(choices: project.interviewChoices, storeys: project.storeyCount)
+        let derived = rooms(for: project)
             .map { "\($0.name)|\($0.area)|\($0.storey)" }.sorted()
         let current = (project.programRooms ?? []).filter { $0.type != .stairs && $0.type != .garage }
             .map { "\($0.name)|\($0.targetArea)|\($0.storey)" }.sorted()
@@ -436,7 +559,7 @@ enum Interview {
         for relation in project.programRelations ?? [] { context.delete(relation) }
         project.programRooms = []
         project.programRelations = []
-        let derived = rooms(choices: project.interviewChoices, storeys: project.storeyCount)
+        let derived = rooms(for: project)
         var ids = Set<String>()
         var idByName: [String: String] = [:]
         for (index, starter) in derived.enumerated() {

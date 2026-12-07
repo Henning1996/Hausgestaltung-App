@@ -257,10 +257,22 @@ private struct QuestionScreen: View {
     }
 }
 
-/// Kapitelende: Was aus den Antworten folgt.
+/// Kapitelende: Was aus den Antworten folgt, dazu der Rat des Architekten mit Vorschlägen.
 private struct RecapScreen: View {
-    let project: Project
+    @Bindable var project: Project
     let chapter: InterviewChapter
+
+    private enum Advice: Equatable {
+        case loading
+        case loaded(AdviceResponse)
+        case unavailable
+    }
+
+    @MainActor private static var cache: [String: AdviceResponse] = [:]
+
+    @State private var advice: Advice = .loading
+    /// Vorschläge, die schon beantwortet sind: `true` = übernommen.
+    @State private var decided: [String: Bool] = [:]
 
     var body: some View {
         ScrollView {
@@ -274,6 +286,7 @@ private struct RecapScreen: View {
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+                adviceSection
                 Text("Passt etwas nicht? Geht einfach zurück und ändert die Antwort. Größen lassen sich später genauer einstellen.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -282,6 +295,92 @@ private struct RecapScreen: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Color(.systemGroupedBackground))
+        .task { await load() }
+    }
+
+    @ViewBuilder
+    private var adviceSection: some View {
+        switch advice {
+        case .loading:
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("Ich überlege, was ich euch dazu raten würde …").font(.subheadline).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+        case .unavailable:
+            EmptyView()
+        case .loaded(let response):
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Mein Rat").font(.headline)
+                Text(response.text).font(.subheadline)
+                ForEach(response.suggestions) { suggestion in
+                    suggestionCard(suggestion)
+                }
+            }
+        }
+    }
+
+    private func suggestionCard(_ suggestion: AdviceSuggestion) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(suggestion.title).font(.body.weight(.semibold))
+            Text(suggestion.reason).font(.subheadline).foregroundStyle(.secondary)
+            if let detail = Self.detail(suggestion) {
+                Text(detail).font(.footnote).foregroundStyle(.secondary)
+            }
+            if let accepted = decided[suggestion.id] {
+                Label(accepted ? "Übernommen" : "Nicht übernommen", systemImage: accepted ? "checkmark.circle.fill" : "xmark.circle")
+                    .font(.subheadline)
+                    .foregroundStyle(accepted ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+            } else {
+                HStack(spacing: 10) {
+                    Button("Übernehmen") {
+                        Interview.accept(suggestion, project: project)
+                        decided[suggestion.id] = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button("Nein danke") { decided[suggestion.id] = false }
+                        .buttonStyle(.bordered)
+                }
+                .controlSize(.regular)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    /// Was genau passiert beim Übernehmen – in einem Halbsatz.
+    static func detail(_ suggestion: AdviceSuggestion) -> String? {
+        let area = suggestion.areaM2.map { "\(PromptBuilder.format($0)) m²" } ?? ""
+        switch suggestion.action {
+        case "add_room": return "Neuer Raum „\(suggestion.roomName ?? "")“ mit \(area)"
+        case "resize_room": return "„\(suggestion.roomName ?? "")“ bekommt \(area)"
+        case "remove_room": return "„\(suggestion.roomName ?? "")“ entfällt"
+        case "wish": return suggestion.wish.map { "Merke ich mir fürs Entwerfen: \($0)" }
+        default: return nil
+        }
+    }
+
+    /// Der Rat ist ein Zusatz: Ohne Server oder bei einem Fehler geht es einfach ohne ihn weiter.
+    private func load() async {
+        guard advice == .loading, let config = AIServerConfig.current else {
+            if advice == .loading { advice = .unavailable }
+            return
+        }
+        let body = Interview.adviceRequest(chapter: chapter, project: project)
+        // Gleiche Antworten, gleicher Rat: beim Zurückblättern nicht noch einmal fragen.
+        let key = (try? JSONEncoder().encode(body)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        if let cached = Self.cache[key] {
+            advice = .loaded(cached)
+            return
+        }
+        do {
+            let response = try await AIServerClient(config: config).interviewAdvice(body)
+            Self.cache[key] = response
+            advice = .loaded(response)
+        } catch {
+            advice = .unavailable
+        }
     }
 }
 
