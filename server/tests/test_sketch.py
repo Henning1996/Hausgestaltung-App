@@ -4,11 +4,14 @@ from hausplaner.engine.concept import ConceptError
 from hausplaner.engine.sketch import (
     Sketch,
     check_sketch,
+    covers,
+    directed_neighbours,
     near_layout,
     neighbours,
     outline,
     sketch_concept,
 )
+from hausplaner.engine.compass import EnvSide
 from hausplaner.model.schema import Priority, Rect, RelationType, RoomProgram
 
 
@@ -112,3 +115,38 @@ def test_sketch_concept_carries_neighbours_as_wishes():
         ("a", "b", RelationType.ADJACENT, Priority.PREFERRED),
         ("a", "c", RelationType.ADJACENT, Priority.PREFERRED),
     ]
+
+
+def test_directed_neighbours_name_the_side_of_the_second_room():
+    s = sk(("a", 0, 0, 4, 4), ("b", 4, 0, 4, 4), ("c", 0, 4, 4, 4), ("d", 4, 4, 4, 4),
+           ("e", 8, 3.5, 2, 1))  # e teilt mit b und d je nur 0,5 m
+    assert directed_neighbours(s) == [
+        ("a", "b", EnvSide.RIGHT), ("a", "c", EnvSide.BOTTOM),
+        ("b", "d", EnvSide.BOTTOM), ("c", "d", EnvSide.RIGHT),
+    ]
+
+
+def test_directed_neighbours_use_smaller_id_first_whatever_the_order():
+    s = sk(("b", 0, 0, 4, 4), ("a", 4, 0, 4, 4))
+    assert directed_neighbours(s) == [("a", "b", EnvSide.LEFT)]
+
+
+def _program(rooms) -> RoomProgram:
+    return RoomProgram.model_validate({
+        "schemaVersion": "1.0", "plot": {"widthMm": 30000, "depthMm": 30000},
+        "envelope": {"xMm": 2000, "yMm": 2000, "widthMm": 12000, "depthMm": 10000},
+        "rooms": [{"id": i, "name": i, "type": t, "targetAreaM2": a} for i, t, a in rooms],
+    })
+
+
+def test_covers_at_the_85_percent_line():
+    prog = _program([("a", "living", 80), ("b", "kitchen", 20)])  # Summe 100
+    assert covers(sk(("a", 0, 0, 4, 4)), prog) is False            # 80 %
+    prog = _program([("a", "living", 85), ("b", "kitchen", 15)])
+    assert covers(sk(("a", 0, 0, 4, 4)), prog) is True             # genau 85 %
+
+
+def test_covers_ignores_garages_on_both_sides():
+    prog = _program([("a", "living", 50), ("b", "kitchen", 50), ("g", "garage", 100)])
+    assert covers(sk(("a", 0, 0, 4, 4), ("b", 4, 0, 4, 4)), prog) is True
+    assert covers(sk(("a", 0, 0, 4, 4)), prog) is False

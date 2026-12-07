@@ -9,7 +9,7 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, NamedTuple
 
@@ -49,9 +49,17 @@ from hausplaner.engine.concept import (
     turned_rect,
 )
 from hausplaner.engine.geometry import contains, overlap_area_mm2
-from hausplaner.engine.sketch import Sketch, check_sketch, near_layout, neighbours, sketch_concept
+from hausplaner.engine.sketch import (
+    Sketch,
+    check_sketch,
+    covers,
+    directed_neighbours,
+    near_layout,
+    neighbours,
+    sketch_concept,
+)
 from hausplaner.engine.storeys import add_upper
-from hausplaner.engine.solver import Candidate, SolveStatus, solve, solve_filled
+from hausplaner.engine.solver import BesideRule, Candidate, SolveStatus, solve, solve_filled
 from hausplaner.engine.validate import validate
 from hausplaner.fixtures import FIXTURE_IDS, load_fixture
 from hausplaner.model.schema import (
@@ -310,25 +318,17 @@ def _with_musts(program: RoomProgram, wishes: list[Wish]) -> RoomProgram:
     return program.model_copy(update={"relationships": [*kept, *musts]})
 
 
-def _with_neighbours(
-    program: RoomProgram, pairs: list[tuple[str, str]], priority: Priority
-) -> RoomProgram:
-    """Nachbarschaften aus der Skizze ins Programm. Paare, die das Programm schon nennt, bleiben,
-    wie sie sind; bei `REQUIRED` werden nur Wünsche zur Pflicht (Pflichten und Art bleiben)."""
-    wanted = {frozenset(pair) for pair in pairs}
-    kept = [
-        r for r in program.relationships
-        if priority != Priority.REQUIRED or r.priority == Priority.REQUIRED
-        or frozenset((r.from_id, r.to_id)) not in wanted
-    ]
-    named = {frozenset((r.from_id, r.to_id)) for r in kept}
+def _with_neighbours(program: RoomProgram, pairs: list[tuple[str, str]]) -> RoomProgram:
+    """Nachbarschaften aus der Skizze als Wunsch ins Programm. Paare, die das Programm schon
+    nennt, bleiben, wie sie sind."""
+    named = {frozenset((r.from_id, r.to_id)) for r in program.relationships}
     added = [
         Relationship.model_validate(
-            {"from": a, "to": b, "type": RelationType.ADJACENT, "priority": priority})
+            {"from": a, "to": b, "type": RelationType.ADJACENT, "priority": Priority.PREFERRED})
         for a, b in pairs
         if frozenset((a, b)) not in named
     ]
-    return program.model_copy(update={"relationships": [*kept, *added]}) if added else program
+    return program.model_copy(update={"relationships": [*program.relationships, *added]}) if added else program
 
 
 SKETCH_FALLBACK = " Nicht alle Nachbarschaften aus eurer Skizze ließen sich halten."
@@ -791,7 +791,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 check_sketch(sketch, req.program)
             except ConceptError as exc:
                 raise ApiError(str(exc), 422) from None
-            program = _with_neighbours(program, pairs, Priority.PREFERRED)
+            program = _with_neighbours(program, pairs)
         open_ids = open_parking_ids(req.program, req.outdoor)
 
         def resolve_one(
@@ -822,7 +822,9 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
         deadline = started + limits.concepts_total_s
         gate = asyncio.Semaphore(MAX_PARALLEL_SOLVES)
 
-        async def build(item, drawn: Sketch | None = None) -> ConceptResult:
+        async def build(
+            item, drawn: Sketch | None = None, beside: Sequence[BesideRule] = ()
+        ) -> ConceptResult:
             async with gate:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -841,7 +843,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                         solve_filled, item.program, candidates=1,
                         time_limit_s=min(CONCEPT_SOLVE_S, remaining),
                         fallback_s=min(CONCEPT_SOLVE_S, remaining),
-                        cutouts=item.cutouts, facade=strict.facade, near=near,
+                        cutouts=item.cutouts, facade=strict.facade, near=near, beside=beside,
                     )
                     remaining = deadline - time.monotonic()
                 if result is None or not (result.status == SolveStatus.OK and result.candidates):
@@ -849,7 +851,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                         solve_filled, item.program, candidates=1,
                         time_limit_s=max(1.0, min(CONCEPT_SOLVE_S, remaining)),
                         fallback_s=max(1.0, min(2 * CONCEPT_SOLVE_S, remaining)),
-                        cutouts=item.cutouts, near=near,
+                        cutouts=item.cutouts, near=near, beside=beside,
                         facade=with_garage_corner(item, req.outdoor).facade,
                     )
                 ok = result.status == SolveStatus.OK and result.candidates
@@ -892,23 +894,35 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
         sketch_task = None
         if sketch is not None:
             # Früh prüfen, damit eine unmögliche Skizze sofort eine klare Antwort bekommt.
+            full = covers(sketch, req.program)
             try:
                 concept, exact = sketch_concept(sketch)
-                strict = resolve_one(
-                    concept, base=_with_neighbours(program, pairs, Priority.REQUIRED), fail=True
-                )
-                loose = resolve_one(concept, fail=True)
+                if not full:
+                    # Eine unvollständige Skizze sagt nichts über die Hausform: schlichtes Rechteck.
+                    env = req.program.envelope
+                    concept = concept.model_copy(update={
+                        "envelope_width_mm": env.width_mm, "envelope_depth_mm": env.depth_mm,
+                        "cutouts": [],
+                    })
+                    exact = True
+                sketch_item = resolve_one(concept, fail=True)
             except ConceptError as exc:
                 raise ApiError(str(exc), 422) from None
             except ValidationError as exc:
                 raise ApiError(_german_message(exc), 422) from None
+            directed = directed_neighbours(sketch)
+
+            def rules(priority: Priority) -> list[BesideRule]:
+                return [BesideRule(a, b, side, priority) for a, b, side in directed]
 
             async def build_sketch() -> ConceptResult:
-                """„Eure Skizze“: ohne KI aus den Kästchen; erst mit den Nachbarschaften als Pflicht,
-                geht das nicht, mit ihnen als Wunsch."""
-                result = await build(strict, sketch)
+                """„Eure Skizze“: ohne KI aus den Kästchen. Die Lage der Nachbarn (links, rechts,
+                oben, unten) gilt erst als Pflicht, geht das nicht, als Wunsch. Nur eine
+                vollständige Skizze gibt auch Hausform und ungefähre Lage vor."""
+                drawn = sketch if full else None
+                result = await build(sketch_item, drawn, rules(Priority.REQUIRED))
                 if result.status != SolveStatus.OK or result.candidate is None:
-                    second = await build(loose, sketch)
+                    second = await build(sketch_item, drawn, rules(Priority.PREFERRED))
                     if second.status == SolveStatus.OK and second.candidate is not None:
                         result = second.model_copy(
                             update={"message": second.message + SKETCH_FALLBACK}

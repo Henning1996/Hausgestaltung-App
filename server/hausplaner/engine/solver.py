@@ -73,6 +73,21 @@ class FacadeRule:
     priority: Priority
 
 
+@dataclass(frozen=True)
+class BesideRule:
+    """Raum `other_id` liegt auf der Seite `side` von `room_id` und teilt mit ihm eine Wand
+    von mindestens MIN_SHARED_WALL_MM."""
+
+    room_id: str
+    other_id: str
+    side: EnvSide
+    priority: Priority
+
+
+# Reihenfolge der Fälle in `_touch_cases`: b rechts / links / unter / über a.
+_BESIDE_CASE = {EnvSide.RIGHT: 0, EnvSide.LEFT: 1, EnvSide.BOTTOM: 2, EnvSide.TOP: 3}
+
+
 class SolveStatus(StrEnum):
     OK = "OK"
     INFEASIBLE = "INFEASIBLE"
@@ -184,6 +199,7 @@ def _build_model(
     *,
     cutouts: Sequence[GridRect] = (),
     facade: Sequence[FacadeRule] = (),
+    beside: Sequence[BesideRule] = (),
     fixed: Mapping[str, GridRect] = _NO_FIXED,
     near: Mapping[str, GridRect] = _NO_FIXED,
     connected: bool = True,
@@ -334,6 +350,18 @@ def _build_model(
             model.add(length >= wall).only_enforce_if(satisfied)
             model.add_implication(satisfied, r.present)
             objective.append(MISSED_FACADE_COST * (1 - satisfied))
+
+    for i, rule in enumerate(beside):
+        a, b = by_id.get(rule.room_id), by_id.get(rule.other_id)
+        if a is None or b is None:
+            continue
+        case = _touch_cases(model, a, b, wall, f"beside{i}", lengths=False)[_BESIDE_CASE[rule.side]][0]
+        if rule.priority == Priority.REQUIRED:
+            model.add(case == 1).only_enforce_if([a.present, b.present])
+        else:
+            satisfied = model.new_bool_var(f"beside{i}_ok")
+            model.add_implication(satisfied, case)
+            objective.append(MISSED_RELATION_COST * (1 - satisfied))
 
     model.minimize(sum(objective))
     return model, rooms
@@ -629,6 +657,7 @@ def _solve(
     seed: int = 0,
     cutouts: Sequence[Rect] = (),
     facade: Sequence[FacadeRule] = (),
+    beside: Sequence[BesideRule] = (),
     fixed: Mapping[str, Rect] = _NO_FIXED,
     near: Layout | None = None,
     min_diff: int | None = None,
@@ -782,6 +811,7 @@ def _solve(
         env_d,
         cutouts=cut_grid,
         facade=facade,
+        beside=beside,
         fixed=fixed_grid,
         near=near_grid,
         fill=fill,

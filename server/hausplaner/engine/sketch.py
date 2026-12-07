@@ -4,6 +4,7 @@ x nach rechts, y nach unten."""
 
 from pydantic import Field
 
+from hausplaner.engine.compass import EnvSide
 from hausplaner.engine.concept import GRID_MM, Concept, ConceptError, ConceptRect, _snap
 from hausplaner.engine.geometry import shared_wall_mm
 from hausplaner.model.schema import (
@@ -16,11 +17,13 @@ from hausplaner.model.schema import (
     Relationship,
     RelationType,
     RoomProgram,
+    RoomType,
 )
 
 MAX_SKETCH_ROOMS = 30
 MIN_CUTOUT_SHARE = 0.08  # freie Ecken unter diesem Anteil des Rahmens zählen nicht
 MAX_CUTOUTS = 2
+MIN_COVERAGE = 0.85  # so viel der Pflicht-Fläche muss in der Skizze stehen, damit sie als vollständig gilt
 MAX_COORD_MM = 100_000  # 100 m: weit mehr als jedes Grundstück, schützt vor absurden Zahlen
 
 
@@ -76,6 +79,35 @@ def neighbours(sketch: Sketch) -> list[tuple[str, str]]:
         if shared_wall_mm(a, b) >= MIN_SHARED_WALL_MM
     }
     return sorted(pairs)
+
+
+def directed_neighbours(sketch: Sketch) -> list[tuple[str, str, EnvSide]]:
+    """Wie `neighbours`, aber mit der Lage: (a, b, Seite) heißt „b liegt auf dieser Seite von a“
+    (a vor b nach Kennung; TOP = kleineres y, LEFT = kleineres x)."""
+    by_id = {r.id: r for r in sketch.rooms}
+    out = []
+    for a_id, b_id in neighbours(sketch):
+        a, b = by_id[a_id], by_id[b_id]
+        if a.right == b.x_mm:
+            side = EnvSide.RIGHT
+        elif b.right == a.x_mm:
+            side = EnvSide.LEFT
+        elif a.bottom == b.y_mm:
+            side = EnvSide.BOTTOM
+        else:
+            side = EnvSide.TOP
+        out.append((a_id, b_id, side))
+    return out
+
+
+def covers(sketch: Sketch, program: RoomProgram) -> bool:
+    """Steht in der Skizze (fast) das ganze Erdgeschoss? Gemessen an den Zielflächen der
+    Pflichträume; Garagen zählen auf beiden Seiten nicht."""
+    ground = [r for r in program.rooms if r.storey == 0 and r.type != RoomType.GARAGE]
+    drawn = {r.id for r in sketch.rooms}
+    total = sum(r.target_area_m2 for r in ground if r.priority == Priority.REQUIRED)
+    placed = sum(r.target_area_m2 for r in ground if r.id in drawn)
+    return placed >= MIN_COVERAGE * total
 
 
 def _frame(sketch: Sketch) -> tuple[int, int, int, int]:
