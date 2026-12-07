@@ -30,6 +30,7 @@ struct HomeView: View {
     @State private var pendingProposals = false
     @State private var offerSketch = false
     @State private var showSketch = false
+    @State private var showSketchStep = false
     @State private var launchAfterSketch = false
 
     private var serverReady: Bool { AIServerConfig.current != nil }
@@ -120,6 +121,7 @@ struct HomeView: View {
             Button("Ohne Skizze erstellen") { launchProposals() }
             Button("Abbrechen", role: .cancel) {}
         }
+        .sheet(isPresented: $showSketchStep) { StepSheet(step: .sketch, project: project) }
         .sheet(isPresented: $showSketch, onDismiss: {
             if launchAfterSketch {
                 launchAfterSketch = false
@@ -173,6 +175,18 @@ struct HomeView: View {
             .buttonStyle(.borderedProminent)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            if hasRooms {
+                Button { showSketchStep = true } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Räume grob anordnen (Skizze)").foregroundStyle(Color.primary)
+                            Text(project.status(of: .sketch).text).font(.subheadline).foregroundStyle(Color.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                    }
+                }
+            }
         } header: {
             Text("Nächster Schritt")
         }
