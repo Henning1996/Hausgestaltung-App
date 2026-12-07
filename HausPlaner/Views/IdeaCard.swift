@@ -10,8 +10,8 @@ struct IdeaCard: View {
     /// Rücksprung zum Projekt, nachdem im Weiterentwickeln-Bildschirm eine Variante übernommen wurde.
     var onAdopted: () -> Void = {}
     @State private var storey = 0
-    /// Bei Gesamtkonzepten zuerst das ganze Grundstück zeigen.
-    @State private var showSite = true
+    /// Zuerst der Grundriss; das ganze Grundstück ist eine Umschaltung darüber.
+    @State private var showSite = false
 
     private func program(_ plan: PlanProgram, envelope: PlanRect) -> PlanProgram {
         var copy = plan
@@ -32,8 +32,8 @@ struct IdeaCard: View {
                 let outdoor = IdeaStore.currentOutdoor(of: idea)
                 if let outdoor {
                     Picker("Ansicht", selection: $showSite) {
-                        Text("Grundstück").tag(true)
                         Text("Grundriss").tag(false)
+                        Text("Grundstück").tag(true)
                     }
                     .pickerStyle(.segmented)
                     if showSite {
