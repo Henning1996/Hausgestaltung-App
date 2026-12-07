@@ -8,7 +8,13 @@ struct RefineView: View {
     let idea: IdeaRecord
     let project: Project
     var onAdopted: () -> Void = {}
+    /// Gesetzt bei „Mit KI ändern“ aus der engeren Auswahl: Dieser Entwurf wird mit dem neuen Stand ersetzt.
+    var replacing: Variant?
 
+    @Environment(\.dismiss) private var dismiss
+    @State private var showBefore = false
+    @State private var confirmReplace = false
+    @FocusState private var wishFocused: Bool
     @State private var model: RefineModel
     @State private var adoptedMessage: String?
     @State private var adoptedShown = false
@@ -21,9 +27,10 @@ struct RefineView: View {
     @AppStorage("showFurniture") private var showFurniture = true
     @AppStorage("showAIUsage") private var showAIUsage = false
 
-    init(idea: IdeaRecord, project: Project, onAdopted: @escaping () -> Void = {}) {
+    init(idea: IdeaRecord, project: Project, replacing: Variant? = nil, onAdopted: @escaping () -> Void = {}) {
         self.idea = idea
         self.project = project
+        self.replacing = replacing
         self.onAdopted = onAdopted
         _model = State(initialValue: RefineModel(idea: idea))
     }
@@ -39,13 +46,35 @@ struct RefineView: View {
                          ? "Tippt einen Raum an: größer, kleiner, festhalten, Wand weg oder entfernen. Oder schreibt unten, was sich ändern soll."
                          : "Tippt einen Raum an, um ihn zu ändern. Das Obergeschoss wird nach jeder Änderung neu über das Erdgeschoss geplant; festhalten geht nur im Erdgeschoss.")
                         .font(.footnote).foregroundStyle(.secondary)
-                    StoreyPicker(layout: layout, storey: $storey)
-                    PinnablePlan(layout: layout, envelope: envelope, program: program(envelope),
-                                 northDegrees: project.northDegrees, pinned: model.pinned, selected: selectedID,
-                                 showFurniture: showFurniture, storey: shown) {
-                        selectedID = selectedID == $0 ? nil : $0
+                    if replacing != nil {
+                        Label("Die KI arbeitet mit dem Stand des Vorschlags. Was ihr selbst im Bild geändert habt, kennt sie nicht.",
+                              systemImage: "info.circle")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
-                    roomActions(layout: layout, storey: shown)
+                    StoreyPicker(layout: layout, storey: $storey)
+                    let diff = model.diff
+                    if !diff.isEmpty {
+                        Picker("Stand", selection: $showBefore) {
+                            Text("Vorher").tag(true)
+                            Text("Nachher").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    if showBefore, !diff.isEmpty, let before = model.before {
+                        PinnablePlan(layout: before.layout, envelope: before.envelope, program: program(before.envelope),
+                                     northDegrees: project.northDegrees, pinned: [], selected: nil,
+                                     highlighted: PlanDiff.highlighted(diff, inBefore: true),
+                                     showFurniture: showFurniture, storey: before.layout.hasUpperStorey ? storey : 0) { _ in }
+                    } else {
+                        PinnablePlan(layout: layout, envelope: envelope, program: program(envelope),
+                                     northDegrees: project.northDegrees, pinned: model.pinned, selected: selectedID,
+                                     highlighted: PlanDiff.highlighted(diff, inBefore: false),
+                                     showFurniture: showFurniture, storey: shown) {
+                            selectedID = selectedID == $0 ? nil : $0
+                        }
+                    }
+                    diffList(diff, layout: layout)
+                    if !showBefore { roomActions(layout: layout, storey: shown) }
                     StreetNote(project: project)
                     if !model.pinned.isEmpty {
                         Label("\(model.pinned.count) Raum\(model.pinned.count == 1 ? "" : "e") festgehalten", systemImage: "lock.fill")
@@ -57,20 +86,39 @@ struct RefineView: View {
                         OutdoorDetails(project: project, layout: layout, names: Dictionary(program(envelope).rooms.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }),
                                        outdoor: outdoor)
                     }
+                    WishSummary(results: IdeaStore.currentWishes(of: idea))
                     controls
                     proposalSection
                     stepsSection
-                    Button { adopt() } label: {
-                        Label("In die engere Auswahl", systemImage: "plus.circle").frame(maxWidth: .infinity)
+                    if let replacing {
+                        Button { confirmReplace = true } label: {
+                            Label("Diesen Stand übernehmen", systemImage: "checkmark.circle").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.state == .loading)
+                        .confirmationDialog("„\(replacing.name)“ ersetzen?", isPresented: $confirmReplace, titleVisibility: .visible) {
+                            Button("Ersetzen") {
+                                Shortlisting.replace(replacing, layout: layout, outdoor: IdeaStore.currentOutdoor(of: idea),
+                                                     wishes: IdeaStore.currentWishes(of: idea), project: project, context: context)
+                                dismiss()
+                            }
+                        } message: {
+                            Text("Haus und Garten des Entwurfs werden durch diesen Stand ersetzt. Was ihr selbst im Bild geändert habt, geht dabei verloren.")
+                        }
+                    } else {
+                        Button { adopt() } label: {
+                            Label("In die engere Auswahl", systemImage: "plus.circle").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
                     }
-                    .buttonStyle(.borderedProminent)
                 } else {
                     Text("Für diesen Vorschlag gibt es keinen Grundriss zum Anpassen.").foregroundStyle(.secondary)
                 }
             }
             .padding()
         }
-        .navigationTitle("Anpassen")
+        .navigationTitle(replacing == nil ? "Anpassen" : "Mit KI ändern")
+        .onChange(of: model.before?.layout) { _, _ in showBefore = false }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -118,6 +166,40 @@ struct RefineView: View {
 
     static func squareMeters(_ value: Double) -> String {
         value.formatted(.number.precision(.fractionLength(0...1))) + " m²"
+    }
+
+    /// „Das ist anders“: die Unterschiede zum Stand davor in Worten; Antippen wählt den Raum.
+    @ViewBuilder private func diffList(_ diff: [PlanDiff.Entry], layout: PlanLayout) -> some View {
+        if !diff.isEmpty {
+            let names = Dictionary(PlanMapping.program(for: project).rooms.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Das ist anders als vorher (im Bild orange):").font(.footnote.weight(.semibold))
+                ForEach(diff) { entry in
+                    Button {
+                        guard entry.change != .removed else { return }
+                        showBefore = false
+                        if layout.hasUpperStorey { storey = entry.storey }
+                        selectedID = entry.roomID
+                    } label: {
+                        Label(PlanDiff.text(for: entry, name: names[entry.roomID] ?? entry.roomID), systemImage: Self.symbol(for: entry.change))
+                            .font(.footnote)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+
+    private static func symbol(for change: PlanDiff.Change) -> String {
+        switch change {
+        case .added: "plus.circle"
+        case .removed: "minus.circle"
+        case .moved: "arrow.up.and.down.and.arrow.left.and.right"
+        case .resized: "arrow.up.left.and.arrow.down.right"
+        }
     }
 
     /// Knöpfe für den angetippten Raum, „Raum hinzufügen“ und die vorgemerkten Änderungen.
@@ -180,6 +262,12 @@ struct RefineView: View {
                     wallMenu(for: room, layout: layout)
                     actionButton("Entfernen", "trash", role: .destructive) { removing = room }
                 }
+                if let name = room?.name ?? planned?.name {
+                    actionButton("Kommentar", "text.bubble") {
+                        if !model.wish.hasPrefix("\(name): ") { model.wish = "\(name): " + model.wish }
+                        wishFocused = true
+                    }
+                }
             }
         }
         .padding(10)
@@ -232,6 +320,7 @@ struct RefineView: View {
             TextField("Was soll anders werden? z. B. Küche nach Osten", text: $model.wish, axis: .vertical)
                 .lineLimit(1...3)
                 .textFieldStyle(.roundedBorder)
+                .focused($wishFocused)
             switch model.state {
             case .loading:
                 HStack(spacing: 12) {
@@ -320,7 +409,6 @@ struct RefineView: View {
                                     pinned: pinned, wish: wish, brief: brief, provider: .standard, turn: turn,
                                     outdoor: outdoor, requirements: requirements)
         }
-                    WishSummary(results: IdeaStore.currentWishes(of: idea))
     }
 
     private func adopt() {
@@ -346,6 +434,8 @@ private struct PinnablePlan: View {
     let northDegrees: Double
     let pinned: Set<String>
     var selected: String?
+    /// Räume, die sich gegenüber dem Stand davor geändert haben (orange).
+    var highlighted: Set<String> = []
     let showFurniture: Bool
     var storey = 0
     var onTap: (String) -> Void
@@ -374,6 +464,13 @@ private struct PinnablePlan: View {
                     ctx.fill(Path(rect), with: .color(.accentColor.opacity(0.28)))
                     ctx.draw(Text(Image(systemName: "lock.fill")).font(.footnote).foregroundStyle(Color.accentColor),
                              at: CGPoint(x: rect.minX + 12, y: rect.minY + 12))
+                }
+                for room in layout.rooms where room.storey == storey && highlighted.contains(room.id) {
+                    let rect = CGRect(x: PlanMapping.meters(room.xMm), y: PlanMapping.meters(room.yMm),
+                                      width: PlanMapping.meters(room.widthMm), height: PlanMapping.meters(room.depthMm))
+                        .applying(transform)
+                    ctx.fill(Path(rect), with: .color(.orange.opacity(0.25)))
+                    ctx.stroke(Path(rect.insetBy(dx: 1, dy: 1)), with: .color(.orange), lineWidth: 2)
                 }
                 if let room = layout.rooms.first(where: { $0.id == selected && $0.storey == storey }) {
                     let rect = CGRect(x: PlanMapping.meters(room.xMm), y: PlanMapping.meters(room.yMm),

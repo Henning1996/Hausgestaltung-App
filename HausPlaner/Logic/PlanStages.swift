@@ -137,6 +137,12 @@ extension Project {
         return sortedVariants.first { $0.sourceKey == key && ($0.stage == .shortlist || $0.stage == .chosen) }
     }
 
+    /// Der Vorschlag, aus dem ein Entwurf stammt (nil bei eigenen Entwürfen oder gelöschten Vorschlägen).
+    func sourceIdea(of variant: Variant) -> IdeaRecord? {
+        guard !variant.sourceKey.isEmpty else { return nil }
+        return (ideas ?? []).first { $0.sourceKey == variant.sourceKey }
+    }
+
     /// Der nächste sinnvolle Schritt.
     var nextStep: NextStep {
         if (programRooms ?? []).isEmpty && chosenPlan == nil && shortlist.isEmpty { return .answerQuestions }
@@ -171,5 +177,16 @@ enum Shortlisting {
         variant.stage = .shortlist
         try? context.save()
         return .added(name: name)
+    }
+
+    /// Ersetzt Haus und Garten eines Entwurfs durch den neuen Stand seines Vorschlags (nach „Mit KI ändern“).
+    /// Name, Stufe und Herkunft bleiben; was im Bild von Hand geändert wurde, geht dabei verloren.
+    @MainActor
+    static func replace(_ variant: Variant, layout: PlanLayout, outdoor: PlanOutdoor?, wishes: [PlanWishResult],
+                        project: Project, context: ModelContext) {
+        PlanMapping.fill(variant, from: layout, project: project, context: context)
+        GardenPlanning.apply(outdoor.map { GardenPlanning.areas(for: $0, project: project) } ?? [], to: variant, context: context)
+        variant.wishResults = wishes
+        try? context.save()
     }
 }

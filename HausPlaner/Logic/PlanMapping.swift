@@ -188,6 +188,16 @@ enum PlanMapping {
         variant.notes = notes
         context.insert(variant)
         variant.project = project
+        fill(variant, from: layout, project: project, context: context)
+        return variant
+    }
+
+    /// Setzt die Räume eines Entwurfs neu aus einem Grundriss; vorhandene Räume, Türen und Fenster werden ersetzt.
+    static func fill(_ variant: Variant, from layout: PlanLayout, project: Project, context: ModelContext) {
+        for old in variant.rooms ?? [] { context.delete(old) }
+        for old in variant.openings ?? [] { context.delete(old) }
+        variant.rooms = []
+        variant.openings = []
         // Aus dem Server-Programm, damit auch Treppe und Flur oben ihren Namen bekommen.
         let byID = Dictionary(program(for: project).rooms.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for placed in layout.rooms {
@@ -201,6 +211,5 @@ enum PlanMapping {
             variant.rooms?.append(room)
         }
         _ = variant.regenerateOpenings(project: project, context: context)
-        return variant
     }
 }

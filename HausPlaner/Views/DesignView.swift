@@ -15,6 +15,7 @@ struct DesignView: View {
                     NavigationLink(value: HomeRoute.floorPlan(plan)) {
                         Label("Ansehen und ändern", systemImage: "square.split.bottomrightquarter")
                     }
+                    AIChangeLink(project: project, plan: plan)
                     PlanFacts(project: project, variant: plan)
                 } header: {
                     Text("„\(plan.name)“")
@@ -85,6 +86,7 @@ struct ShortlistView: View {
                     NavigationLink(value: HomeRoute.floorPlan(plan)) {
                         Label("Ansehen und ändern", systemImage: "square.split.bottomrightquarter")
                     }
+                    AIChangeLink(project: project, plan: plan)
                     Button("Das wird unser Entwurf", systemImage: "checkmark.circle") {
                         project.choose(plan)
                         onChosen()
@@ -120,6 +122,22 @@ struct ShortlistView: View {
         }
         .navigationTitle("Engere Auswahl")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// „Mit KI ändern“: größere Wünsche in Worten, mit Vorher-Nachher. Nur für Entwürfe aus einem Vorschlag.
+struct AIChangeLink: View {
+    let project: Project
+    let plan: Variant
+
+    var body: some View {
+        if let idea = project.sourceIdea(of: plan) {
+            NavigationLink {
+                RefineView(idea: idea, project: project, replacing: plan)
+            } label: {
+                Label("Mit KI ändern", systemImage: "wand.and.stars")
+            }
+        }
     }
 }
 

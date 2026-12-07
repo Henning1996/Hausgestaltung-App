@@ -22,7 +22,13 @@ from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from hausplaner import hardening
-from hausplaner.ai.prompts import MAX_BRIEF_CHARS, concepts_prompt, program_block, refine_prompt
+from hausplaner.ai.prompts import (
+    MAX_BRIEF_CHARS,
+    concepts_prompt,
+    critic_prompt,
+    program_block,
+    refine_prompt,
+)
 from hausplaner.ai.providers import Provider, ProviderError, create_providers
 from hausplaner.ai.tasks import TASKS
 from hausplaner.engine.concept import (
@@ -113,14 +119,18 @@ class TimeLimits(NamedTuple):
     concepts_total_s: float
     refine_ai_s: float
     refine_total_s: float
+    # Kritiker-Durchgang: ein zweiter KI-Aufruf, der Ideen mit offenen Punkten nachbessert.
+    critic_ai_s: float = 0
 
 
 # Abo-Programme (claude-cli, codex-cli) antworten langsamer als die APIs und bekommen
 # deshalb längere Budgets. Beim Verfeinern bleiben dem Solver jeweils 10–15 s.
 CLI_PROVIDER_IDS = frozenset({"claude-cli", "codex-cli"})
 TIME_LIMITS: dict[str, TimeLimits] = {
-    "api": TimeLimits(concepts_ai_s=45, concepts_total_s=90, refine_ai_s=30, refine_total_s=40),
-    "cli": TimeLimits(concepts_ai_s=110, concepts_total_s=170, refine_ai_s=65, refine_total_s=80),
+    "api": TimeLimits(concepts_ai_s=45, concepts_total_s=140, refine_ai_s=30, refine_total_s=40,
+                      critic_ai_s=35),
+    "cli": TimeLimits(concepts_ai_s=110, concepts_total_s=270, refine_ai_s=65, refine_total_s=80,
+                      critic_ai_s=80),
 }
 
 
@@ -135,6 +145,9 @@ MIN_CLEAN_RESULTS = 2
 EXTRA_IDEAS = 2
 MAX_IDEAS = 6
 REFINE_PROPOSALS = 2
+# Kritiker-Durchgänge je Anfrage (0 schaltet ihn ab) und die Zeit, die er mindestens braucht.
+CRITIC_ROUNDS = 1
+MIN_CRITIC_S = 5.0
 REFINE_MIN_DIFF = 2
 AI_TIMEOUT_MESSAGE = "Die KI hat nicht rechtzeitig geantwortet. Bitte nochmal versuchen."
 PINS_INFEASIBLE = (
@@ -203,6 +216,8 @@ class ConceptResult(ApiModel):
     outdoor: OutdoorPlan | None = None
     # Was von den Wünschen und Architekten-Regeln erfüllt ist.
     wishes: list[WishResult] = []
+    # False, wenn Räume fürs Obergeschoss gewünscht sind, es aber nicht geplant werden konnte.
+    complete: bool = True
 
 
 class ConceptsResponse(ApiModel):
@@ -270,6 +285,40 @@ def _with_musts(program: RoomProgram, wishes: list[Wish]) -> RoomProgram:
     pairs = {frozenset((m.from_id, m.to_id)) for m in musts}
     kept = [r for r in program.relationships if frozenset((r.from_id, r.to_id)) not in pairs]
     return program.model_copy(update={"relationships": [*kept, *musts]})
+
+
+UPPER_MISSING = "Das Obergeschoss fehlt."
+UPPER_LOST = "Der bisherige Stand bleibt, denn ein Haus ohne Obergeschoss zeigen wir nicht."
+
+
+def _lacks_upper(program: RoomProgram, layout: Layout) -> bool:
+    """Sind oben Räume gewünscht, aber keine geplant?"""
+    wanted = any(r.storey == 1 and r.type != RoomType.STAIRS for r in program.rooms)
+    return wanted and not any(r.storey == 1 for r in layout.rooms)
+
+
+def _open_points(result: "ConceptResult") -> list[str]:
+    """Was der Kritiker an einem Entwurf bemängelt: kein Grundriss oder nicht erfüllte Wünsche."""
+    if result.candidate is None:
+        return [result.message or "Aus dieser Idee ließ sich kein Grundriss bauen."]
+    points = [
+        w.label + (f" ({w.reason})" if w.reason else "")
+        for w in result.wishes if w.met is False
+    ]
+    if not result.complete:
+        points.insert(0, f"{UPPER_MISSING} {result.message}".strip())
+    return points
+
+
+def _score(result: "ConceptResult") -> tuple[bool, bool, bool, int]:
+    """Größer ist besser: Grundriss vorhanden, alle Geschosse da, kein „Muss“ verletzt,
+    Zahl erfüllter Wünsche."""
+    return (
+        result.candidate is not None,
+        result.complete,
+        not breaks_must(result.wishes),
+        sum(1 for w in result.wishes if w.met),
+    )
 
 
 def _refined_concept(data: dict, current: Concept, program: RoomProgram) -> Concept:
@@ -674,17 +723,15 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             raise ApiError(str(exc), 502) from None
         open_ids = open_parking_ids(req.program, req.outdoor)
 
-        resolved = []
-        for concept in concepts:
-            if len(resolved) >= min(req.count + EXTRA_IDEAS, MAX_IDEAS):
-                break
+        def resolve_one(concept: Concept, notes: list[str] | None = None):
             try:
                 item = resolve(
                     concept, program, anchor=req.program.envelope, keep_position=False
                 )
             except ConceptError as exc:
-                dropped.append(f"Idee „{concept.title}“ verworfen: {exc}")
-                continue
+                if notes is not None:
+                    notes.append(f"Idee „{concept.title}“ verworfen: {exc}")
+                return None
             # Hülle passgenau zur Erdgeschossfläche: Dann füllen die Räume die Form ganz.
             try:
                 item = resolve(
@@ -693,7 +740,15 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 )
             except ConceptError:
                 pass
-            resolved.append(with_carport_side(item, req.outdoor))
+            return with_carport_side(item, req.outdoor)
+
+        resolved = []
+        for concept in concepts:
+            if len(resolved) >= min(req.count + EXTRA_IDEAS, MAX_IDEAS):
+                break
+            item = resolve_one(concept, dropped)
+            if item is not None:
+                resolved.append(item)
 
         deadline = started + limits.concepts_total_s
         gate = asyncio.Semaphore(MAX_PARALLEL_SOLVES)
@@ -759,23 +814,65 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 concept=item.concept, status=result.status, candidate=candidate,
                 message=message, envelope=envelope, cutouts=cutouts, outdoor=outdoor,
                 wishes=checked,
+                complete=candidate is None or not _lacks_upper(item.program, candidate.layout),
             )
 
         results = list(await asyncio.gather(*(build(item) for item in resolved)))
+
+        # Kritiker-Durchgang: Ideen mit offenen Punkten gehen einmal zurück an die KI. Die
+        # überarbeitete Fassung ersetzt die alte nur, wenn sie nachweislich besser ist.
+        flawed = {r.concept.title: i for i, r in enumerate(results) if _open_points(r)}
+        budget = min(limits.critic_ai_s, deadline - time.monotonic() - 2 * CONCEPT_SOLVE_S)
+        improved = 0
+        if CRITIC_ROUNDS and flawed and budget >= MIN_CRITIC_S:
+            revised: list[Concept] = []
+            try:
+                second = await asyncio.wait_for(
+                    provider.complete(
+                        TASKS["concepts"]["system"],
+                        critic_prompt([
+                            (results[i].concept, _open_points(results[i]))
+                            for i in flawed.values()
+                        ]) + wishes_prompt(wishes),
+                        cache_prefix=program_block(req.program, brief),
+                    ),
+                    budget,
+                )
+                revised, _ = parse_concepts(extract_json(second.text), req.program)
+                usage = usage.model_copy(update={
+                    "input_tokens": usage.input_tokens + second.input_tokens,
+                    "output_tokens": usage.output_tokens + second.output_tokens,
+                })
+            except (TimeoutError, ProviderError, ConceptError) as exc:
+                log.info("Kritiker ohne Ergebnis: %s", exc or type(exc).__name__)
+            retries = [
+                (flawed[c.title], item) for c in revised
+                if c.title in flawed and (item := resolve_one(c)) is not None
+            ]
+            rebuilt = await asyncio.gather(*(build(item) for _, item in retries))
+            for (index, _), new in zip(retries, rebuilt):
+                if _score(new) > _score(results[index]):
+                    results[index] = new
+                    improved += 1
         # Entwürfe, die ein „Muss“ verletzen, zeigen wir nicht – solange genug andere bleiben.
-        clean = [r for r in results if not breaks_must(r.wishes)]
+        # Dasselbe gilt für Entwürfe, bei denen das Obergeschoss nicht geplant werden konnte.
+        clean = [r for r in results if r.complete and not breaks_must(r.wishes)]
         if len(clean) >= MIN_CLEAN_RESULTS:
             dropped += [
-                f"Idee „{r.concept.title}“ verworfen: Sie erfüllt nicht alle Pflicht-Wünsche."
-                for r in results if breaks_must(r.wishes)
+                f"Idee „{r.concept.title}“ verworfen: "
+                + ("Sie erfüllt nicht alle Pflicht-Wünsche." if r.complete else UPPER_MISSING)
+                for r in results if not r.complete or breaks_must(r.wishes)
             ]
             results = clean
         # Die Entwürfe mit den meisten erfüllten Wünschen zuerst; gezeigt werden so viele wie gewünscht.
-        results.sort(key=lambda r: (r.candidate is None, -sum(1 for w in r.wishes if w.met)))
+        results.sort(
+            key=lambda r: (r.candidate is None, not r.complete, -sum(1 for w in r.wishes if w.met))
+        )
         results = results[: req.count]
         log.info(
-            "concepts via %s: %d Ideen, %d verworfen, %d/%d Tokens, %d ms",
-            provider_id, len(results), len(dropped), usage.input_tokens, usage.output_tokens,
+            "concepts via %s: %d Ideen, %d verworfen, %d vom Kritiker verbessert, %d/%d Tokens, %d ms",
+            provider_id, len(results), len(dropped), improved, usage.input_tokens,
+            usage.output_tokens,
             (time.monotonic() - started) * 1000,
         )
         return ConceptsResponse(
@@ -870,6 +967,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             except ConceptError as exc:
                 raise ApiError(str(exc)) from None
 
+        lost: list[str] = []
         remaining = started + limits.refine_total_s - time.monotonic()
         if remaining <= 0:
             result_status, candidates, message = (
@@ -885,17 +983,29 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 fixed=pinned, near=req.layout, min_diff=REFINE_MIN_DIFF,
             )
             result_status, candidates, message = result.status, result.candidates, result.message
-            with_upper = []
+            with_upper, upper_notes = [], []
             for cand in candidates:
-                cand, note = await asyncio.to_thread(
-                    add_upper, resolved.program, cand, cutouts=resolved.cutouts, fixed=pinned,
-                    near=req.layout, time_limit_s=UPPER_SOLVE_S,
-                    open_ids=open_parking_ids(req.program, req.outdoor),
-                )
-                with_upper.append(cand)
-                if note and note not in notes:
-                    notes.append(note)
+                # Klappt das Obergeschoss nicht auf Anhieb, bekommt es einmal doppelt so viel Zeit.
+                for limit in (UPPER_SOLVE_S, 2 * UPPER_SOLVE_S):
+                    done, note = await asyncio.to_thread(
+                        add_upper, resolved.program, cand, cutouts=resolved.cutouts,
+                        fixed=pinned, near=req.layout, time_limit_s=limit,
+                        open_ids=open_parking_ids(req.program, req.outdoor),
+                    )
+                    if not _lacks_upper(resolved.program, done.layout):
+                        break
+                if _lacks_upper(resolved.program, done.layout):
+                    lost.append(note)
+                    continue
+                with_upper.append(done)
+                if note and note not in upper_notes:
+                    upper_notes.append(note)
+            if candidates and not with_upper:
+                # Ein Haus, dem das Obergeschoss fehlt, ist kein Vorschlag: Der alte Stand bleibt.
+                result_status = SolveStatus.INFEASIBLE
+                message = f"{lost[0]} {UPPER_LOST}".strip()
             candidates = with_upper
+            notes += [n for n in upper_notes if n not in notes]
         outdoors: list[OutdoorPlan] = []
         if req.outdoor is not None:
             elements = req.outdoor.elements or default_elements(req.program, req.outdoor)
@@ -911,7 +1021,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                          outdoors[i] if i < len(outdoors) else None)
             for i, cand in enumerate(candidates)
         ]
-        if result_status != SolveStatus.OK and pinned:
+        if result_status != SolveStatus.OK and pinned and not lost:
             message = PINS_INFEASIBLE
         log.info(
             "refine: %d festgehalten, Wunsch %s, %s, %d Vorschläge, %s Tokens, %d ms",

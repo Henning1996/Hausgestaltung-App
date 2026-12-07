@@ -34,6 +34,8 @@ final class RefineModel {
     private(set) var currentConcept: PlanConcept?
     private(set) var currentEnvelope: PlanRect?
     private(set) var currentCandidate: PlanCandidate?
+    /// Stand vor der letzten Änderung – für Vorher-Nachher (nil ohne Änderung).
+    private(set) var before: (layout: PlanLayout, envelope: PlanRect)?
     /// Der Schritt, dessen Vorschläge gerade angezeigt werden.
     private var activeStep: IdeaStep?
     private var generation = 0
@@ -56,6 +58,28 @@ final class RefineModel {
         (idea.steps ?? []).enumerated().sorted {
             ($0.element.createdAt, $0.offset) < ($1.element.createdAt, $1.offset)
         }.map(\.element)
+    }
+
+    /// Was sich mit der letzten Änderung am Grundriss getan hat.
+    var diff: [PlanDiff.Entry] {
+        guard let before, let layout = currentLayout else { return [] }
+        return PlanDiff.entries(before: before.layout, after: layout)
+    }
+
+    /// Der Stand direkt vor einem Schritt: der gewählte Vorschlag des Schritts davor, sonst die Idee selbst.
+    private func baseline(before step: IdeaStep) -> (layout: PlanLayout, envelope: PlanRect)? {
+        let steps = Self.sortedSteps(of: idea)
+        let index = steps.firstIndex { $0 === step } ?? steps.count
+        let decoder = JSONDecoder()
+        for earlier in steps[..<index].reversed() {
+            if let response = try? decoder.decode(PlanRefineResponse.self, from: earlier.responseData),
+               response.candidates.indices.contains(earlier.chosenIndex) {
+                return (response.candidates[earlier.chosenIndex].layout, response.envelope)
+            }
+        }
+        guard let result = try? decoder.decode(PlanConceptResult.self, from: idea.resultData),
+              let candidate = result.candidate else { return nil }
+        return (candidate.layout, result.envelope)
     }
 
     func togglePin(_ roomID: String) {
@@ -170,6 +194,7 @@ final class RefineModel {
     private func apply(step: IdeaStep, response: PlanRefineResponse) {
         let index = response.candidates.indices.contains(step.chosenIndex) ? step.chosenIndex : 0
         activeStep = step
+        before = baseline(before: step)
         proposals = response.candidates
         selected = index
         notes = response.notes

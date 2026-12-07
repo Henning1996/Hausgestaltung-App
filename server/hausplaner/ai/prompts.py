@@ -166,3 +166,35 @@ def refine_prompt(
         + pins
         + f"Antwortformat (JSON):\n{_REFINE_SCHEMA}\n{_RULES}"
     )
+
+
+def critic_prompt(items: list[tuple[Concept, list[str]]]) -> str:
+    """Kritiker-Durchgang: Ideen mit offenen Punkten einmal überarbeiten lassen."""
+    ideas = [
+        {
+            "title": concept.title,
+            "idea": concept.idea,
+            "envelopeWidthMm": concept.envelope_width_mm,
+            "envelopeDepthMm": concept.envelope_depth_mm,
+            "cutouts": [c.model_dump(by_alias=True) for c in concept.cutouts],
+            "facade": [w.model_dump(mode="json", by_alias=True) for w in concept.facade],
+            "relationships": [
+                r.model_dump(mode="json", by_alias=True) for r in concept.relationships
+            ],
+            "offen": points,
+        }
+        for concept, points in items
+    ]
+    return (
+        "Du prüfst jetzt als kritischer Kollege. Der Server hat aus deinen Ideen Grundrisse "
+        "gebaut und jede Anforderung daran geprüft. Bei den folgenden Ideen ist etwas offen "
+        "(Feld „offen“):\n"
+        + json.dumps(ideas, ensure_ascii=False, separators=(",", ":"))
+        + "\nÜberarbeite jede dieser Ideen genau einmal so, dass ihre offenen Punkte erfüllt "
+        "werden, ohne dass bereits Erfülltes verloren geht. Ändere nur, was dafür nötig ist: "
+        "Hüllenmaße, Aussparungen, Fassadenwünsche und Beziehungen. Ein Raum ohne Außenwand "
+        "braucht einen Fassadenwunsch oder eine schlankere Hülle; Räume, die nebeneinander liegen "
+        "sollen, brauchen eine Beziehung. Behalte den Titel jeder Idee Buchstabe für Buchstabe "
+        "bei und gib jede Idee genau einmal zurück, ohne das Feld „offen“.\n"
+        f"Antwortformat (JSON):\n{_CONCEPT_SCHEMA}\n{_RULES}"
+    )
