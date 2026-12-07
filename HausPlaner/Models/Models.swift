@@ -196,8 +196,7 @@ final class Project {
 
     /// Eingabe für die Regelprüfung; befestigte Außenflächen aus dem Favoriten, sonst dem ersten Grundriss.
     var siteInput: SiteInput {
-        let plans = currentFloorPlans
-        let reference = plans.first(where: \.isFavorite) ?? plans.first
+        let reference = chosenPlan ?? shortlist.first ?? currentFloorPlans.first
         let sealed = (reference?.outdoorAreas ?? []).filter { $0.kind.isSealed }.reduce(0) { $0 + $1.area }
         return SiteInput(
             plotWidth: plotWidth, plotDepth: plotDepth, house: houseRect, storeyCount: storeyCount,
@@ -226,6 +225,12 @@ final class Variant {
     var isFavorite: Bool = false
     /// Notizen der KI oder eigene Begründung zu dieser Variante.
     var notes: String = ""
+    /// Stufe im Ablauf (`PlanStage`): engere Auswahl, euer Entwurf oder Archiv. Leer = noch nicht eingeordnet.
+    var stageRaw: String = ""
+    /// Geprüfte Wünsche beim Übernehmen aus einem Vorschlag (JSON, `[PlanWishResult]`).
+    var wishData: Data?
+    /// Aus welchem Vorschlag der Entwurf stammt (`IdeaRecord.sourceKey`), leer bei eigenen.
+    var sourceKey: String = ""
     var project: Project?
 
     @Relationship(deleteRule: .cascade, inverse: \Room.variant)

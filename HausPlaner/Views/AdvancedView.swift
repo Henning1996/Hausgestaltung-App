@@ -16,26 +16,11 @@ struct AdvancedView: View {
 
     private var others: [Project] { projects.filter { $0 !== project } }
     private var serverReady: Bool { AIServerConfig.current != nil }
-    private var canSolve: Bool {
-        serverReady && !(project.programRooms ?? []).isEmpty && PlanMapping.programProblems(for: project).isEmpty
-    }
 
     var body: some View {
         Form {
             Section("Name") {
                 TextField("Name des Hauses", text: $project.name)
-            }
-            Section {
-                NavigationLink(value: HomeRoute.quickProposals) {
-                    Label("Schnelle Vorschläge ohne KI", systemImage: "square.split.2x2")
-                }
-                .disabled(!canSolve)
-            } header: {
-                Text("Weitere Wege zum Grundriss")
-            } footer: {
-                Text(canSolve
-                     ? "Berechnet drei Grundrisse direkt aus eurer Raumliste. Schneller, aber die Ergebnisse ähneln sich stärker. „Mit KI ändern“ und Kopieren/Einfügen findet ihr im Grundriss unter „Mehr“."
-                     : "Dafür braucht es Räume und den eingerichteten Server.")
             }
             Section {
                 Button {

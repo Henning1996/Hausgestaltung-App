@@ -12,6 +12,7 @@ struct RefineView: View {
     @State private var model: RefineModel
     @State private var adoptedMessage: String?
     @State private var adoptedShown = false
+    @State private var adoptedOK = false
     @State private var returnRequested = false
     @State private var storey = 0
     @State private var selectedID: String?
@@ -60,7 +61,7 @@ struct RefineView: View {
                     proposalSection
                     stepsSection
                     Button { adopt() } label: {
-                        Label("Diesen Grundriss nehmen", systemImage: "checkmark.circle").frame(maxWidth: .infinity)
+                        Label("In die engere Auswahl", systemImage: "plus.circle").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                 } else {
@@ -92,8 +93,12 @@ struct RefineView: View {
         } message: { _ in
             Text("Der Raum verschwindet auch aus „Räume & Wünsche“.")
         }
-        .alert("Gespeichert", isPresented: $adoptedShown) {
-            Button("Zu Mein Haus") { returnRequested = true }
+        .alert(adoptedOK ? "In der engeren Auswahl" : "Die engere Auswahl ist voll", isPresented: $adoptedShown) {
+            if adoptedOK {
+                Button("Zur engeren Auswahl") { returnRequested = true }
+            } else {
+                Button("OK", role: .cancel) {}
+            }
         } message: {
             Text(adoptedMessage ?? "")
         }
@@ -320,16 +325,15 @@ struct RefineView: View {
 
     private func adopt() {
         guard let layout = model.currentLayout else { return }
-        let name = PlanMapping.uniqueName(idea.title, in: project)
-        let variant = PlanMapping.makeVariant(
-            from: layout, project: project, name: name,
-            notes: "Idee: \(idea.title) – \(idea.idea)", context: context)
-        if let outdoor = IdeaStore.currentOutdoor(of: idea) {
-            GardenPlanning.apply(GardenPlanning.areas(for: outdoor, project: project), to: variant, context: context)
+        switch Shortlisting.add(idea: idea, layout: layout, outdoor: IdeaStore.currentOutdoor(of: idea),
+                                wishes: IdeaStore.currentWishes(of: idea), project: project, context: context) {
+        case .added(let name):
+            adoptedOK = true
+            adoptedMessage = "„\(name)“ liegt jetzt in eurer engeren Auswahl (\(project.shortlist.count) von \(Project.shortlistLimit))."
+        case .full:
+            adoptedOK = false
+            adoptedMessage = Shortlisting.fullMessage
         }
-        project.choose(variant)
-        try? context.save()
-        adoptedMessage = "„\(name)“ ist jetzt euer Entwurf."
         adoptedShown = true
     }
 }

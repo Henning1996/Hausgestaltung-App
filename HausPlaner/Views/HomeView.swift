@@ -7,14 +7,16 @@ enum HomeRoute: Hashable {
     case design
     /// Vorschläge; `true` = sofort neue erstellen.
     case proposals(generate: Bool)
-    case quickProposals
+    case shortlist
+    case compare
+    case archive
     case floorPlan(Variant)
     case garden(Variant)
     case costs
     case advanced
 }
 
-/// Startseite mit drei Bereichen: Eure Angaben, Euer Entwurf, Kosten.
+/// Startseite: Eure Angaben, der nächste Schritt, die drei Stufen zum Entwurf, Kosten.
 struct HomeView: View {
     @Environment(\.modelContext) private var context
     @Bindable var project: Project
@@ -72,11 +74,15 @@ struct HomeView: View {
                         showGuide = true
                     }
                 case .design:
-                    DesignView(project: project, hasIdeas: hasIdeas, onNewProposals: startProposals, onOwnPlan: addOwnPlan)
+                    DesignView(project: project)
                 case .proposals(let generate):
-                    IdeasView(project: project, startWith: generate ? "" : nil) { path = NavigationPath() }
-                case .quickProposals:
-                    CandidatesView(project: project) { path = NavigationPath() }
+                    IdeasView(project: project, startWith: generate ? "" : nil) { path = NavigationPath([HomeRoute.shortlist]) }
+                case .shortlist:
+                    ShortlistView(project: project, onOwnPlan: addOwnPlan) { path = NavigationPath([HomeRoute.design]) }
+                case .compare:
+                    CompareView(project: project) { path = NavigationPath([HomeRoute.design]) }
+                case .archive:
+                    ArchiveView(project: project)
                 case .floorPlan(let variant):
                     VariantEditorView(project: project, variant: variant)
                 case .garden(let variant):
@@ -88,7 +94,10 @@ struct HomeView: View {
                 }
             }
         }
-        .onAppear { if project.needsGuide { showGuide = true } }
+        .onAppear {
+            project.migrateStages(context: context)
+            if project.needsGuide { showGuide = true }
+        }
         .fullScreenCover(isPresented: $showGuide, onDismiss: {
             if pendingProposals {
                 pendingProposals = false
@@ -107,61 +116,96 @@ struct HomeView: View {
         }
     }
 
-    // MARK: Euer Entwurf
+    // MARK: Nächster Schritt und die drei Stufen
 
     @ViewBuilder
     private var designSection: some View {
-        let plan = project.chosenPlan
+        let step = project.nextStep
+        let shown = project.chosenPlan ?? project.shortlist.first
         Section {
-            if let plan {
-                NavigationLink(value: HomeRoute.design) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        DesignSketch(project: project, variant: plan)
-                            .frame(height: 220)
-                            .frame(maxWidth: .infinity)
-                            .allowsHitTesting(false)
-                        Text("„\(plan.name)“").font(.headline)
-                    }
+            if let shown {
+                VStack(alignment: .leading, spacing: 8) {
+                    DesignSketch(project: project, variant: shown)
+                        .frame(height: 220)
+                        .frame(maxWidth: .infinity)
+                    Text("„\(shown.name)“").font(.headline)
                 }
-                .accessibilityLabel("Euer Entwurf: \(plan.name)")
+                .accessibilityElement(children: .combine)
             } else {
                 SiteSketch(project: project, height: 220)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
-                if hasIdeas || !project.currentFloorPlans.isEmpty {
-                    NavigationLink(value: HomeRoute.design) {
-                        Label("Bisherige Vorschläge und Entwürfe", systemImage: "square.stack")
-                    }
-                }
             }
-            if plan == nil || project.proposalsOutdated {
-                Button(action: startProposals) {
-                    VStack(spacing: 4) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "wand.and.stars").accessibilityHidden(true)
-                            Text(project.proposalsOutdated ? "Vorschläge neu erstellen" : "Entwürfe erstellen")
-                        }
-                        .font(.headline)
-                        if let hint = proposalsHint {
-                            Text(hint).font(.caption)
-                        }
+            Button { perform(step) } label: {
+                VStack(spacing: 4) {
+                    HStack(spacing: 8) {
+                        Image(systemName: step.symbol).accessibilityHidden(true)
+                        Text(step.title)
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                    .font(.headline)
+                    Text(proposalsHint(for: step) ?? step.hint).font(.caption).multilineTextAlignment(.center)
                 }
-                .buttonStyle(.borderedProminent)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+        } header: {
+            Text("Nächster Schritt")
+        }
+        Section {
+            NavigationLink(value: HomeRoute.proposals(generate: false)) {
+                stageRow(1, "Vorschläge", hasIdeas ? "\(IdeaStore.latestBatch(of: project).count) aktuell" : "noch keine")
+            }
+            .disabled(!hasIdeas)
+            NavigationLink(value: HomeRoute.shortlist) {
+                stageRow(2, "Engere Auswahl", "\(project.shortlist.count) von \(Project.shortlistLimit)")
+            }
+            NavigationLink(value: HomeRoute.design) {
+                stageRow(3, "Euer Entwurf", project.chosenPlan.map { "„\($0.name)“" } ?? "noch nicht gewählt")
+            }
+            if hasIdeas {
+                Button(action: startProposals) {
+                    Label(project.proposalsOutdated ? "Vorschläge neu erstellen" : "Neue Vorschläge erstellen", systemImage: "wand.and.stars")
+                }
             }
         } header: {
-            Text("Euer Entwurf")
+            Text("Euer Weg zum Entwurf")
         } footer: {
-            if project.proposalsOutdated {
-                Text("Ihr habt Angaben geändert – die bisherigen Vorschläge passen nicht mehr dazu.")
-            } else if plan == nil {
-                Text("Aus euren Angaben entstehen mehrere Entwürfe für Haus und Garten zum Vergleichen.")
+            if project.proposalsOutdated && step != .renewProposals {
+                Text("Ihr habt Angaben geändert. Die bisherigen Vorschläge passen nicht mehr dazu – eure Auswahl bleibt unverändert.")
             }
         }
+    }
+
+    private func stageRow(_ number: Int, _ title: String, _ detail: String) -> some View {
+        HStack(spacing: 12) {
+            Text("\(number)")
+                .font(.subheadline.bold())
+                .frame(width: 26, height: 26)
+                .background(Color.accentColor.opacity(0.15), in: Circle())
+                .accessibilityHidden(true)
+            Text(title)
+            Spacer()
+            Text(detail).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func perform(_ step: NextStep) {
+        switch step {
+        case .answerQuestions: showGuide = true
+        case .createProposals, .renewProposals: startProposals()
+        case .pickFavourites: path.append(HomeRoute.proposals(generate: false))
+        case .compareAndChoose: path.append(HomeRoute.shortlist)
+        case .refineDesign: path.append(HomeRoute.design)
+        }
+    }
+
+    private func proposalsHint(for step: NextStep) -> String? {
+        guard step == .createProposals || step == .renewProposals else { return nil }
+        return proposalsHint
     }
 
     private var proposalsHint: String? {
@@ -189,9 +233,14 @@ struct HomeView: View {
     }
 
     private func addOwnPlan() {
-        let variant = Variant(name: "Eigener Grundriss")
+        guard !project.shortlistIsFull else {
+            notice = Shortlisting.fullMessage
+            return
+        }
+        let variant = Variant(name: PlanMapping.uniqueName("Eigener Entwurf", in: project))
         context.insert(variant)
         variant.project = project
+        variant.stage = .shortlist
         path.append(HomeRoute.floorPlan(variant))
     }
 

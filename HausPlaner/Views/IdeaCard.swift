@@ -5,7 +5,7 @@ import SwiftUI
 struct IdeaCard: View {
     let idea: IdeaRecord
     let project: Project
-    /// „Als Variante übernehmen“ wurde gedrückt.
+    /// „In die engere Auswahl“ wurde gedrückt.
     var onAdopt: (IdeaRecord) -> Void
     /// Rücksprung zum Projekt, nachdem im Weiterentwickeln-Bildschirm eine Variante übernommen wurde.
     var onAdopted: () -> Void = {}
@@ -74,11 +74,18 @@ struct IdeaCard: View {
                     Label("Anpassen", systemImage: "slider.horizontal.3").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
-                Button { onAdopt(idea) } label: {
-                    Label(outdoor == nil ? "Diesen Grundriss nehmen" : "Diesen Entwurf nehmen", systemImage: "checkmark.circle")
+                if let active = project.activePlan(from: idea) {
+                    Label(active.stage == .chosen ? "Das ist euer Entwurf" : "Schon in eurer engeren Auswahl", systemImage: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.green)
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                } else {
+                    Button { onAdopt(idea) } label: {
+                        Label("In die engere Auswahl", systemImage: "plus.circle").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
-                .buttonStyle(.borderedProminent)
             } else {
                 VStack(spacing: 8) {
                     Image(systemName: "xmark.circle").font(.largeTitle).foregroundStyle(.secondary)
@@ -102,6 +109,8 @@ private struct AdoptIdeaModifier: ViewModifier {
     var onAdopted: () -> Void
 
     @State private var message: String?
+    @State private var title = ""
+    @State private var added = false
     @State private var shown = false
     /// „Zum Projekt“ gewählt: Rücksprung erst, wenn der Hinweis geschlossen ist.
     @State private var returnRequested = false
@@ -113,8 +122,13 @@ private struct AdoptIdeaModifier: ViewModifier {
                 request = nil
                 adopt(idea)
             }
-            .alert("Gespeichert", isPresented: $shown) {
-                Button("Zu Mein Haus") { returnRequested = true }
+            .alert(title, isPresented: $shown) {
+                if added {
+                    Button("Weitere ansehen", role: .cancel) {}
+                    Button("Zur engeren Auswahl") { returnRequested = true }
+                } else {
+                    Button("OK", role: .cancel) {}
+                }
             } message: {
                 Text(message ?? "")
             }
@@ -128,19 +142,17 @@ private struct AdoptIdeaModifier: ViewModifier {
 
     private func adopt(_ idea: IdeaRecord) {
         guard let current = IdeaStore.currentCandidate(of: idea) else { return }
-        let name = PlanMapping.uniqueName(idea.title, in: project)
-        let variant = PlanMapping.makeVariant(
-            from: current.candidate.layout, project: project, name: name,
-            notes: "Idee: \(idea.title) – \(idea.idea)", context: context)
-        let outdoor = IdeaStore.currentOutdoor(of: idea)
-        if let outdoor {
-            GardenPlanning.apply(GardenPlanning.areas(for: outdoor, project: project), to: variant, context: context)
+        switch Shortlisting.add(idea: idea, layout: current.candidate.layout, outdoor: IdeaStore.currentOutdoor(of: idea),
+                                wishes: IdeaStore.currentWishes(of: idea), project: project, context: context) {
+        case .added(let name):
+            added = true
+            title = "In der engeren Auswahl"
+            message = "„\(name)“ liegt jetzt in eurer engeren Auswahl (\(project.shortlist.count) von \(Project.shortlistLimit))."
+        case .full:
+            added = false
+            title = "Die engere Auswahl ist voll"
+            message = Shortlisting.fullMessage
         }
-        project.choose(variant)
-        try? context.save()
-        message = outdoor == nil
-            ? "„\(name)“ ist jetzt euer Entwurf."
-            : "„\(name)“ ist jetzt euer Entwurf – mit Garten."
         shown = true
     }
 }

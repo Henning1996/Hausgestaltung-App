@@ -34,6 +34,7 @@ struct VariantEditorView: View {
     @State private var askRename = false
     @State private var renameText = ""
     @State private var notice: String?
+    @State private var showGarden = false
     @AppStorage("showFurniture") private var showFurniture = true
 
     /// Rand um das Grundstück im Bild (Punkte).
@@ -119,14 +120,11 @@ struct VariantEditorView: View {
                 .pickerStyle(.segmented)
                 .frame(width: 120)
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button(variant.isFavorite ? "Favorit entfernen" : "Als Favorit markieren",
-                       systemImage: variant.isFavorite ? "star.fill" : "star") {
-                    variant.isFavorite.toggle()
-                }
-            }
         }
-        .alert("Grundriss umbenennen", isPresented: $askRename) {
+        .navigationDestination(isPresented: $showGarden) {
+            GardenConceptsView(project: project, variant: variant)
+        }
+        .alert("Entwurf umbenennen", isPresented: $askRename) {
             TextField("Name", text: $renameText)
             Button("Sichern") {
                 let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -356,6 +354,8 @@ struct VariantEditorView: View {
                     editor?.begin()
                     showAI = true
                 }
+                Button("Garten neu vorschlagen", systemImage: "leaf") { showGarden = true }
+                    .disabled((variant.rooms ?? []).isEmpty)
                 Button("Türen & Fenster neu setzen", systemImage: "door.left.hand.open") {
                     confirmRegenerate = true
                 }
