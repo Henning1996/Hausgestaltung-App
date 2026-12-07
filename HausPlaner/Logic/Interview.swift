@@ -446,6 +446,15 @@ enum Interview {
         }
     }
 
+    /// Eine Zeile für die Startseite: wie weit die Angaben sind.
+    static func overviewLine(project: Project) -> String {
+        let all = InterviewChapter.allCases
+        let done = all.filter { isAnswered($0, project: project) }.count
+        if done == all.count { return "\(all.count) Kapitel · alles vollständig" }
+        if done == 0 { return "Noch nichts beantwortet" }
+        return "\(done) von \(all.count) Kapiteln beantwortet"
+    }
+
     /// Erster Bildschirm mit offener Frage – dort geht es weiter.
     static func resumeScreen(project: Project) -> InterviewScreen {
         let all = screens(project: project)

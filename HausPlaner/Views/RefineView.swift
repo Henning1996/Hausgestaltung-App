@@ -325,8 +325,9 @@ struct RefineView: View {
         if let outdoor = IdeaStore.currentOutdoor(of: idea) {
             GardenPlanning.apply(GardenPlanning.areas(for: outdoor, project: project), to: variant, context: context)
         }
+        project.choose(variant)
         try? context.save()
-        adoptedMessage = "„\(name)“ steht jetzt unter „Meine Grundrisse“."
+        adoptedMessage = "„\(name)“ ist jetzt euer Entwurf."
         adoptedShown = true
     }
 }

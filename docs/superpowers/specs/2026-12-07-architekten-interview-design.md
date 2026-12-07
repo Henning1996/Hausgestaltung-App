@@ -1,7 +1,7 @@
 # Architekten-Interview & Gesamtkonzept – Entwurf
 
-Stand: 2026-12-07 · Von Henning freigegeben. Gebaut: Stufe 1 (Interview), Stufe 2 (Rat je Kapitel), Stufe 3
-(Gesamtkonzepte). Offen: Stufe 4 (Aufräumen der Startseite).
+Stand: 2026-12-07 · Von Henning freigegeben. Gebaut: alle vier Stufen (Interview, Rat je Kapitel,
+Gesamtkonzepte, Startseite mit drei Bereichen).
 
 ## Worum es geht
 

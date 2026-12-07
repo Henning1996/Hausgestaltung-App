@@ -182,9 +182,9 @@ struct CandidatesView: View {
 
     private func adopt(_ candidate: PlanCandidate, number: Int) {
         let name = PlanMapping.uniqueName("Schneller Vorschlag \(number)", in: project)
-        _ = PlanMapping.makeVariant(from: candidate.layout, project: project, name: name, context: context)
+        project.choose(PlanMapping.makeVariant(from: candidate.layout, project: project, name: name, context: context))
         try? context.save()
-        adoptedMessage = "„\(name)“ steht jetzt unter „Meine Grundrisse“."
+        adoptedMessage = "„\(name)“ ist jetzt euer Entwurf."
         adopted = true
     }
 }

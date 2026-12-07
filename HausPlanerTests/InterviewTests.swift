@@ -18,6 +18,22 @@ final class InterviewTests: XCTestCase {
         Interview.rooms(choices: choices, storeys: storeys).map(\.name)
     }
 
+    func testOverviewLineCountsAnsweredChapters() throws {
+        let (project, context) = try makeProject()
+        let total = InterviewChapter.allCases.count
+        project.plotWidth = 0
+        let before = InterviewChapter.allCases.filter { Interview.isAnswered($0, project: project) }.count
+        XCTAssertEqual(Interview.overviewLine(project: project),
+                       before == 0 ? "Noch nichts beantwortet" : "\(before) von \(total) Kapiteln beantwortet")
+        project.plotWidth = 20
+        project.plotDepth = 30
+        for question in Interview.questions { project.setInterviewChoice(question.id, [question.options[0].id]) }
+        let room = ProgramRoom(roomID: "wohnen", name: "Wohnen", type: .other, targetArea: 30)
+        context.insert(room)
+        room.project = project
+        XCTAssertEqual(Interview.overviewLine(project: project), "\(total) Kapitel · alles vollständig")
+    }
+
     func testEveryQuestionIsCalmAndComplete() {
         XCTAssertEqual(Set(Interview.questions.map(\.id)).count, Interview.questions.count)
         for question in Interview.questions {

@@ -135,10 +135,11 @@ private struct AdoptIdeaModifier: ViewModifier {
         if let outdoor {
             GardenPlanning.apply(GardenPlanning.areas(for: outdoor, project: project), to: variant, context: context)
         }
+        project.choose(variant)
         try? context.save()
         message = outdoor == nil
-            ? "„\(name)“ steht jetzt unter „Meine Grundrisse“."
-            : "„\(name)“ steht jetzt mit Garten unter „Meine Grundrisse“."
+            ? "„\(name)“ ist jetzt euer Entwurf."
+            : "„\(name)“ ist jetzt euer Entwurf – mit Garten."
         shown = true
     }
 }
