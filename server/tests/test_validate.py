@@ -250,3 +250,23 @@ def test_room_in_cutout_fails():
 def test_no_cutouts_adds_no_cutout_results():
     report = validate(program(), good_layout())
     assert not any(r.rule_id == "room.cutout" for r in report.results)
+
+
+def test_validator_accepts_long_hall():
+    # Diele 1,5 m x 6 m = 9 m2 bei Ziel 8 m2: bisher FAIL (Fläche > 8,8), jetzt PASS
+    prog = RoomProgram.model_validate(
+        {
+            "schemaVersion": "1.0",
+            "plot": {"widthMm": 20000, "depthMm": 20000},
+            "envelope": {"xMm": 0, "yMm": 0, "widthMm": 10000, "depthMm": 8000},
+            "rooms": [
+                {"id": "diele", "name": "Diele", "type": "hallway", "targetAreaM2": 8,
+                 "minWidthMm": 1500},
+            ],
+            "relationships": [],
+        }
+    )
+    layout = Layout(rooms=[room("diele", 0, 0, 1500, 6000)])
+    report = validate(prog, layout, circulation=False)
+    assert not [r for r in report.results if r.status == CheckStatus.FAIL and "diele" in r.element_ids]
+    assert results(report, "area.target")[0].status == CheckStatus.PASS

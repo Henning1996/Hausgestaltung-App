@@ -22,6 +22,7 @@ from hausplaner.model.schema import (
     Rect,
     RoomProgram,
     RoomType,
+    area_bounds_m2,
 )
 
 MAX_HOLE_M2 = 1.0  # größere geschlossene Lücken zwischen den Räumen werden gemeldet
@@ -144,10 +145,15 @@ def validate(
                 f"Raum '{rid}' liegt in Geschoss {room.storey}, gefordert ist {req.storey}.")
 
         actual = room.area_m2
+        low, high = area_bounds_m2(req)
         tolerance = req.target_area_m2 * req.area_tolerance_pct / 100
+        if high - req.target_area_m2 > tolerance + 1e-9:
+            tolerance_text = f"erlaubt {_num(low)} bis {_num(high)} m²"
+        else:
+            tolerance_text = f"Toleranz ±{_num(tolerance)} m²"
         detail = (f"Soll {_num(req.target_area_m2)} m², Ist {_num(actual)} m², "
-                  f"Toleranz ±{_num(tolerance)} m²")
-        if abs(actual - req.target_area_m2) <= tolerance:
+                  f"{tolerance_text}")
+        if low - 1e-9 <= actual <= high + 1e-9:
             add("area.target", CheckStatus.PASS, [rid], f"Fläche von '{rid}' passt: {detail}.")
         elif room.storey != 0 and actual > req.target_area_m2 and req.type != RoomType.STAIRS:
             # Das Obergeschoss füllt den Umriss des Erdgeschosses: Räume dürfen dort größer werden.

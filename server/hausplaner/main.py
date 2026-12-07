@@ -50,7 +50,16 @@ from hausplaner.engine.storeys import add_upper
 from hausplaner.engine.solver import Candidate, SolveStatus, solve, solve_filled
 from hausplaner.engine.validate import validate
 from hausplaner.fixtures import FIXTURE_IDS, load_fixture
-from hausplaner.model.schema import ApiModel, Layout, Priority, Rect, RoomProgram, RoomType, Usage
+from hausplaner.model.schema import (
+    ApiModel,
+    Layout,
+    Priority,
+    Rect,
+    RoomProgram,
+    RoomType,
+    Usage,
+    area_bounds_m2,
+)
 from hausplaner.settings import Settings
 from hausplaner.interview import SYSTEM as ADVICE_SYSTEM
 from hausplaner.interview import (
@@ -338,8 +347,8 @@ def _affected_rooms(req: "RefineRequest", base: Concept, concept: Concept) -> se
         if now is None:
             affected.add(room.id)
             continue
-        slack = room.target_area_m2 * room.area_tolerance_pct / 100
-        if abs(now.area_m2 - room.target_area_m2) > slack + 1e-6:
+        low, high = area_bounds_m2(room)
+        if not low - 1e-6 <= now.area_m2 <= high + 1e-6:
             affected.add(room.id)
     old_facade = {(w.room_id, w.side) for w in base.facade}
     affected |= {w.room_id for w in concept.facade if (w.room_id, w.side) not in old_facade}

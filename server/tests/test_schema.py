@@ -3,7 +3,13 @@ import copy
 import pytest
 from pydantic import ValidationError
 
-from hausplaner.model.schema import Rect, RoomProgram
+from hausplaner.model.schema import (
+    Rect,
+    RoomProgram,
+    RoomRequirement,
+    area_bounds_m2,
+    max_aspect_ratio,
+)
 
 BASE = {
     "schemaVersion": "1.0",
@@ -81,3 +87,22 @@ def test_invalid_id_and_unknown_field_rejected():
     d["foo"] = 1
     with pytest.raises(ValidationError):
         RoomProgram.model_validate(d)
+
+
+def test_hall_may_grow_and_be_long():
+    hall = RoomRequirement(id="diele", name="Diele", type="hallway", target_area_m2=8, min_width_mm=1500)
+    assert area_bounds_m2(hall) == pytest.approx((7.2, 12.8))
+    assert max_aspect_ratio(hall) == 4.0
+
+
+def test_hall_with_wide_tolerance_keeps_it():
+    hall = RoomRequirement(
+        id="diele", name="Diele", type="hallway", target_area_m2=8, area_tolerance_pct=80
+    )
+    assert area_bounds_m2(hall) == pytest.approx((1.6, 14.4))
+
+
+def test_other_rooms_keep_their_limits():
+    room = RoomRequirement(id="kind", name="Kind", type="child", target_area_m2=12)
+    assert area_bounds_m2(room) == pytest.approx((10.8, 13.2))
+    assert max_aspect_ratio(room) == 2.5

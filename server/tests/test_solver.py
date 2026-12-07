@@ -407,3 +407,24 @@ def test_infeasible_message_names_new_rules():
     result = solve(prog, facade=rules)
     assert result.status == SolveStatus.INFEASIBLE
     assert "Pflicht-Beziehungen und Pflicht-Fassadenseiten" in result.message
+
+
+def test_solver_gives_hall_room_to_grow_and_be_long():
+    # Hülle 12 m x 1,5 m: eine Diele mit Ziel 8 m2 passt nur als langer Streifen (4,8 m bis 6 m lang).
+    prog = RoomProgram.model_validate(
+        {
+            "schemaVersion": "1.0",
+            "plot": {"widthMm": 30000, "depthMm": 30000},
+            "envelope": {"xMm": 0, "yMm": 0, "widthMm": 12000, "depthMm": 1500},
+            "rooms": [
+                {"id": "diele", "name": "Diele", "type": "hallway", "targetAreaM2": 8,
+                 "minWidthMm": 1500},
+            ],
+            "relationships": [],
+        }
+    )
+    result = solve(prog, seed=1)
+    assert result.status == SolveStatus.OK
+    hall = next(r for r in result.candidates[0].layout.rooms if r.id == "diele")
+    assert 7.2 <= hall.area_m2 <= 12.8
+    assert max(hall.width_mm, hall.depth_mm) > 2.5 * min(hall.width_mm, hall.depth_mm)

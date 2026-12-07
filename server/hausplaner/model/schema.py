@@ -10,6 +10,8 @@ from hausplaner.engine.compass import EnvSide
 
 MIN_SHARED_WALL_MM = 1000
 MAX_ASPECT_RATIO = 2.5
+HALL_EXTRA_AREA_PCT = 60  # die Diele darf bis so viel Prozent über dem Ziel liegen
+HALL_MAX_ASPECT_RATIO = 4.0
 MAX_COORD_MM = 200_000
 MAX_PROGRAM_ROOMS = 50
 MAX_RELATIONSHIPS = 200
@@ -125,6 +127,23 @@ class RoomRequirement(ApiModel):
     area_tolerance_pct: float = Field(default=10, ge=0)
     min_width_mm: int = Field(default=2000, ge=0)
     priority: Priority = Priority.REQUIRED
+
+
+def area_bounds_m2(req: RoomRequirement) -> tuple[float, float]:
+    """Erlaubte Fläche (untere, obere Grenze). Die Diele darf stärker wachsen als andere Räume."""
+    tolerance = req.target_area_m2 * req.area_tolerance_pct / 100
+    upper_pct = req.area_tolerance_pct
+    if req.type == RoomType.HALLWAY:
+        upper_pct = max(upper_pct, HALL_EXTRA_AREA_PCT)
+    return (
+        req.target_area_m2 - tolerance,
+        req.target_area_m2 * (1 + upper_pct / 100),
+    )
+
+
+def max_aspect_ratio(req: RoomRequirement) -> float:
+    """Größtes erlaubtes Seitenverhältnis; die Diele darf länger sein als andere Räume."""
+    return HALL_MAX_ASPECT_RATIO if req.type == RoomType.HALLWAY else MAX_ASPECT_RATIO
 
 
 class Relationship(ApiModel):

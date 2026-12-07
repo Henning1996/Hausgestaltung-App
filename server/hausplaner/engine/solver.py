@@ -18,7 +18,6 @@ from hausplaner.engine.validate import (
     validate,
 )
 from hausplaner.model.schema import (
-    MAX_ASPECT_RATIO,
     MIN_SHARED_WALL_MM,
     ApiModel,
     Layout,
@@ -28,6 +27,8 @@ from hausplaner.model.schema import (
     RoomProgram,
     RoomRequirement,
     RoomType,
+    area_bounds_m2,
+    max_aspect_ratio,
 )
 
 logger = logging.getLogger(__name__)
@@ -113,15 +114,16 @@ def _size_options(
     """Alle (w, d, Abweichung in 0,01 m²) in Rastereinheiten, die Mindestbreite,
     Seitenverhältnis und Flächentoleranz (wie im Validator) erfüllen."""
     options = []
-    tolerance = req.target_area_m2 * req.area_tolerance_pct / 100
+    low, high = area_bounds_m2(req)
+    max_ratio = max_aspect_ratio(req)
     start = max(1, math.ceil(req.min_width_mm / grid_mm))
     for w in range(start, env_w + 1):
         for d in range(start, env_d + 1):
-            if max(w, d) > MAX_ASPECT_RATIO * min(w, d):
+            if max(w, d) > max_ratio * min(w, d):
                 continue
             actual = (w * grid_mm) * (d * grid_mm) / 1e6
             deviation = abs(actual - req.target_area_m2)
-            if deviation <= tolerance:
+            if low - 1e-9 <= actual <= high + 1e-9:
                 shape = SHAPE_COST_PER_RATIO * (max(w, d) / min(w, d) - 1)
                 options.append((w, d, round(deviation * 100 + shape)))
     return options
@@ -134,11 +136,12 @@ def _no_option_reason(req: RoomRequirement, env_w_mm: int, env_d_mm: int) -> str
             f"Raum '{req.id}': Mindestbreite {req.min_width_mm} mm ist größer als die "
             f"{side} {min(env_w_mm, env_d_mm)} mm."
         )
+    low, high = area_bounds_m2(req)
     return (
         f"Raum '{req.id}': Keine Rastergröße erfüllt zugleich Fläche "
-        f"{_num(req.target_area_m2)} m² ±{_num(req.area_tolerance_pct)} %, "
+        f"{_num(low)} bis {_num(high)} m² (Ziel {_num(req.target_area_m2)} m²), "
         f"Mindestbreite {req.min_width_mm} mm und Seitenverhältnis ≤ "
-        f"{_num(MAX_ASPECT_RATIO)} in der Hülle {env_w_mm} × {env_d_mm} mm."
+        f"{_num(max_aspect_ratio(req))} in der Hülle {env_w_mm} × {env_d_mm} mm."
     )
 
 

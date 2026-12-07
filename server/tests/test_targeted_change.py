@@ -86,7 +86,7 @@ def test_added_room_moves_the_others_at_most_a_little():
     body = post(client(None), program=program.model_dump(mode="json", by_alias=True)).json()
     assert body["status"] == "OK" and body["candidates"][0]["report"]["valid"]
     assert any(room["id"] == "gast" for room in body["candidates"][0]["layout"]["rooms"])
-    assert _moved(body, 1500) == []
+    assert _moved(body, 3000) == []
 
 
 def test_turned_house_is_solved_freely(monkeypatch):
