@@ -32,11 +32,11 @@ final class SketchTests: XCTestCase {
         let sketch = Sketch(docks: [SketchDock(roomID: "a", parentID: "r", side: .right)])
         let cells = SketchLogic.cells(sketch, rooms: rooms, rootID: "r")
         XCTAssertEqual(cells.first, SketchCell(roomID: "r", x: 0, y: 0, width: 4000, depth: 4000))
-        XCTAssertEqual(cells.last, SketchCell(roomID: "a", x: 4000, y: -3000, width: 4000, depth: 4000)) // erste Stelle: -(4000 - 1000)
+        XCTAssertEqual(cells.last, SketchCell(roomID: "a", x: 4000, y: 0, width: 4000, depth: 4000)) // bündig mit dem Seitenanfang
     }
 
     func testTwoRoomsOnSameSideDoNotOverlap() {
-        let rooms = [info("r"), info("a"), info("b")]
+        let rooms = [info("r"), info("a", area: 4), info("b", area: 4)]
         let sketch = Sketch(docks: [
             SketchDock(roomID: "a", parentID: "r", side: .top),
             SketchDock(roomID: "b", parentID: "r", side: .top),
@@ -51,10 +51,32 @@ final class SketchTests: XCTestCase {
         XCTAssertEqual(b.y + b.depth, 0)
     }
 
+    func testSecondRoomOnSameSideFollowsDirectlyAfterFirst() {
+        let rooms = [info("r"), info("a", area: 4), info("b", area: 4)]
+        let sketch = Sketch(docks: [
+            SketchDock(roomID: "a", parentID: "r", side: .top),
+            SketchDock(roomID: "b", parentID: "r", side: .top),
+        ])
+        let cells = SketchLogic.cells(sketch, rooms: rooms, rootID: "r")
+        XCTAssertEqual(cells[1], SketchCell(roomID: "a", x: 0, y: -2000, width: 2000, depth: 2000))
+        XCTAssertEqual(cells[2], SketchCell(roomID: "b", x: 2000, y: -2000, width: 2000, depth: 2000))
+    }
+
+    func testNegativeOffsetsUsedWhenPositiveSideIsBlocked() {
+        // d (8000 x 8000) darf rechts an a nicht bei 0 stehen (würde b überdecken) und rutscht nach oben.
+        let rooms = [info("r"), info("b"), info("a"), info("d", area: 64)]
+        let sketch = Sketch(docks: [
+            SketchDock(roomID: "b", parentID: "r", side: .right),
+            SketchDock(roomID: "a", parentID: "r", side: .top),
+            SketchDock(roomID: "d", parentID: "a", side: .right),
+        ])
+        let cells = SketchLogic.cells(sketch, rooms: rooms, rootID: "r")
+        XCTAssertEqual(cells.first { $0.roomID == "d" }, SketchCell(roomID: "d", x: 4000, y: -8000, width: 8000, depth: 8000))
+    }
+
     func testCanDockFalseWhenSideIsFull() {
-        // Wurzel 4000 mm breit, Räume 4000 mm breit: Startpositionen -3000 ... 3000.
-        // a landet bei -3000, b bei 1000, für c bleibt keine Stelle mit ≥ 1000 mm Kante.
-        let rooms = [info("r"), info("a"), info("b"), info("c")]
+        // Wurzel 4000 mm breit, Räume 2000 mm breit: a bei 0, b bei 2000, für c bleibt keine Stelle.
+        let rooms = [info("r"), info("a", area: 4), info("b", area: 4), info("c", area: 4)]
         var sketch = Sketch()
         for id in ["a", "b"] {
             XCTAssertTrue(SketchLogic.canDock(id, to: "r", side: .top, in: sketch, rooms: rooms, rootID: "r"), id)

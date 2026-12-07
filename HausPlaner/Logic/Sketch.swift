@@ -82,13 +82,15 @@ enum SketchLogic {
         return placed
     }
 
-    /// Die erste freie Stelle entlang der Seite, vom Seitenanfang aus.
+    /// Die erste freie Stelle entlang der Seite: erst bündig mit dem Seitenanfang und weiter nach hinten
+    /// (0, +500 … Elternlänge − 1000), nur wenn dort nichts passt auch davor (−500 … −(eigene Länge − 1000)).
     private static func position(_ own: SketchCell, at side: SketchSide, of parent: SketchCell, among placed: [SketchCell]) -> SketchCell? {
         let horizontal = side == .top || side == .bottom
         let ownLength = horizontal ? own.width : own.depth
         let parentLength = horizontal ? parent.width : parent.depth
-        var offset = -(ownLength - minEdge)
-        while offset <= parentLength - minEdge {
+        let forward = Array(stride(from: 0, through: parentLength - minEdge, by: grid))
+        let backward = Array(stride(from: -grid, through: -(ownLength - minEdge), by: -grid))
+        for offset in forward + backward {
             let x: Int, y: Int
             switch side {
             case .top: x = parent.x + offset; y = parent.y - own.depth
@@ -98,7 +100,6 @@ enum SketchLogic {
             }
             let candidate = SketchCell(roomID: own.roomID, x: x, y: y, width: own.width, depth: own.depth)
             if !placed.contains(where: { overlaps($0, candidate) }) { return candidate }
-            offset += grid
         }
         return nil
     }
