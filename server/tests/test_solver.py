@@ -1,5 +1,7 @@
 from itertools import combinations
 
+import pytest
+
 from hausplaner.engine.compass import EnvSide
 from hausplaner.engine.geometry import overlap_area_mm2, shared_wall_mm
 from hausplaner.engine.solver import FacadeRule, SolveStatus, solve
@@ -446,13 +448,30 @@ def _tight_infeasible_hall_program() -> RoomProgram:
     )
 
 
-def test_hall_widening_stays_within_callers_time_limit():
-    import time
+def test_hall_widening_gets_only_the_remaining_time(monkeypatch):
+    from types import SimpleNamespace
 
-    started = time.monotonic()
+    from hausplaner.engine import solver as solver_mod
+
+    now = [0.0]
+    limits = []
+    real = solver_mod._solve
+
+    def fake(program, *, wide_hall, **options):
+        limits.append(options["time_limit_s"])
+        if not wide_hall:
+            now[0] += 4.0  # die enge Stufe braucht 4 von 5 s und ist unlösbar
+            return solver_mod.SolveResult(
+                status=SolveStatus.INFEASIBLE, candidates=[], message="eng"
+            )
+        return real(program, wide_hall=wide_hall, **options)
+
+    monkeypatch.setattr(solver_mod, "_solve", fake)
+    monkeypatch.setattr(solver_mod, "time", SimpleNamespace(monotonic=lambda: now[0]))
     result = solve(_tight_infeasible_hall_program(), time_limit_s=5)
     assert result.status == SolveStatus.OK
-    assert time.monotonic() - started < 5.5
+    assert limits[0] == 5
+    assert limits[1] == pytest.approx(1.0)
 
 
 def test_no_second_stage_when_budget_is_used_up(monkeypatch):
@@ -465,7 +484,8 @@ def test_no_second_stage_when_budget_is_used_up(monkeypatch):
         calls.append(wide_hall)
         return real(program, wide_hall=wide_hall, **options)
 
-    ticks = iter([0.0, 100.0])  # Start, dann nach der ersten Stufe: Budget weit überschritten
+    # 1. monotonic()-Aufruf: Startzeit in solve(); 2.: nach der engen Stufe, Budget weit überschritten
+    ticks = iter([0.0, 100.0])
     monkeypatch.setattr(solver_mod, "_solve", spy)
     monkeypatch.setattr(solver_mod.time, "monotonic", lambda: next(ticks, 100.0))
     result = solve(_tight_infeasible_hall_program(), time_limit_s=1)
