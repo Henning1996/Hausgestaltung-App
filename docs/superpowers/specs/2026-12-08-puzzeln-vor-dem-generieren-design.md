@@ -1,6 +1,6 @@
 # Puzzeln vor dem Generieren – Entwurf
 
-Stand: 8.12.2026 · Schritt 2 von 3 (nach „Laufwege + Gartenseite“, vor „Oberfläche entschlacken“)
+Stand: 8.12.2026 (L-Form für den Skizzen-Vorschlag ergänzt, von Henning so gewünscht) · Schritt 2 von 3 (nach „Laufwege + Gartenseite“, vor „Oberfläche entschlacken“)
 
 ## Warum
 
@@ -98,9 +98,13 @@ Henning hat das Wie mir überlassen; gewählt ist Ansatz 2.
   IDs sind ein Eingabefehler.
 - **Nachbarschaften:** Zwei Kästchen mit gemeinsamer Kante sind Nachbarn. Diese Paare gehen als
   Wunsch-Beziehungen in das Programm aller Ideen und als Datenfeld in den Prompt.
-- **Vorschlag „Eure Skizze“:** entsteht ohne KI und steht an erster Stelle. Die Hülle ist ein
-  Rechteck im Seitenverhältnis der Skizze, in der Fläche passend zum Raumprogramm und innerhalb
-  des Baufensters. Die Skizze wird auf die Hülle skaliert und dient dem Rechner als Vorlage, an
+- **Vorschlag „Eure Skizze“:** entsteht ohne KI und steht an erster Stelle. Die Hülle folgt dem
+  Umriss der Skizze: das umschließende Rechteck im Seitenverhältnis der Skizze, in der Fläche
+  passend zum Raumprogramm und innerhalb des Baufensters; freie Ecken der Skizze werden zu
+  Aussparungen (L-Form, versetzte Form – dieselben Formen, die auch KI-Ideen haben dürfen,
+  höchstens zwei Aussparungen). Kleine freie Ecken (unter einem halben Raum) zählen nicht.
+  Lässt sich der Umriss so nicht abbilden (mehr als zwei Aussparungen, Loch in der Mitte), wird
+  die nächstliegende erlaubte Form genommen und das im Vorschlag gesagt. Die Skizze wird auf die Hülle skaliert und dient dem Rechner als Vorlage, an
   der er nah bleibt (dieselbe Technik wie beim Weiterentwickeln); die Nachbarschaften gelten hier
   als Pflicht. Geht das nicht auf, erscheint der Vorschlag wie andere gescheiterte Ideen mit Grund.
 - **Freie Ideen:** wie bisher von der KI, mindestens zwei. Sie dürfen spiegeln, drehen und die
@@ -119,7 +123,6 @@ Henning hat das Wie mir überlassen; gewählt ist Ansatz 2.
 
 - Größenstufen 80 / 100 / 125 %.
 - Gespeicherte alte Beziehungen bleiben wirksam, obwohl ihre Liste verschwindet.
-- Die Skizzen-Hülle ist in der ersten Fassung immer ein Rechteck, auch wenn die Skizze L-förmig ist.
 - Mit Skizze: 1 Skizzen-Vorschlag + die freien Ideen der KI (wie bisher 3–4 angefragt, die
   gelungenen werden gezeigt) – es können also mehr als 3 Vorschläge sein.
 
