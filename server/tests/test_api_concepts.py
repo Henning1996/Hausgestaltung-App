@@ -308,3 +308,21 @@ def test_concepts_report_checked_wishes():
         own = next(w for w in res["wishes"] if w["id"] == "kueche-essen")
         assert own["met"] is True and own["rule"] is False
         assert any(w["rule"] for w in res["wishes"])
+
+
+def test_concepts_with_carport_keep_it_outside_the_house():
+    ai = FakeAI(json.dumps(FOUR))
+    r = post(client(ai), outdoor={**OUTDOOR, "carport": True})
+    assert r.status_code == 200, r.text
+    results = r.json()["results"]
+    assert results
+    assert "Carport steht außerhalb des Hauses" in ai.calls[0]["prompt"]
+    assert '"type":"garage"' not in ai.calls[0]["cache_prefix"]
+    drive = OUTDOOR["driveway"]
+    for res in results:
+        assert not any(room["id"] == "garage" for room in res["candidate"]["layout"]["rooms"])
+        carports = [p for p in res["outdoor"]["result"]["placed"] if p["kind"] == "carport"]
+        assert len(carports) == 1
+        rect = carports[0]["rect"]
+        assert rect["yMm"] + rect["depthMm"] == drive["yMm"], "direkt hinter der Einfahrt"
+        assert rect["xMm"] == drive["xMm"]

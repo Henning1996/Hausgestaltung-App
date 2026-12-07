@@ -31,6 +31,7 @@ from hausplaner.site.outdoor import (
     _exterior_sides,
     _side_of,
     _touching_side,
+    carport_outside,
 )
 
 _WORDS = {Direction.N: "Norden", Direction.E: "Osten", Direction.S: "Süden", Direction.W: "Westen"}
@@ -139,6 +140,7 @@ def check_wishes(
     pools = [p for p in placed if p.kind == GardenKind.POOL]
     living = [r for r in ground if types.get(r.id) in (RoomType.LIVING, RoomType.DINING)]
     garage = next((r for r in ground if types.get(r.id) == RoomType.GARAGE), None)
+    carport = next((p.rect for p in placed if p.kind == GardenKind.CARPORT), None)
 
     def of(kinds: list[RoomType], storey: int | None = None) -> list[PlacedRoom]:
         return [r for r in layout.rooms if types.get(r.id) in kinds and (storey is None or r.storey == storey)]
@@ -173,6 +175,10 @@ def check_wishes(
                 missing = [t for t in wish.rooms if not of([t], 0)]
                 return not missing, "Im Erdgeschoss fehlt dafür ein Raum." if missing else ""
             case WishKind.GARAGE_AT_DRIVEWAY:
+                if garage is None and brief is not None and carport_outside(brief):
+                    if carport is not None:
+                        return True, ""
+                    return False, "Hinter der Einfahrt ist kein Platz für den Carport (Haus oder Grundstücksrand im Weg)."
                 if garage is None or brief is None:
                     return None, ""
                 if brief.street_side not in exterior(garage):
@@ -192,6 +198,12 @@ def check_wishes(
                         )
                 return False, "Sie liegt nicht vor eurer Einfahrt."
             case WishKind.GARAGE_TO_HOUSE:
+                if garage is None and carport is not None:
+                    ok = any(
+                        types.get(r.id) in (RoomType.HALLWAY, RoomType.UTILITY)
+                        and shared_wall_mm(carport, r) >= MIN_WALL_MM for r in ground
+                    )
+                    return ok, "" if ok else "Der Carport grenzt nicht an Diele oder Hauswirtschaft."
                 if garage is None:
                     return None, ""
                 ok = any(

@@ -152,3 +152,55 @@ def test_driveway_beside_the_building_window_is_explained():
                          buildable=Rect(x_mm=3000, y_mm=3000, width_mm=14000, depth_mm=24000))
     result = check(wish(WishKind.GARAGE_AT_DRIVEWAY, must=True), lay=lay, brief=brief)
     assert result.met is False and "Grenzabstand" in result.reason
+
+
+# MARK: Carport direkt hinter der Einfahrt
+
+from hausplaner.site.outdoor import carport_rect, without_outside_carport  # noqa: E402
+
+CARPORT_BRIEF = OutdoorBrief(street_side=EnvSide.BOTTOM, driveway=DRIVE, carport=True,
+                             buildable=Rect(x_mm=3000, y_mm=3000, width_mm=14000, depth_mm=24000))
+
+
+def test_carport_stands_directly_behind_the_driveway_even_in_the_boundary_strip():
+    rim_drive = Rect(x_mm=17000, y_mm=20000, width_mm=3000, depth_mm=10000)  # ganz rechts, im Grenzabstand
+    brief = OutdoorBrief(street_side=EnvSide.BOTTOM, driveway=rim_drive, carport=True)
+    rect = carport_rect(brief, program())
+    assert (rect.x_mm, rect.width_mm, rect.bottom, rect.depth_mm) == (17000, 3000, 20000, 6000)
+
+
+def test_carport_follows_the_street_side():
+    left = OutdoorBrief(street_side=EnvSide.LEFT, carport=True,
+                        driveway=Rect(x_mm=0, y_mm=10000, width_mm=8000, depth_mm=3500))
+    rect = carport_rect(left, program())
+    assert (rect.x_mm, rect.width_mm, rect.y_mm, rect.depth_mm) == (8000, 6000, 10000, 3500)
+
+
+def test_garage_stays_a_room_and_carport_leaves_the_house():
+    prog = program()
+    assert without_outside_carport(prog, BRIEF) is prog, "Garage bleibt im Haus"
+    stripped = without_outside_carport(prog, CARPORT_BRIEF)
+    assert "garage" not in {r.id for r in stripped.rooms}
+
+
+def test_plan_site_places_the_carport_and_counts_it_as_sealed():
+    prog = without_outside_carport(program(), CARPORT_BRIEF)
+    lay = layout()
+    lay.rooms = [r for r in lay.rooms if r.id != "garage"]
+    site = plan_site(prog, lay, ENVELOPE, [], CARPORT_BRIEF, TERRACE, [], move=False)
+    carport = [p for p in site.outdoor.result.placed if p.kind == GardenKind.CARPORT]
+    assert len(carport) == 1 and carport[0].rect.bottom == DRIVE.y_mm
+    results = check_wishes(
+        [wish(WishKind.GARAGE_AT_DRIVEWAY, must=True)], prog, lay, CARPORT_BRIEF, site.outdoor)
+    assert results[0].met is True
+
+
+def test_house_on_the_carport_spot_is_reported_not_hidden():
+    prog = without_outside_carport(program(), CARPORT_BRIEF)
+    lay = layout()
+    lay.rooms = [r for r in lay.rooms if r.id != "garage"]
+    lay.rooms.append(room("block", 12000, 19000, 4000, 4000))
+    site = plan_site(prog, lay, ENVELOPE, [], CARPORT_BRIEF, TERRACE, [], move=False)
+    assert any("Carport" in n for n in site.outdoor.notes)
+    result = check_wishes([wish(WishKind.GARAGE_AT_DRIVEWAY, must=True)], prog, lay, CARPORT_BRIEF, site.outdoor)[0]
+    assert result.met is False and breaks_must([result])

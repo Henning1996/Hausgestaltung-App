@@ -44,7 +44,7 @@ from hausplaner.engine.storeys import add_upper
 from hausplaner.engine.solver import Candidate, SolveStatus, solve, solve_filled
 from hausplaner.engine.validate import validate
 from hausplaner.fixtures import FIXTURE_IDS, load_fixture
-from hausplaner.model.schema import ApiModel, Layout, Priority, Rect, RoomProgram, Usage
+from hausplaner.model.schema import ApiModel, Layout, Priority, Rect, RoomProgram, RoomType, Usage
 from hausplaner.settings import Settings
 from hausplaner.interview import SYSTEM as ADVICE_SYSTEM
 from hausplaner.interview import (
@@ -68,6 +68,8 @@ from hausplaner.site.outdoor import (
     OutdoorPlan,
     default_elements,
     open_parking_ids,
+    with_carport_side,
+    without_outside_carport,
     outdoor_prompt,
     parse_outdoor,
     plan_site,
@@ -638,6 +640,8 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
     async def plan_concepts(request: Request):
         started = time.monotonic()
         req = await _parse_body(request, ConceptsRequest)
+        # Ein Carport steht für sich hinter der Einfahrt, nicht als Raum im Haus.
+        req = req.model_copy(update={"program": without_outside_carport(req.program, req.outdoor)})
         provider_id, provider = pick_provider("concepts", req.provider)
         limits = time_limits(provider_id)
         brief = req.brief.strip()[:MAX_BRIEF_CHARS]
@@ -689,7 +693,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 )
             except ConceptError:
                 pass
-            resolved.append(item)
+            resolved.append(with_carport_side(item, req.outdoor))
 
         deadline = started + limits.concepts_total_s
         gate = asyncio.Semaphore(MAX_PARALLEL_SOLVES)
@@ -782,6 +786,9 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
     async def plan_refine(request: Request):
         started = time.monotonic()
         req = await _parse_body(request, RefineRequest)
+        garage_ids = {r.id for r in req.program.rooms if r.storey == 0 and r.type == RoomType.GARAGE}
+        if not any(r.id in garage_ids for r in req.layout.rooms):
+            req = req.model_copy(update={"program": without_outside_carport(req.program, req.outdoor)})
         if req.turn:
             req = _turned_request(req)
         ground = {room.id: room for room in req.layout.rooms if room.storey == 0}
@@ -869,7 +876,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 SolveStatus.TIMEOUT, [], "Die Zeit für das Weiterentwickeln ist abgelaufen."
             )
         else:
-            resolved = with_garage_corner(resolved, req.outdoor)
+            resolved = with_carport_side(with_garage_corner(resolved, req.outdoor), req.outdoor)
             result = await asyncio.to_thread(
                 solve_filled, resolved.program, candidates=REFINE_PROPOSALS,
                 time_limit_s=min(REFINE_SOLVE_S / 2, remaining),

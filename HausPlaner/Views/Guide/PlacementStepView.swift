@@ -40,7 +40,9 @@ struct PlacementStepView: View {
             } header: {
                 Text("Garage oder Carport?")
             } footer: {
-                Text("Wird als Raum am Haus mitgeplant, auf der Seite der Einfahrt (Carport etwa 3 × 6 m, Garage 3,5 × 6 m). Bei „Keiner“ ändert sich nichts.")
+                Text(project.parking == .carport
+                     ? "Der Carport (etwa 3 × 6 m) steht direkt hinter der Einfahrt und darf im Grenzabstand stehen. Er gehört nicht zum Haus."
+                     : "Eine Garage wird als Raum am Haus mitgeplant, auf der Seite der Einfahrt (etwa 3,5 × 6 m). Bei „Keiner“ ändert sich nichts.")
             }
             Section {
                 DisclosureGroup("Genau eingeben") {

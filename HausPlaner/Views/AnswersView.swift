@@ -130,7 +130,7 @@ struct WishesView: View {
             Section {
                 Label("Jeder Aufenthaltsraum hat ein Fenster nach draußen", systemImage: "checkmark.shield")
                 Label("Die Treppe liegt an der Diele", systemImage: "checkmark.shield")
-                Label("Garage oder Carport liegt am Hausrand vor der Einfahrt", systemImage: "checkmark.shield")
+                Label("Eine Garage liegt am Hausrand vor der Einfahrt, ein Carport direkt dahinter", systemImage: "checkmark.shield")
             } header: {
                 Text("Gilt immer")
             } footer: {

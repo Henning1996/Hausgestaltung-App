@@ -35,7 +35,7 @@ final class InterviewTests: XCTestCase {
         XCTAssertEqual(byID["blick-kueche"]?.must, false)
         XCTAssertNotNil(byID["blick-wohnen"])
         XCTAssertNil(byID["blick-essen"])
-        XCTAssertEqual(byID["garage-einfahrt"]?.label, "Carport am Hausrand vor der Einfahrt")
+        XCTAssertEqual(byID["garage-einfahrt"]?.label, "Carport direkt hinter der Einfahrt")
         XCTAssertEqual(byID["garage-haus"]?.label, "Vom Carport direkt in Diele oder Hauswirtschaft")
         XCTAssertEqual(byID["terrasse-sonne"]?.label, "Terrasse zur Abendsonne")
         XCTAssertNotNil(byID["pool-sonne"])

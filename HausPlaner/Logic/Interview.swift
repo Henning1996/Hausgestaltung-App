@@ -400,7 +400,7 @@ enum Interview {
             lines.append("Stil: \(project.gardenStyle.label)")
             switch project.parking {
             case .none: lines.append("Das Auto steht auf der Einfahrt")
-            case .carport: lines.append("Carport am Haus, an der Einfahrt")
+            case .carport: lines.append("Carport direkt hinter der Einfahrt")
             case .garage: lines.append("Garage am Haus, an der Einfahrt")
             }
         case .form:
@@ -474,7 +474,8 @@ enum Interview {
         }
         if project.parking != .none {
             let name = project.parking == .carport ? "Carport" : "Garage"
-            add("garage-einfahrt", "garage_at_driveway", "\(name) am Hausrand vor der Einfahrt", must: true)
+            add("garage-einfahrt", "garage_at_driveway",
+                project.parking == .carport ? "Carport direkt hinter der Einfahrt" : "Garage am Hausrand vor der Einfahrt", must: true)
             add("garage-haus", "garage_to_house",
                 "\(project.parking == .carport ? "Vom Carport" : "Von der Garage") direkt in Diele oder Hauswirtschaft", must: false)
         }

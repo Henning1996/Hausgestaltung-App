@@ -33,6 +33,7 @@ from hausplaner.site.garden import (
     GardenSite,
     GardenSize,
     HouseRoom,
+    Placed,
     place,
 )
 from hausplaner.site.garden_ai import parse_elements
@@ -104,6 +105,73 @@ def open_parking_ids(program: RoomProgram, brief: OutdoorBrief | None) -> list[s
     return [r.id for r in program.rooms if r.storey == 0 and r.type == RoomType.GARAGE]
 
 
+CARPORT_WIDTH_MM = 3000
+CARPORT_DEPTH_MM = 6000
+
+
+def carport_outside(brief: OutdoorBrief | None) -> bool:
+    """Ein Carport steht für sich direkt hinter der Einfahrt (er muss den Grenzabstand nicht einhalten);
+    nur eine Garage ist ein Raum im Haus."""
+    return brief is not None and brief.carport and brief.driveway is not None
+
+
+def without_outside_carport(program: RoomProgram, brief: OutdoorBrief | None) -> RoomProgram:
+    """Raumprogramm für das Haus: ohne den Carport-Raum, wenn der Carport außerhalb steht."""
+    if not carport_outside(brief):
+        return program
+    gone = {r.id for r in program.rooms if r.storey == 0 and r.type == RoomType.GARAGE}
+    if not gone:
+        return program
+    return program.model_copy(update={
+        "rooms": [r for r in program.rooms if r.id not in gone],
+        "relationships": [r for r in program.relationships if r.from_id not in gone and r.to_id not in gone],
+    })
+
+
+def carport_rect(brief: OutdoorBrief | None, program: RoomProgram) -> Rect | None:
+    """Der Carport: gleiche Breite wie die Einfahrt (mindestens 3 m), 6 m tief, direkt hinter ihrem
+    inneren Ende. None, wenn dort kein Platz mehr ist."""
+    if not carport_outside(brief):
+        return None
+    drive, plot, street = brief.driveway, program.plot, brief.street_side
+    along_x = street in (EnvSide.TOP, EnvSide.BOTTOM)
+    cross = max(drive.width_mm if along_x else drive.depth_mm, CARPORT_WIDTH_MM)
+    cross_start = drive.x_mm if along_x else drive.y_mm
+    cross_start = max(0, min(cross_start, (plot.width_mm if along_x else plot.depth_mm) - cross))
+    match street:
+        case EnvSide.BOTTOM:
+            end, start = drive.y_mm, max(0, drive.y_mm - CARPORT_DEPTH_MM)
+            depth = end - start
+        case EnvSide.TOP:
+            start, end = drive.bottom, min(plot.depth_mm, drive.bottom + CARPORT_DEPTH_MM)
+            depth = end - start
+        case EnvSide.RIGHT:
+            end, start = drive.x_mm, max(0, drive.x_mm - CARPORT_DEPTH_MM)
+            depth = end - start
+        case EnvSide.LEFT:
+            start, end = drive.right, min(plot.width_mm, drive.right + CARPORT_DEPTH_MM)
+            depth = end - start
+    if depth < 3500:
+        return None
+    if along_x:
+        return Rect(x_mm=cross_start, y_mm=start, width_mm=cross, depth_mm=depth)
+    return Rect(x_mm=start, y_mm=cross_start, width_mm=depth, depth_mm=cross)
+
+
+def with_carport_side(resolved: ResolvedConcept, brief: OutdoorBrief | None) -> ResolvedConcept:
+    """Wunsch an den Rechenkern: Hauswirtschaft (sonst Diele) liegt auf der Seite des Carports."""
+    carport = carport_rect(brief, resolved.program)
+    if carport is None:
+        return resolved
+    side = _side_of(carport, resolved.envelope)
+    ids = {r.type: r.id for r in resolved.program.rooms if r.storey == 0}
+    room = ids.get(RoomType.UTILITY) or ids.get(RoomType.HALLWAY)
+    if side is None or room is None:
+        return resolved
+    kept = [f for f in resolved.facade if not (f.room_id == room and f.priority == Priority.PREFERRED)]
+    return replace(resolved, facade=[*kept, FacadeRule(room, side, Priority.PREFERRED)])
+
+
 def driveway_end(brief: OutdoorBrief, program: RoomProgram) -> EnvSide | None:
     """An welchem Ende der Straßenfront liegt die Einfahrt (None = mittig oder keine)?"""
     if brief.driveway is None:
@@ -155,6 +223,11 @@ def outdoor_prompt(brief: OutdoorBrief, program: RoomProgram) -> str:
     }
     if brief.sun is not None:
         data["lieblingsSonne"] = brief.sun.value
+    carport = carport_rect(brief, program)
+    if carport is not None:
+        side = _side_of(carport, program.envelope)
+        if side is not None:
+            data["carportSeite"] = facing(side, program.plot.north_degrees).value
     end = driveway_end(brief, program)
     if end is not None:
         data["einfahrtAmGrundstuecksrand"] = facing(end, program.plot.north_degrees).value
@@ -163,6 +236,11 @@ def outdoor_prompt(brief: OutdoorBrief, program: RoomProgram) -> str:
         for kind, by_size in SIZES_M.items()
         if kind not in (GardenKind.POOL, *_HOUSE_KINDS)
     }
+    carport_text = (
+        "Der Carport steht außerhalb des Hauses direkt hinter der Einfahrt: Plane keinen Stellplatz im "
+        "Haus. Lege Hauswirtschaft oder Diele auf die Seite carportSeite, damit der Weg vom Auto trocken "
+        "ist. " if "carportSeite" in data else ""
+    )
     return (
         "\nPlane je Idee den Garten gleich mit, damit Haus und Garten ineinandergreifen "
         "(Gesamtkonzept für das ganze Grundstück):\n"
@@ -174,9 +252,10 @@ def outdoor_prompt(brief: OutdoorBrief, program: RoomProgram) -> str:
         '"outdoor":[{"kind":"terrace","name":"Sonnenterrasse","size":"large","side":"S",'
         '"roomId":"wohnen"}],"hedges":["N"]\n'
         "- Jeder Wunsch aus wuensche kommt in jeder Idee vor; eine Terrasse gehört immer dazu. "
-        "Erfinde keine großen Elemente, die niemand gewünscht hat. Garage und Carport sind Räume "
-        "des Hauses, keine Gartenelemente. Nennt die Lage einfahrtAmGrundstuecksrand, liegt die "
-        "Garage an diesem Ende der Straßenseite (Fassadenwunsch zur Straße), direkt vor der Einfahrt.\n"
+        "Erfinde keine großen Elemente, die niemand gewünscht hat. Garage und Carport sind keine "
+        "Gartenelemente. " + carport_text + "Eine Garage ist ein Raum des Hauses: Nennt die Lage "
+        "einfahrtAmGrundstuecksrand, liegt sie an diesem Ende der Straßenseite (Fassadenwunsch zur "
+        "Straße), direkt vor der Einfahrt.\n"
         "- Die Hauptterrasse liegt am Wohn- oder Essbereich (roomId) und zur Sonne (lieblingsSonne, "
         "sonst Süden oder Westen). Lege diesen Raum mit einem Fassadenwunsch (facade) an dieselbe "
         "Seite: Haus und Garten müssen zueinander passen. Nebenräume (Hauswirtschaft, Technik, WC) "
@@ -458,11 +537,15 @@ def best_shift(program: RoomProgram, layout: Layout, envelope: Rect, brief: Outd
         for side in EnvSide
     }
 
+    carport = carport_rect(brief, program)
+
     def blocks_driveway(dx: int, dy: int) -> bool:
         # Die Einfahrt bleibt frei, und zur Straße bleibt Platz für ein Auto (höchstens 5 m nötig).
         if brief.driveway is None:
             return False
         if any(overlap_area_mm2(_shift(r, dx, dy), brief.driveway) for r in ground):
+            return True
+        if carport is not None and any(overlap_area_mm2(_shift(r, dx, dy), carport) for r in ground):
             return True
         length = brief.driveway.depth_mm if _horizontal(brief.street_side) else brief.driveway.width_mm
         house = _shift(_bbox(ground), dx, dy)
@@ -601,6 +684,12 @@ def plan_site(
     paths, path_note = entrance_path(program, rooms, brief, driveway)
     if path_note:
         notes.append(path_note)
+    carport = carport_rect(brief, program)
+    if carport is not None and any(overlap_area_mm2(carport, r) for r in rooms):
+        notes.append("Das Haus steht dort, wo der Carport hinter der Einfahrt hin müsste.")
+        carport = None
+    elif carport is None and carport_outside(brief):
+        notes.append("Hinter der Einfahrt ist nicht genug Platz für den Carport (3 × 6 m).")
 
     site = GardenSite(
         plot=program.plot, street_side=brief.street_side,
@@ -610,10 +699,13 @@ def plan_site(
                       x_mm=r.x_mm, y_mm=r.y_mm, width_mm=r.width_mm, depth_mm=r.depth_mm)
             for r in rooms
         ],
-        driveway=driveway, paths=paths, max_sealed_share=brief.max_sealed_share, pool_size=brief.pool_size,
+        driveway=driveway, paths=[*paths, *([carport] if carport else [])],
+        max_sealed_share=brief.max_sealed_share, pool_size=brief.pool_size,
     )
     garden = [e for e in elements if e.kind not in _HOUSE_KINDS]
     result = place(site, garden)
+    if carport is not None:
+        result = result.model_copy(update={"placed": [*result.placed, Placed(kind=GardenKind.CARPORT, name="Carport", rect=carport)]})
     notes += _checks(program, rooms, brief, result, driveway)
     plan = OutdoorPlan(
         result=result, paths=paths, driveway=driveway,
