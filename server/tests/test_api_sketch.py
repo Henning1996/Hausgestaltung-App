@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from hausplaner import main as main_mod
 from hausplaner.ai.providers import ProviderError
 from hausplaner.engine.sketch import Sketch, SketchRoom, directed_neighbours
 from tests.test_api_concepts import FOUR, FakeAI, client, post
@@ -142,3 +143,23 @@ def test_sparse_sketch_keeps_its_directions_in_a_plain_house(name):
     assert r["concept"]["title"] == "Eure Skizze" and r["status"] == "OK"
     assert r["cutouts"] == [] and "vereinfacht" not in r["message"]
     assert_directions(r, sketch)
+
+
+def test_sparse_sketch_with_one_oversized_room_gives_a_plain_rectangle():
+    r = post(client(FakeAI(json.dumps(FOUR))), sketch={"rooms": [box("wohnen", 0, 0, 90, 90)]})
+    assert r.status_code == 200
+    first = r.json()["results"][0]
+    assert first["concept"]["title"] == "Eure Skizze" and first["cutouts"] == []
+
+
+def test_a_failing_sketch_build_does_not_cost_the_ideas(monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("kaputt")
+
+    monkeypatch.setattr(main_mod, "near_layout", boom)
+    r = post(client(FakeAI(json.dumps(FOUR))), sketch=SKETCH)
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body["results"]) >= 3
+    assert all(x["concept"]["title"] != "Eure Skizze" for x in body["results"])
+    assert any("Eure Skizze" in d for d in body["dropped"])

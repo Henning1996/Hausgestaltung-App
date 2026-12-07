@@ -333,6 +333,7 @@ def _with_neighbours(program: RoomProgram, pairs: list[tuple[str, str]]) -> Room
 
 SKETCH_FALLBACK = " Nicht alle Nachbarschaften aus eurer Skizze ließen sich halten."
 SKETCH_SIMPLIFIED = " Die Hausform wurde vereinfacht."
+SKETCH_FAILED = "Der Vorschlag „Eure Skizze“ konnte nicht gebaut werden."
 
 UPPER_MISSING = "Das Obergeschoss fehlt."
 UPPER_LOST = "Der bisherige Stand bleibt, denn ein Haus ohne Obergeschoss zeigen wir nicht."
@@ -775,6 +776,16 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
 
     @app.post("/v1/plan/concepts", dependencies=[Depends(require_token)])
     async def plan_concepts(request: Request):
+        # Was im Hintergrund läuft („Eure Skizze“), endet mit der Anfrage, auch bei Fehlern.
+        background: list[asyncio.Task] = []
+        try:
+            return await concepts_response(request, background)
+        finally:
+            for task in background:
+                if not task.done():
+                    task.cancel()
+
+    async def concepts_response(request: Request, background: list[asyncio.Task]):
         started = time.monotonic()
         req = await _parse_body(request, ConceptsRequest)
         # Ein Carport steht für sich hinter der Einfahrt, nicht als Raum im Haus.
@@ -915,10 +926,17 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             def rules(priority: Priority) -> list[BesideRule]:
                 return [BesideRule(a, b, side, priority) for a, b, side in directed]
 
-            async def build_sketch() -> ConceptResult:
+            async def build_sketch() -> ConceptResult | None:
                 """„Eure Skizze“: ohne KI aus den Kästchen. Die Lage der Nachbarn (links, rechts,
                 oben, unten) gilt erst als Pflicht, geht das nicht, als Wunsch. Nur eine
                 vollständige Skizze gibt auch Hausform und ungefähre Lage vor."""
+                try:
+                    return await build_drawn()
+                except Exception:
+                    log.exception("Eure Skizze konnte nicht gebaut werden")
+                    return None
+
+            async def build_drawn() -> ConceptResult:
                 drawn = sketch if full else None
                 result = await build(sketch_item, drawn, rules(Priority.REQUIRED))
                 if result.status != SolveStatus.OK or result.candidate is None:
@@ -934,6 +952,7 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 return result
 
             sketch_task = asyncio.create_task(build_sketch())
+            background.append(sketch_task)
 
         try:
             try:
@@ -963,11 +982,12 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
             except ConceptError as exc:
                 raise ApiError(str(exc), 502) from None
         except (ApiError, ProviderError) as exc:
-            if sketch_task is None:
+            built = await sketch_task if sketch_task is not None else None
+            if built is None:
                 raise
             # Die Skizze braucht die KI nicht: Sie steht allein da, mit dem Grund der KI-Panne.
             return ConceptsResponse(
-                results=[await sketch_task], dropped=[exc.message],
+                results=[built], dropped=[exc.message],
                 usage=Usage(
                     input_tokens=0, output_tokens=0, provider=provider_id,
                     model=getattr(provider, "model", ""),
@@ -1034,7 +1054,11 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
         )
         results = results[: req.count]
         if sketch_task is not None:
-            results = [await sketch_task, *results]
+            built = await sketch_task
+            if built is None:
+                dropped.append(SKETCH_FAILED)
+            else:
+                results = [built, *results]
         log.info(
             "concepts via %s: %d Ideen, %d verworfen, %d vom Kritiker verbessert, %d/%d Tokens, %d ms",
             provider_id, len(results), len(dropped), improved, usage.input_tokens,

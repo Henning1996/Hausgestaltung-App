@@ -39,11 +39,14 @@ def test_impossible_required_rules_are_infeasible():
 
 
 def test_preferred_beside_rule_is_met_when_nothing_speaks_against_it():
-    rule = BesideRule("kueche", "buero", EnvSide.TOP, Priority.PREFERRED)
+    # Ohne Regel liegt das Büro über der Küche; die Regel will es darunter.
+    plain = rooms(solve(PROG, candidates=1, time_limit_s=10))
+    assert not lies_on(plain["kueche"], plain["buero"], EnvSide.BOTTOM)
+    rule = BesideRule("kueche", "buero", EnvSide.BOTTOM, Priority.PREFERRED)
     result = solve(PROG, candidates=1, time_limit_s=10, beside=[rule])
     assert result.status == SolveStatus.OK
     r = rooms(result)
-    assert lies_on(r["kueche"], r["buero"], EnvSide.TOP)
+    assert lies_on(r["kueche"], r["buero"], EnvSide.BOTTOM)
 
 
 def test_rule_for_an_absent_room_is_ignored():
