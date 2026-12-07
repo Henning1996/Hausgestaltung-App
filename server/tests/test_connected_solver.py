@@ -22,7 +22,7 @@ def program(envelope=(14000, 9000)) -> RoomProgram:
     })
 
 
-@pytest.mark.parametrize("seed", [0, 1, 2, 4])
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
 def test_big_envelope_still_gives_one_connected_block_without_gaps(seed):
     result = solve(program(), candidates=1, seed=seed, time_limit_s=8)
     assert result.status == SolveStatus.OK, result.message

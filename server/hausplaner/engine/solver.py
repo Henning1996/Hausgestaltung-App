@@ -18,6 +18,7 @@ from hausplaner.engine.validate import (
     validate,
 )
 from hausplaner.model.schema import (
+    MAX_ASPECT_RATIO,
     MIN_SHARED_WALL_MM,
     ApiModel,
     Layout,
@@ -109,13 +110,18 @@ def _grid_overlap(a: GridRect, b: GridRect) -> bool:
 
 
 def _size_options(
-    req: RoomRequirement, grid_mm: int, env_w: int, env_d: int
+    req: RoomRequirement, grid_mm: int, env_w: int, env_d: int, *, wide_hall: bool = True
 ) -> list[tuple[int, int, int]]:
     """Alle (w, d, Abweichung in 0,01 m²) in Rastereinheiten, die Mindestbreite,
-    Seitenverhältnis und Flächentoleranz (wie im Validator) erfüllen."""
+    Seitenverhältnis und Flächentoleranz (wie im Validator) erfüllen.
+    `wide_hall=False`: die Diele bekommt nur die engen Grenzen der anderen Räume (kleinerer
+    Suchraum); der Validator erlaubt weiterhin mehr."""
     options = []
     low, high = area_bounds_m2(req)
     max_ratio = max_aspect_ratio(req)
+    if req.type == RoomType.HALLWAY and not wide_hall:
+        high = req.target_area_m2 * (1 + req.area_tolerance_pct / 100)
+        max_ratio = MAX_ASPECT_RATIO
     start = max(1, math.ceil(req.min_width_mm / grid_mm))
     for w in range(start, env_w + 1):
         for d in range(start, env_d + 1):
@@ -448,9 +454,22 @@ def _exclude(
     model.add(sum(diffs) >= min_diff)
 
 
-def solve(
+def solve(program: RoomProgram, **options) -> SolveResult:
+    """Löst das Programm (Parameter siehe `_solve`). Die Diele darf laut Validator größer und
+    länger sein als andere Räume; der Solver sucht aber zuerst mit den engen Grenzen (kleiner
+    Suchraum, gleiche Qualität wie ohne Sonderregel) und weitet sie nur, wenn es so nicht geht."""
+    result = _solve(program, wide_hall=False, **options)
+    if result.status == SolveStatus.INFEASIBLE and any(
+        r.type == RoomType.HALLWAY for r in program.rooms
+    ):
+        return _solve(program, wide_hall=True, **options)
+    return result
+
+
+def _solve(
     program: RoomProgram,
     *,
+    wide_hall: bool,
     candidates: int = 3,
     grid_mm: int = 500,
     time_limit_s: float = 10.0,
@@ -510,7 +529,7 @@ def solve(
 
     # Vorprüfung 1: jeder Raum braucht mindestens eine zulässige Größe.
     options = {
-        r.id: _size_options(r, grid_mm, env_w, env_d) for r in ground.rooms
+        r.id: _size_options(r, grid_mm, env_w, env_d, wide_hall=wide_hall) for r in ground.rooms
     }
 
     # Festgehaltene Räume: liegen genau so in der Hülle, im Raster, in zulässiger Größe.

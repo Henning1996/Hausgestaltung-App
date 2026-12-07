@@ -54,6 +54,21 @@ def test_affected_rooms_are_the_changed_and_the_new_ones():
     assert _affected_rooms(_request(added), BASE, BASE) == {"gast"}
 
 
+def test_hall_that_grew_within_its_extra_room_is_not_affected():
+    program = with_rooms([
+        r.model_copy(update={"target_area_m2": 8}) if r.id == "diele" else r
+        for r in PROGRAM.rooms
+    ])
+    rooms = [
+        r.model_copy(update={"width_mm": 3000, "depth_mm": 4000}) if r.id == "diele" else r
+        for r in LAYOUT.rooms
+    ]  # 12 m² bei Ziel 8 m²: innerhalb der +60 % der Diele
+    request = RefineRequest(
+        program=program, concept=BASE, envelope=PROGRAM.envelope, layout=LAYOUT.model_copy(update={"rooms": rooms})
+    )
+    assert "diele" not in _affected_rooms(request, BASE, BASE)
+
+
 def test_affected_rooms_include_new_facade_and_relationship_wishes():
     changed = Concept.model_validate({
         **CONCEPT,
@@ -86,7 +101,7 @@ def test_added_room_moves_the_others_at_most_a_little():
     body = post(client(None), program=program.model_dump(mode="json", by_alias=True)).json()
     assert body["status"] == "OK" and body["candidates"][0]["report"]["valid"]
     assert any(room["id"] == "gast" for room in body["candidates"][0]["layout"]["rooms"])
-    assert _moved(body, 3000) == []
+    assert _moved(body, 1500) == []
 
 
 def test_turned_house_is_solved_freely(monkeypatch):

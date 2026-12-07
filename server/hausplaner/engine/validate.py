@@ -146,7 +146,7 @@ def validate(
 
         actual = room.area_m2
         low, high = area_bounds_m2(req)
-        tolerance = req.target_area_m2 * req.area_tolerance_pct / 100
+        tolerance = req.target_area_m2 - low
         if high - req.target_area_m2 > tolerance + 1e-9:
             tolerance_text = f"erlaubt {_num(low)} bis {_num(high)} m²"
         else:
