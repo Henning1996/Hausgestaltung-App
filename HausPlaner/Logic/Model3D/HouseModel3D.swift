@@ -122,6 +122,10 @@ struct HouseModel3D {
                 boxes.append(slab(rect.insetBy(dx: -exteriorThickness / 2, dy: -exteriorThickness / 2),
                                   from: index == 0 ? -0.2 : base - (storeyHeight - clearHeight), to: base, material: index == 0 ? .floor : .slab))
             }
+            // Oben liegt auf der Decke ein Bodenbelag je Raum, damit sich Boden und Wand unterscheiden.
+            if index > 0 {
+                for room in floor.rooms { boxes.append(slab(room.rect, from: base, to: base + 0.01, material: .floor)) }
+            }
             for wall in WallBuilder.walls(rooms: floor.rooms) {
                 boxes += wallBoxes(wall, openings: floor.openings, base: base)
             }

@@ -4,7 +4,7 @@ import Foundation
 /// Wo man in einem Geschoss stehen kann: in den Räumen und in Türen und Durchgängen dazwischen.
 struct WalkSpace {
     /// Abstand zur Wand, den man beim Gehen hält.
-    static let margin: CGFloat = 0.25
+    static let margin: CGFloat = 0.4
     /// Augenhöhe über dem Boden.
     static let eyeHeight = 1.6
     /// Gehgeschwindigkeit in Metern pro Sekunde.

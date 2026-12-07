@@ -37,10 +37,10 @@ final class WalkSpaceTests: XCTestCase {
 
     func testAtAWallYouSlideAlongIt() {
         let space = WalkSpace(rooms: rooms, openings: [])
-        let p = space.step(from: CGPoint(x: 3.7, y: 2), by: CGVector(dx: 0.2, dy: 0.2))
-        XCTAssertEqual(p.x, 3.7, accuracy: 1e-9)
+        let p = space.step(from: CGPoint(x: 3.5, y: 2), by: CGVector(dx: 0.2, dy: 0.2))
+        XCTAssertEqual(p.x, 3.5, accuracy: 1e-9)
         XCTAssertEqual(p.y, 2.2, accuracy: 1e-9)
-        XCTAssertEqual(space.step(from: CGPoint(x: 3.7, y: 2), by: CGVector(dx: 0.2, dy: 0)), CGPoint(x: 3.7, y: 2))
+        XCTAssertEqual(space.step(from: CGPoint(x: 3.5, y: 2), by: CGVector(dx: 0.2, dy: 0)), CGPoint(x: 3.5, y: 2))
     }
 
     func testMotionFollowsTheViewDirection() {

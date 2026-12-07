@@ -43,6 +43,12 @@ struct House3DView: View {
                     .overlay(alignment: .bottomLeading) {
                         if inside { WalkStick(value: $stick).padding(16) }
                     }
+                    .overlay(alignment: .bottomTrailing) {
+                        if inside, levels.indices.contains(level) {
+                            WalkMap(rooms: variant.planRooms(floor: levels[level]), position: position, yaw: yaw)
+                                .padding(12)
+                        }
+                    }
                 Picker("Ansicht", selection: Binding(get: { inside }, set: { $0 ? enter() : leave() })) {
                     Text("Von außen").tag(false)
                     Text("Innen durchgehen").tag(true)
@@ -113,7 +119,7 @@ struct House3DView: View {
                 .onChanged { drag in
                     let start = lookStart ?? (yaw, pitch)
                     lookStart = start
-                    yaw = start.yaw + Double(drag.translation.width) * 0.006
+                    yaw = start.yaw - Double(drag.translation.width) * 0.006
                     pitch = min(1.1, max(-1.1, start.pitch + Double(drag.translation.height) * 0.006))
                     placeCamera()
                 }
@@ -300,7 +306,8 @@ final class House3DStage {
 
     func setWalk(position: CGPoint, height: Double, yaw: Double, pitch: Double) {
         cameraNode.position = SCNVector3(Float(position.x), Float(height), Float(position.y))
-        cameraNode.eulerAngles = SCNVector3(Float(-pitch), Float(-yaw), 0)
+        // Erst drehen, dann neigen – so kippt der Horizont nie.
+        cameraNode.simdOrientation = simd_quatf(angle: Float(yaw), axis: SIMD3(0, 1, 0)) * simd_quatf(angle: Float(-pitch), axis: SIMD3(1, 0, 0))
     }
 
     func setVisible(upper: Bool, roof: Bool) {
@@ -443,5 +450,48 @@ private struct WalkStick: View {
                     .onEnded { _ in value = .zero }
             )
             .accessibilityLabel("Gehen")
+    }
+}
+
+/// Kleiner Lageplan beim Durchgehen: Räume des Geschosses, Standpunkt und Blickrichtung, dazu der Raumname.
+private struct WalkMap: View {
+    let rooms: [PlanRoom]
+    let position: CGPoint
+    let yaw: Double
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Canvas { ctx, size in
+                guard let first = rooms.first else { return }
+                let bounds = rooms.dropFirst().reduce(first.rect) { $0.union($1.rect) }
+                let scale = min((size.width - 8) / bounds.width, (size.height - 8) / bounds.height)
+                let origin = CGPoint(x: (size.width - bounds.width * scale) / 2, y: (size.height - bounds.height * scale) / 2)
+                func map(_ p: CGPoint) -> CGPoint { CGPoint(x: origin.x + (p.x - bounds.minX) * scale, y: origin.y + (p.y - bounds.minY) * scale) }
+                for room in rooms {
+                    let rect = CGRect(origin: map(room.rect.origin), size: CGSize(width: room.rect.width * scale, height: room.rect.height * scale))
+                    let here = room.rect.contains(position)
+                    ctx.fill(Path(rect), with: .color(here ? Color.accentColor.opacity(0.25) : Color.white.opacity(0.85)))
+                    ctx.stroke(Path(rect), with: .color(.black.opacity(0.7)), lineWidth: 1)
+                }
+                let me = map(position)
+                // Blickkegel: yaw 0 = im Plan nach oben, positiv dreht nach links.
+                var cone = Path()
+                cone.move(to: me)
+                for offset in [-0.45, 0.45] {
+                    let a = yaw + offset
+                    cone.addLine(to: CGPoint(x: me.x - sin(a) * 22, y: me.y - cos(a) * 22))
+                }
+                cone.closeSubpath()
+                ctx.fill(cone, with: .color(Color.accentColor.opacity(0.45)))
+                ctx.fill(Path(ellipseIn: CGRect(x: me.x - 4, y: me.y - 4, width: 8, height: 8)), with: .color(.accentColor))
+            }
+            .frame(width: 120, height: 120)
+            Text(rooms.first { $0.rect.contains(position) }?.name ?? "Durchgang")
+                .font(.caption.weight(.semibold)).lineLimit(1)
+        }
+        .padding(6)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .allowsHitTesting(false)
+        .accessibilityLabel("Lageplan mit Standpunkt")
     }
 }
