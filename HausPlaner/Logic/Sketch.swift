@@ -66,7 +66,8 @@ enum SketchLogic {
     }
 
     static func size(area: Double, step: Int) -> (width: Int, depth: Int) {
-        let mm2 = max(area, 0) * factor(step: step) * 1_000_000
+        // Kaputte Flächen (nicht endlich oder negativ) ergeben das kleinste Kästchen statt eines Absturzes.
+        let mm2 = area.isFinite ? max(area, 0) * factor(step: step) * 1_000_000 : 0
         let width = snapped(mm2.squareRoot())
         let depth = snapped(mm2 / Double(width))
         return (width, depth)
@@ -124,8 +125,11 @@ enum SketchLogic {
 
     /// Ob der Raum an dieser Seite andocken kann. Ein bisheriges Andocken des Raums samt
     /// allem, was daran hängt, bleibt dabei außen vor (es würde mit ihm weichen).
-    static func canDock(_ roomID: String, to parentID: String, side: SketchSide, in sketch: Sketch, rooms: [SketchRoomInfo], rootID: String) -> Bool {
+    /// An der Haustür-Seite der Diele (`frontDoor`) liegt nie ein Raum: Dort muss die Diele an die Außenwand.
+    static func canDock(_ roomID: String, to parentID: String, side: SketchSide, in sketch: Sketch, rooms: [SketchRoomInfo], rootID: String,
+                        frontDoor: SketchSide? = nil) -> Bool {
         guard roomID != rootID, roomID != parentID else { return false }
+        if parentID == rootID, side == frontDoor { return false }
         var trial = removing(roomID, from: sketch)
         trial.docks.append(SketchDock(roomID: roomID, parentID: parentID, side: side))
         return cells(trial, rooms: rooms, rootID: rootID).contains { $0.roomID == roomID }
@@ -157,10 +161,11 @@ enum SketchLogic {
     }
 
     /// Wirft Docks (und Größenstufen) von Räumen weg, die es nicht mehr gibt, samt allem, was daran hängt.
-    static func pruned(_ sketch: Sketch, rooms: [SketchRoomInfo], rootID: String) -> Sketch {
+    /// Ebenso ein Dock an der Haustür-Seite der Diele (etwa wenn die Haustür später umgezogen ist).
+    static func pruned(_ sketch: Sketch, rooms: [SketchRoomInfo], rootID: String, frontDoor: SketchSide? = nil) -> Sketch {
         let known = Set(rooms.map(\.id))
         var result = sketch
-        result.docks.removeAll { $0.roomID == rootID }
+        result.docks.removeAll { $0.roomID == rootID || ($0.parentID == rootID && $0.side == frontDoor) }
         var changed = true
         while changed {
             changed = false

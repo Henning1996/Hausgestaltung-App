@@ -31,7 +31,7 @@ struct SketchStepView: View {
 
     private var sketch: Sketch {
         guard let ground else { return project.sketch }
-        return SketchLogic.pruned(project.sketch, rooms: ground.rooms, rootID: ground.rootID)
+        return SketchLogic.pruned(project.sketch, rooms: ground.rooms, rootID: ground.rootID, frontDoor: PlanMapping.frontDoor(for: project))
     }
 
     var body: some View {
@@ -253,7 +253,8 @@ struct SketchStepView: View {
         var slots: [PlusSlot] = []
         for side in [SketchSide.top, .right, .bottom, .left] {
             let candidates = open.filter {
-                SketchLogic.canDock($0.id, to: parent.roomID, side: side, in: sketch, rooms: ground.rooms, rootID: ground.rootID)
+                SketchLogic.canDock($0.id, to: parent.roomID, side: side, in: sketch, rooms: ground.rooms, rootID: ground.rootID,
+                                    frontDoor: PlanMapping.frontDoor(for: project))
             }
             guard let first = candidates.first else { continue }
             var trial = sketch

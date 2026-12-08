@@ -30,10 +30,16 @@ enum PlanMapping {
 
     /// Der Eingangsraum (Diele im Erdgeschoss) und alle Erdgeschoss-Räume als Skizzen-Räume; `nil` ohne Diele.
     static func groundSketchRooms(for project: Project) -> (rootID: String, rooms: [SketchRoomInfo])? {
-        let ground = project.sortedProgramRooms.filter { $0.storey == 0 }
+        // Garage und Carport stehen nicht in der Skizze: Der Server zählt sie dort nicht mit.
+        let ground = project.sortedProgramRooms.filter { $0.storey == 0 && $0.type != .garage }
         guard let root = ground.first(where: { $0.typeRaw == RoomType.hallway.rawValue }) else { return nil }
         let infos = ground.map { SketchRoomInfo(id: $0.roomID, name: $0.name, type: $0.type, area: $0.targetArea) }
         return (root.roomID, infos)
+    }
+
+    /// Die Seite der Diele mit der Haustür, in Richtung der Skizze; `nil`, wenn die Haustür-Seite offen ist.
+    static func frontDoor(for project: Project) -> SketchSide? {
+        project.entrancePlanSide.flatMap { SketchSide(rawValue: $0.rawValue) }
     }
 
     /// Wie viele Erdgeschoss-Räume (ohne die Diele) in der Skizze liegen, von wie vielen möglichen.
@@ -47,7 +53,7 @@ enum PlanMapping {
     /// oder es keinen Eingangsraum im Erdgeschoss gibt.
     private static func sketchState(for project: Project) -> (sketch: Sketch, cells: [SketchCell]) {
         guard let ground = groundSketchRooms(for: project) else { return (Sketch(), []) }
-        let sketch = SketchLogic.pruned(project.sketch, rooms: ground.rooms, rootID: ground.rootID)
+        let sketch = SketchLogic.pruned(project.sketch, rooms: ground.rooms, rootID: ground.rootID, frontDoor: frontDoor(for: project))
         let cells = SketchLogic.cells(sketch, rooms: ground.rooms, rootID: ground.rootID)
         return cells.count > 1 ? (sketch, cells) : (Sketch(), [])
     }

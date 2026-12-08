@@ -50,6 +50,15 @@ struct ReportSummary: Equatable {
         return result
     }
 
+    /// Was auf einer gelungenen Ideen-Karte unter der Idee stehen soll: die Hinweise des Servers
+    /// (etwa „Die Hausform wurde vereinfacht.“) ohne die Zählung des Rechners; `nil`, wenn nichts bleibt.
+    static func successNote(_ message: String) -> String? {
+        let count = /^(Nur \d+ von \d+ gewünschten Kandidaten|\d+ Kandidat(en)?) gefunden\.\s*/
+        let note = message.trimmingCharacters(in: .whitespacesAndNewlines).replacing(count, with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return note.isEmpty ? nil : note
+    }
+
     /// Reihenfolge der Abschnitte: Nicht bestanden, Warnungen, Nicht geprüft, Bestanden.
     static let order: [PlanCheckStatus] = [.fail, .warning, .notChecked, .pass]
 

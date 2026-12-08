@@ -125,6 +125,13 @@ struct RoomsStepView: View {
 
     /// Ersetzt Räume und Nachbarschaften durch die lokale Start-Raumliste.
     private func loadStarter() {
+        Self.loadStarter(into: project, context: context)
+    }
+
+    /// Ersetzt das Raumprogramm durch den Vorschlag. Die Skizze fällt weg: Die neuen Räume bekommen
+    /// zum Teil dieselben Kennungen mit anderen Flächen, alte Docks und Größenstufen passten nicht mehr.
+    static func loadStarter(into project: Project, context: ModelContext) {
+        project.sketch = Sketch()
         for room in project.programRooms ?? [] { context.delete(room) }
         for relation in project.programRelations ?? [] { context.delete(relation) }
         project.programRooms = []

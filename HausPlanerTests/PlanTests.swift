@@ -184,6 +184,18 @@ final class PlanTests: XCTestCase {
         XCTAssertEqual(ReportSummary.displayMessage("ohne Anführung", roomNames: names), "ohne Anführung")
     }
 
+    /// Auf gelungenen Karten zählen nur die Hinweise, nicht die Zählung des Rechners.
+    func testSuccessNoteDropsSolverCount() {
+        XCTAssertNil(ReportSummary.successNote("1 Kandidat gefunden."))
+        XCTAssertNil(ReportSummary.successNote("  "))
+        XCTAssertNil(ReportSummary.successNote("Nur 1 von 3 gewünschten Kandidaten gefunden."))
+        XCTAssertEqual(ReportSummary.successNote("1 Kandidat gefunden. Nicht alle Nachbarschaften aus eurer Skizze ließen sich halten. Die Hausform wurde vereinfacht."),
+                       "Nicht alle Nachbarschaften aus eurer Skizze ließen sich halten. Die Hausform wurde vereinfacht.")
+        XCTAssertEqual(ReportSummary.successNote("2 Kandidaten gefunden. Das Obergeschoss ließ sich über diesem Erdgeschoss nicht anordnen."),
+                       "Das Obergeschoss ließ sich über diesem Erdgeschoss nicht anordnen.")
+        XCTAssertEqual(ReportSummary.successNote("Die Hausform wurde vereinfacht."), "Die Hausform wurde vereinfacht.")
+    }
+
     func testRoomIDFromDecomposedUmlauts() {
         let decomposed = "Bu\u{0308}ro"
         XCTAssertEqual(decomposed.unicodeScalars.count, 5)

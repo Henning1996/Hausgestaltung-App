@@ -48,6 +48,10 @@ struct IdeaCard: View {
                                   flaggedIDs: flagged, northDegrees: project.northDegrees, showHull: false, storey: shown)
                 }
                 Text(idea.idea).font(.subheadline).foregroundStyle(.secondary)
+                if let note = ReportSummary.successNote(idea.message) {
+                    Label(ReportSummary.displayMessage(note, roomNames: names), systemImage: "info.circle")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 StreetNote(project: project)
                 let metrics = current.candidate.report.metrics
                 LabeledContent(current.candidate.layout.hasUpperStorey ? "Fläche beider Geschosse" : "Wohnfläche im Erdgeschoss",

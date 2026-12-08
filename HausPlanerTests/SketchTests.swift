@@ -28,6 +28,37 @@ final class SketchTests: XCTestCase {
         XCTAssertEqual(tiny.width, 1500); XCTAssertEqual(tiny.depth, 1500)
     }
 
+    func testSizeDoesNotTrapOnBrokenArea() {
+        for area in [Double.nan, .infinity, -.infinity, -5] {
+            let s = SketchLogic.size(area: area, step: 0)
+            XCTAssertEqual(s.width, SketchLogic.minSide, "\(area)")
+            XCTAssertEqual(s.depth, SketchLogic.minSide, "\(area)")
+        }
+    }
+
+    func testNoDockOnTheFrontDoorSideOfTheRoot() {
+        let rooms = [info("r", .hallway), info("a"), info("b")]
+        XCTAssertFalse(SketchLogic.canDock("a", to: "r", side: .bottom, in: Sketch(), rooms: rooms, rootID: "r", frontDoor: .bottom))
+        XCTAssertTrue(SketchLogic.canDock("a", to: "r", side: .right, in: Sketch(), rooms: rooms, rootID: "r", frontDoor: .bottom))
+        // Nur die Diele hat eine Haustür: An anderen Räumen bleibt die Seite frei.
+        let sketch = Sketch(docks: [SketchDock(roomID: "a", parentID: "r", side: .right)])
+        XCTAssertTrue(SketchLogic.canDock("b", to: "a", side: .bottom, in: sketch, rooms: rooms, rootID: "r", frontDoor: .bottom))
+        XCTAssertTrue(SketchLogic.canDock("a", to: "r", side: .bottom, in: Sketch(), rooms: rooms, rootID: "r"))
+    }
+
+    func testPrunedDropsStoredDockOnTheFrontDoorSide() {
+        let rooms = [info("r", .hallway), info("a"), info("b"), info("c")]
+        let sketch = Sketch(docks: [
+            SketchDock(roomID: "a", parentID: "r", side: .bottom),
+            SketchDock(roomID: "b", parentID: "a", side: .right),
+            SketchDock(roomID: "c", parentID: "r", side: .left),
+        ], sizeSteps: ["a": 1])
+        let result = SketchLogic.pruned(sketch, rooms: rooms, rootID: "r", frontDoor: .bottom)
+        XCTAssertEqual(result.docks.map(\.roomID), ["c"])
+        XCTAssertEqual(SketchLogic.cells(result, rooms: rooms, rootID: "r").map(\.roomID), ["r", "c"])
+        XCTAssertEqual(SketchLogic.pruned(sketch, rooms: rooms, rootID: "r").docks.count, 3)
+    }
+
     func testRootAtOriginAndDockedRoomTouchesIt() {
         let rooms = [info("r", .hallway, area: 16), info("a", area: 16)]
         let sketch = Sketch(docks: [SketchDock(roomID: "a", parentID: "r", side: .right)])
@@ -341,6 +372,38 @@ final class SketchStorageTests: XCTestCase {
         project.sketch = Sketch(docks: [SketchDock(roomID: "wohnen", parentID: "diele", side: .right)], sizeSteps: ["wohnen": 1])
         let wohnen = try XCTUnwrap(PlanMapping.program(for: project).rooms.first { $0.id == "wohnen" })
         XCTAssertEqual(wohnen.targetAreaM2, 20, accuracy: 0.0001)
+    }
+
+    func testGaragesAreNotInTheSketch() throws {
+        let context = try makeContext()
+        let project = makeProject(context, rooms: [("diele", .hallway, 9, 0), ("garage", .garage, 18, 0), ("wohnen", .living, 16, 0)])
+        let ground = try XCTUnwrap(PlanMapping.groundSketchRooms(for: project))
+        XCTAssertEqual(ground.rooms.map(\.id), ["diele", "wohnen"])
+        project.sketch = Sketch(docks: [SketchDock(roomID: "garage", parentID: "diele", side: .right)])
+        XCTAssertNil(PlanMapping.sketch(for: project))
+    }
+
+    func testStoredDockOnFrontDoorSideIsNotSent() throws {
+        let context = try makeContext()
+        let project = makeProject(context, rooms: [("diele", .hallway, 9, 0), ("wohnen", .living, 16, 0), ("kueche", .kitchen, 12, 0)])
+        project.streetSide = .bottom
+        project.entranceSide = .street
+        XCTAssertEqual(PlanMapping.frontDoor(for: project), .bottom)
+        project.sketch = Sketch(docks: [SketchDock(roomID: "wohnen", parentID: "diele", side: .bottom),
+                                        SketchDock(roomID: "kueche", parentID: "diele", side: .right)])
+        XCTAssertEqual(PlanMapping.sketch(for: project)?.rooms.map(\.id), ["diele", "kueche"])
+        project.entranceSide = .any
+        XCTAssertNil(PlanMapping.frontDoor(for: project))
+        XCTAssertEqual(PlanMapping.sketch(for: project)?.rooms.map(\.id), ["diele", "wohnen", "kueche"])
+    }
+
+    func testLoadingTheStarterRoomsClearsTheSketch() throws {
+        let context = try makeContext()
+        let project = makeProject(context, rooms: [("diele", .hallway, 9, 0), ("wohnen", .living, 16, 0)])
+        project.sketch = Sketch(docks: [SketchDock(roomID: "wohnen", parentID: "diele", side: .right)], sizeSteps: ["wohnen": 1])
+        RoomsStepView.loadStarter(into: project, context: context)
+        XCTAssertFalse(project.sortedProgramRooms.isEmpty)
+        XCTAssertEqual(project.sketch, Sketch())
     }
 
     func testProjectStatusCountsDockedRoomsOnGroundFloor() throws {
