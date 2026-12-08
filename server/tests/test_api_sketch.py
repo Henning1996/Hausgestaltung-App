@@ -5,7 +5,7 @@ import pytest
 from hausplaner import main as main_mod
 from hausplaner.ai.providers import ProviderError
 from hausplaner.engine.sketch import Sketch, SketchRoom, directed_neighbours
-from tests.test_api_concepts import FOUR, FakeAI, client, post
+from tests.test_api_concepts import FOUR, PROGRAM_JSON, FakeAI, client, post
 
 
 def box(room_id: str, x: float, y: float, w: float, d: float) -> dict:
@@ -84,11 +84,78 @@ def test_unknown_room_in_sketch_is_422():
     assert r.status_code == 422 and "gibtsnicht" in r.json()["error"]
 
 
-def test_sketch_too_big_for_the_plot_is_422_not_500():
+def assert_sketch_simplified_or_failed(r) -> dict:
+    """Eine Skizze, deren Umriss nicht geht, kostet die Anfrage nicht: „Eure Skizze“ steht vorn,
+    entweder als schlichtes Rechteck mit Hinweis oder als gescheiterter Vorschlag mit Grund;
+    die Ideen der KI kommen trotzdem."""
+    assert r.status_code == 200, r.text
+    results = r.json()["results"]
+    first = results[0]
+    assert first["concept"]["title"] == "Eure Skizze"
+    if first["candidate"] is not None:
+        assert first["status"] == "OK" and "Die Hausform wurde vereinfacht." in first["message"]
+        assert first["cutouts"] == []
+    else:
+        assert first["status"] != "OK" and first["message"].strip()
+    assert any(x["concept"]["title"].startswith("Idee") for x in results[1:])
+    return first
+
+
+def test_sketch_too_big_for_the_plot_falls_back_to_a_plain_house():
     huge = {"rooms": [{**r, "xMm": r["xMm"] * 6, "yMm": r["yMm"] * 6, "widthMm": r["widthMm"] * 6,
                        "depthMm": r["depthMm"] * 6} for r in SKETCH["rooms"]]}
     r = post(client(FakeAI(json.dumps(FOUR))), sketch=huge)
-    assert r.status_code == 422 and r.json()["error"]
+    assert_sketch_simplified_or_failed(r)
+
+
+def test_l_shaped_sketch_with_only_rectangles_allowed_falls_back():
+    program = {**PROGRAM_JSON, "shapes": ["rectangle"]}
+    r = post(client(FakeAI(json.dumps(FOUR))), program=program, sketch=SKETCH)
+    first = assert_sketch_simplified_or_failed(r)
+    assert first["candidate"] is not None
+
+
+def test_l_shaped_sketch_with_a_tight_budget_falls_back():
+    program = {**PROGRAM_JSON, "budgetEur": 100_000}
+    r = post(client(FakeAI(json.dumps(FOUR))), program=program, sketch=SKETCH)
+    first = assert_sketch_simplified_or_failed(r)
+    assert first["candidate"] is not None
+
+
+def test_sketch_in_one_long_row_falls_back():
+    row, x = [], 0.0
+    for room_id, w, d in [("wohnen", 10, 3.5), ("kueche", 4, 3), ("speisekammer", 2, 2),
+                          ("wc", 1.5, 2), ("diele", 3, 3.5), ("hauswirtschaft", 3, 3),
+                          ("buero-1", 4, 3), ("buero-2", 4, 3)]:
+        row.append(box(room_id, x, 0, w, d))
+        x += w
+    r = post(client(FakeAI(json.dumps(FOUR))), sketch={"rooms": row})
+    assert_sketch_simplified_or_failed(r)
+
+
+def test_ragged_sketch_far_bigger_than_the_program_falls_back():
+    # Alle Räume da, aber weit verstreut: Der Rahmen ist viel größer als das Raumprogramm.
+    ragged = {"rooms": [
+        box("wohnen", 0, 0, 7, 5), box("kueche", 10, 0, 4, 3), box("speisekammer", 15, 4, 2, 2),
+        box("wc", 0, 9, 1.5, 2), box("diele", 5, 12, 3, 3.5), box("hauswirtschaft", 12, 14, 3, 3),
+        box("buero-1", 0, 18, 4, 3), box("buero-2", 12, 20, 4, 3),
+    ]}
+    r = post(client(FakeAI(json.dumps(FOUR))), sketch=ragged)
+    assert_sketch_simplified_or_failed(r)
+
+
+def test_sketch_that_cannot_even_be_a_plain_house_fails_with_reason(monkeypatch):
+    real = main_mod.resolve
+
+    def refuse_sketch(concept, *args, **kwargs):
+        if concept.title == "Eure Skizze":
+            raise main_mod.ConceptError("Die Hausform von „Eure Skizze“ passt nicht aufs Grundstück.")
+        return real(concept, *args, **kwargs)
+
+    monkeypatch.setattr(main_mod, "resolve", refuse_sketch)
+    r = post(client(FakeAI(json.dumps(FOUR))), sketch=SKETCH)
+    first = assert_sketch_simplified_or_failed(r)
+    assert first["candidate"] is None and "Grundstück" in first["message"]
 
 
 def test_sketch_survives_an_ai_failure():
@@ -163,3 +230,31 @@ def test_a_failing_sketch_build_does_not_cost_the_ideas(monkeypatch):
     assert len(body["results"]) >= 3
     assert all(x["concept"]["title"] != "Eure Skizze" for x in body["results"])
     assert any("Eure Skizze" in d for d in body["dropped"])
+
+
+class BrokenAI(FakeAI):
+    async def complete(self, *a, **k):
+        raise ProviderError("Die KI ist gerade nicht erreichbar.")
+
+
+def test_ai_failure_with_a_failed_sketch_is_the_ai_error(monkeypatch):
+    # Steht „Eure Skizze“ nicht als fertiger Vorschlag da, bleibt nur der Fehler der KI.
+    def boom(*args, **kwargs):
+        raise RuntimeError("kaputt")
+
+    monkeypatch.setattr(main_mod, "near_layout", boom)
+    r = post(client(BrokenAI("")), sketch=SKETCH)
+    assert r.status_code != 200 and "KI" in r.json()["error"]
+
+
+def test_ai_failure_with_an_unsolvable_sketch_is_the_ai_error(monkeypatch):
+    real = main_mod.resolve
+
+    def refuse_sketch(concept, *args, **kwargs):
+        if concept.title == "Eure Skizze":
+            raise main_mod.ConceptError("Die Hausform von „Eure Skizze“ passt nicht aufs Grundstück.")
+        return real(concept, *args, **kwargs)
+
+    monkeypatch.setattr(main_mod, "resolve", refuse_sketch)
+    r = post(client(BrokenAI("")), sketch=SKETCH)
+    assert r.status_code != 200 and "KI" in r.json()["error"]

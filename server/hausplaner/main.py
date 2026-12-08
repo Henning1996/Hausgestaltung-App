@@ -904,23 +904,31 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
         gardens: dict = {}
         sketch_task = None
         if sketch is not None:
-            # Früh prüfen, damit eine unmögliche Skizze sofort eine klare Antwort bekommt.
+            # Die Hausform früh festlegen. Ein Umriss, der nicht geht (Form, Budget, Grundstück,
+            # Größe), kostet nicht die Anfrage: Dann wird es das schlichte Rechteck aus den Angaben.
             full = covers(sketch, req.program)
-            try:
-                concept, exact = sketch_concept(sketch)
-                if not full:
-                    # Eine unvollständige Skizze sagt nichts über die Hausform: schlichtes Rechteck.
-                    env = req.program.envelope
-                    concept = concept.model_copy(update={
-                        "envelope_width_mm": env.width_mm, "envelope_depth_mm": env.depth_mm,
-                        "cutouts": [],
-                    })
-                    exact = True
-                sketch_item = resolve_one(concept, fail=True)
-            except ConceptError as exc:
-                raise ApiError(str(exc), 422) from None
-            except ValidationError as exc:
-                raise ApiError(_german_message(exc), 422) from None
+            sketch_item, failure = None, ""
+            concept, exact = sketch_concept(sketch)
+            # Eine unvollständige Skizze sagt nichts über die Hausform: schlichtes Rechteck.
+            env = req.program.envelope
+            plain = concept.model_copy(update={
+                "envelope_width_mm": env.width_mm, "envelope_depth_mm": env.depth_mm,
+                "cutouts": [],
+            })
+            if full:
+                try:
+                    sketch_item = resolve_one(concept, fail=True)
+                except (ConceptError, ValidationError):
+                    full, exact = False, False
+            else:
+                exact = True
+            if sketch_item is None:
+                try:
+                    sketch_item = resolve_one(plain, fail=True)
+                except ConceptError as exc:
+                    failure = str(exc)
+                except ValidationError as exc:
+                    failure = _german_message(exc)
             directed = directed_neighbours(sketch)
 
             def rules(priority: Priority) -> list[BesideRule]:
@@ -937,6 +945,12 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                     return None
 
             async def build_drawn() -> ConceptResult:
+                if sketch_item is None:
+                    # Nicht einmal das schlichte Rechteck geht: gescheitert, mit Grund.
+                    return ConceptResult(
+                        concept=plain, status=SolveStatus.INFEASIBLE, candidate=None,
+                        message=failure, envelope=req.program.envelope, cutouts=[],
+                    )
                 drawn = sketch if full else None
                 result = await build(sketch_item, drawn, rules(Priority.REQUIRED))
                 if result.status != SolveStatus.OK or result.candidate is None:
@@ -983,7 +997,8 @@ def create_app(settings: Settings, providers: dict[str, Provider]) -> FastAPI:
                 raise ApiError(str(exc), 502) from None
         except (ApiError, ProviderError) as exc:
             built = await sketch_task if sketch_task is not None else None
-            if built is None:
+            if built is None or built.candidate is None:
+                # Nur ein fertiger Skizzen-Vorschlag kann ohne die KI allein dastehen.
                 raise
             # Die Skizze braucht die KI nicht: Sie steht allein da, mit dem Grund der KI-Panne.
             return ConceptsResponse(
