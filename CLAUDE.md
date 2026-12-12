@@ -45,6 +45,8 @@ Eine Aufgabe ist erst fertig, wenn die betroffenen Tests (Swift und/oder Python)
 
 ## Aufs iPhone (über WLAN)
 
+Am einfachsten mit `/deploy-iphone` (`.claude/commands/deploy-iphone.md`). Von Hand:
+
 ```sh
 xcodegen generate
 xcodebuild -scheme HausPlaner -destination 'platform=iOS,name=iPhone von Henning' \
