@@ -80,6 +80,10 @@ struct InterviewAnswers: Codable, Equatable {
     var wishes: [String] = []
     /// Je Wunsch (ID aus `Interview.wishList`): vom Standard abweichend „muss“ oder „wäre schön“.
     var mustOverrides: [String: Bool] = [:]
+    /// Muss-Kriterien aus dem Schritt „Anforderungen“ (`nil` bei Projekten aus dem früheren Interview).
+    var requirements: HouseRequirements?
+    /// Ausgewählte Wünsche aus dem Katalog (`WishCatalog`).
+    var catalogWishes: [String] = []
 
     init() {}
 
@@ -90,6 +94,8 @@ struct InterviewAnswers: Codable, Equatable {
         adjustments = try container.decodeIfPresent([RoomAdjustment].self, forKey: .adjustments) ?? []
         wishes = try container.decodeIfPresent([String].self, forKey: .wishes) ?? []
         mustOverrides = try container.decodeIfPresent([String: Bool].self, forKey: .mustOverrides) ?? [:]
+        requirements = try container.decodeIfPresent(HouseRequirements.self, forKey: .requirements)
+        catalogWishes = try container.decodeIfPresent([String].self, forKey: .catalogWishes) ?? []
     }
 }
 
@@ -341,7 +347,10 @@ enum Interview {
 
     /// Raumliste des Projekts: Antworten plus übernommene Vorschläge.
     static func rooms(for project: Project) -> [StarterRoom] {
-        rooms(choices: project.interviewChoices, storeys: project.storeyCount, adjustments: project.interviewAnswers.adjustments)
+        if let requirements = project.requirements {
+            return requirements.rooms(storeys: project.storeyCount, livingArea: project.targetLivingArea)
+        }
+        return rooms(choices: project.interviewChoices, storeys: project.storeyCount, adjustments: project.interviewAnswers.adjustments)
     }
 
     /// Wohnfläche zur Raumliste: Räume plus rund 8 % für Wände und Verkehrsfläche, auf 5 m² gerundet.
@@ -462,7 +471,7 @@ enum Interview {
         if !one("kochen", choices).isEmpty {
             add("kochen", "adjacent", "Küche direkt am Essplatz", must: true, rooms: [.kitchen], others: [.dining, .living])
         }
-        if one("alter", choices) == "ja" {
+        if one("alter", choices) == "ja" || project.requirements?.has(.stepFree) == true {
             add("alter", "ground_floor", "Schlafen und Bad im Erdgeschoss", must: true, rooms: [.bedroom, .bath])
         }
         let views: [(String, String, RoomType)] = [("wohnen", "Wohnen", .living), ("essen", "Essplatz", .dining),
@@ -525,6 +534,14 @@ enum Interview {
     static func briefLines(project: Project) -> [String] {
         let choices = project.interviewChoices
         guard !choices.isEmpty else { return [] }
+        if let requirements = project.requirements {
+            var lines = requirements.briefLines
+            let wishes = project.gardenWishes
+            if !wishes.isEmpty { lines.append("Garten: \(wishes.map(\.prompt).joined(separator: ", ")).") }
+            lines += WishCatalog.briefLines(selected: project.interviewAnswers.catalogWishes)
+            lines += project.interviewAnswers.wishes.map { "Wunsch: \($0)" }
+            return lines
+        }
         var lines: [String] = []
         let adults = one("erwachsene", choices), children = one("kinder", choices)
         lines.append("Bewohner: \(adults == "3" ? "3 oder mehr" : adults) Erwachsene, \(children) Kinderzimmer.")
@@ -623,6 +640,12 @@ enum Interview {
 
     /// Ersetzt Raumliste und Nachbarschaften durch die Liste aus den Antworten und passt die Hausgröße an.
     static func applyRooms(to project: Project, context: ModelContext) {
+        // Selbst gesetzte Verbindungen bleiben, solange es beide Räume (nach Namen) weiter gibt.
+        let nameByID = Dictionary((project.programRooms ?? []).map { ($0.roomID, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let keptLinks = (project.programRelations ?? []).compactMap { relation -> (String, String, String, Bool)? in
+            guard let from = nameByID[relation.fromID], let to = nameByID[relation.toID] else { return nil }
+            return (from, to, relation.typeRaw, relation.isRequired)
+        }
         for room in project.programRooms ?? [] { context.delete(room) }
         for relation in project.programRelations ?? [] { context.delete(relation) }
         project.programRooms = []
@@ -642,15 +665,24 @@ enum Interview {
             context.insert(room)
             project.programRooms?.append(room)
         }
+        for (from, to, type, required) in keptLinks {
+            guard let a = idByName[from], let b = idByName[to] else { continue }
+            let relation = ProgramRelation(fromID: a, toID: b, type: type)
+            relation.isRequired = required
+            context.insert(relation)
+            project.programRelations?.append(relation)
+        }
         // Küche und Essplatz gehören zusammen – offen, außer bei eigener Küche.
-        if let kitchen = idByName["Küche"], let dining = idByName["Essen"] ?? idByName["Wohnen/Essen"] {
+        if let kitchen = idByName["Küche"], let dining = idByName["Essen"] ?? idByName["Wohnen/Essen"],
+           !(project.programRelations ?? []).contains(where: { Set([$0.fromID, $0.toID]) == Set([kitchen, dining]) }) {
             let open = one("kochen", project.interviewChoices) != "geschlossen"
             let relation = ProgramRelation(fromID: kitchen, toID: dining, type: open ? "open_connection" : "adjacent")
             relation.isRequired = false
             context.insert(relation)
             project.programRelations?.append(relation)
         }
-        project.targetLivingArea = livingArea(of: derived)
+        // Im neuen Ablauf gibt die Wohnfläche selbst den Rahmen vor; sonst folgt sie der Raumliste.
+        if project.requirements == nil { project.targetLivingArea = livingArea(of: derived) }
         let size = SiteRules.houseSize(area: SiteRules.footprint(livingArea: project.targetLivingArea, storeys: project.storeyCount),
                                        proportion: project.houseProportion)
         var rect = project.houseRect
