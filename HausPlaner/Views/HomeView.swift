@@ -43,19 +43,25 @@ struct HomeView: View {
             List {
                 Section("Eure Angaben") {
                     NavigationLink(value: HomeRoute.answers) {
-                        Label(Interview.overviewLine(project: project), systemImage: "list.bullet.clipboard")
+                        Label(FlowStep.overview(project: project), systemImage: "list.bullet.clipboard")
                     }
                 }
                 designSection
                 Section {
-                    NavigationLink(value: HomeRoute.costs) {
-                        CostLine(project: project, costs: project.costBasis.costs, title: project.costBasis.title)
-                    }
-                } header: {
-                    Text("Kosten")
                 } footer: {
-                    Text(versionLabel).frame(maxWidth: .infinity).padding(.top, 24)
+                    Text(versionLabel).frame(maxWidth: .infinity).padding(.top, 8)
                 }
+            }
+            .tint(Theme.accent)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Button { path.append(HomeRoute.costs) } label: {
+                    CostSummaryBar(total: project.costBasis.costs.total, note: "Details")
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Öffnet die Kostenübersicht")
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+                .background(.bar)
             }
             .navigationTitle(project.name.isBlank ? "Mein Haus" : project.name)
             .toolbar {
@@ -106,7 +112,7 @@ struct HomeView: View {
                 startProposals()
             }
         }) {
-            InterviewView(project: project) { start in
+            PlanFlowView(project: project) { start in
                 pendingProposals = start
                 showGuide = false
             }
@@ -180,7 +186,7 @@ struct HomeView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.primary)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             if hasRooms {
@@ -228,7 +234,8 @@ struct HomeView: View {
             Text("\(number)")
                 .font(.subheadline.bold())
                 .frame(width: 26, height: 26)
-                .background(Color.accentColor.opacity(0.15), in: Circle())
+                .foregroundStyle(Theme.onInk)
+                .background(Theme.ink, in: Circle())
                 .accessibilityHidden(true)
             Text(title)
             Spacer()
@@ -253,7 +260,7 @@ struct HomeView: View {
     }
 
     private var proposalsHint: String? {
-        if !hasRooms { return "Zuerst die Fragen beantworten" }
+        if !hasRooms { return "Zuerst die vier Schritte durchgehen" }
         if !serverReady { return "Der KI-Server ist nicht eingerichtet" }
         return nil
     }

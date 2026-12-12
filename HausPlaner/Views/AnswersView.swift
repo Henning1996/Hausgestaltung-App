@@ -1,37 +1,39 @@
 import SwiftUI
 
-/// „Eure Angaben“: alle Kapitel des Interviews zum Ändern; Fachwerte nur hinter „Genauer einstellen“.
+/// „Eure Angaben“: die vier Schritte zum Ändern; Fachwerte nur hinter „Genauer einstellen“.
 struct AnswersView: View {
     @Bindable var project: Project
     /// Das ganze Interview noch einmal von vorn starten.
     var onRestart: () -> Void
 
-    @State private var openChapter: InterviewChapter?
+    @State private var openStep: FlowStep?
     @State private var sheetStep: GuideStep?
 
     var body: some View {
         List {
             Section {
-                ForEach(InterviewChapter.allCases) { chapter in
-                    let done = Interview.isAnswered(chapter, project: project)
-                    let line = Interview.summaryLine(of: chapter, project: project)
-                    Button { openChapter = chapter } label: {
+                ForEach(FlowStep.allCases) { step in
+                    Button { openStep = step } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(done ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+                            Text("\(step.rawValue)")
+                                .font(.subheadline.bold())
+                                .foregroundStyle(Theme.onInk)
+                                .frame(width: 26, height: 26)
+                                .background(Theme.ink, in: Circle())
+                                .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(chapter.title).foregroundStyle(Color.primary)
-                                Text(line).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(2)
+                                Text(step.title).foregroundStyle(Color.primary)
+                                Text(step.summary(project: project)).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(2)
                             }
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                         }
                     }
-                    .accessibilityLabel("\(chapter.title): \(done ? "erledigt" : "noch offen"), \(line)")
-                    .accessibilityHint("Öffnet dieses Kapitel zum Ändern")
+                    .accessibilityLabel("\(step.title): \(step.summary(project: project))")
+                    .accessibilityHint("Öffnet diesen Schritt zum Ändern")
                 }
             } footer: {
-                Text("Tippt ein Kapitel an, um eure Antworten zu ändern.")
+                Text("Tippt einen Schritt an, um eure Angaben zu ändern.")
             }
             Section {
                 NavigationLink {
@@ -39,7 +41,7 @@ struct AnswersView: View {
                 } label: {
                     let wishes = Interview.wishList(project: project)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Eure Wünsche")
+                        Text("Prüfbare Anforderungen")
                         Text("\(wishes.filter(\.must).count) Muss, \(wishes.filter { !$0.must }.count) wäre schön")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -68,14 +70,14 @@ struct AnswersView: View {
             }
             Section {
                 Button(action: onRestart) {
-                    Label("Interview von vorn durchgehen", systemImage: "arrow.counterclockwise")
+                    Label("Alle vier Schritte durchgehen", systemImage: "arrow.counterclockwise")
                 }
             }
         }
         .navigationTitle("Eure Angaben")
         .navigationBarTitleDisplayMode(.inline)
-        .fullScreenCover(item: $openChapter) { chapter in
-            InterviewView(project: project, only: chapter) { _ in openChapter = nil }
+        .fullScreenCover(item: $openStep) { step in
+            PlanFlowView(project: project, start: step, single: true) { _ in openStep = nil }
         }
         .sheet(item: $sheetStep) { StepSheet(step: $0, project: project) }
     }
@@ -124,8 +126,8 @@ struct WishesView: View {
                 }
             } footer: {
                 Text(wishes.isEmpty
-                     ? "Sobald ihr die Fragen beantwortet habt, stehen hier eure Wünsche."
-                     : "Eingeschaltet heißt „muss“: Entwürfe, die das nicht schaffen, zeigen wir nicht. Je mehr sein muss, desto weniger verschiedene Entwürfe sind möglich. Die Wünsche selbst ändert ihr in den Kapiteln.")
+                     ? "Sobald ihr die vier Schritte durchgegangen seid, stehen hier die prüfbaren Anforderungen."
+                     : "Eingeschaltet heißt „muss“: Entwürfe, die das nicht schaffen, zeigen wir nicht. Je mehr sein muss, desto weniger verschiedene Entwürfe sind möglich. Die Angaben selbst ändert ihr in den vier Schritten.")
             }
             Section {
                 Label("Jeder Aufenthaltsraum hat ein Fenster nach draußen", systemImage: "checkmark.shield")
@@ -137,7 +139,7 @@ struct WishesView: View {
                 Text("Diese Regeln eines Architekten prüft der Server bei jedem Entwurf.")
             }
         }
-        .navigationTitle("Eure Wünsche")
+        .navigationTitle("Prüfbare Anforderungen")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

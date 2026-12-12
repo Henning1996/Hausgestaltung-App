@@ -7,7 +7,7 @@ struct BudgetStepView: View {
     var body: some View {
         Form {
             StepHeader(question: "Wie viel darf alles zusammen kosten?",
-                       explanation: "Haus, Außenanlagen und Nebenkosten. Die Aufteilung könnt ihr später unter „Kosten im Detail“ genauer einstellen.")
+                       explanation: "Haus, Außenanlagen und Nebenkosten. Die Aufteilung könnt ihr später unter „Kostenübersicht“ genauer einstellen.")
             Section {
                 LabeledNumberField(title: "Budget (€)", value: $project.budgetTotal)
             } footer: {

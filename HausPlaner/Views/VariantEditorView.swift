@@ -143,21 +143,13 @@ struct VariantEditorView: View {
             // Ein Haus auf einer Ebene braucht keinen Umschalter fürs Obergeschoss.
             if hasUpperStorey {
                 ToolbarItem(placement: .principal) {
-                    Picker("Geschoss", selection: $floor) {
-                        Text("EG").tag(0)
-                        Text("OG").tag(1)
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 120)
+                    SegmentedBar(options: [(0, "EG"), (1, "OG")], selection: $floor, compact: true)
+                        .accessibilityLabel("Geschoss")
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Picker("Darstellung", selection: $in3D) {
-                    Text("2D").tag(false)
-                    Text("3D").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 96)
+                SegmentedBar(options: [(false, "2D"), (true, "3D")], selection: $in3D, compact: true)
+                    .accessibilityLabel("Darstellung")
             }
         }
         .navigationDestination(isPresented: $showGarden) {
@@ -362,11 +354,8 @@ struct VariantEditorView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
             } else {
-            Picker("Bearbeiten", selection: $mode) {
-                Text("Räume & Garten").tag(PlanEditMode.rooms)
-                Text("Türen & Fenster").tag(PlanEditMode.openings)
-            }
-            .pickerStyle(.segmented)
+            SegmentedBar(options: [(PlanEditMode.rooms, "Räume & Garten"), (.openings, "Türen & Fenster")], selection: $mode)
+                .accessibilityLabel("Bearbeiten")
             // Bei großer Schrift nimmt die Hilfe dem Plan zu viel Platz weg: dann erst auf Antippen.
             if typeSize < .xLarge || hintExpanded {
                 Text(mode == .rooms
@@ -694,27 +683,10 @@ private struct CostBar: View {
     }
 
     private func bar(_ costs: CostCalculator.Result, _ state: CostCalculator.BudgetState) -> some View {
-        HStack {
-            VStack(alignment: .leading) {
-                Text("Wohnfläche \(PromptBuilder.format(costs.livingArea)) m²")
-                Text("Befestigte Fläche \(PromptBuilder.format(costs.sealedArea)) m²")
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            VStack(alignment: .trailing) {
-                Text(costs.rangeText)
-                    .font(.headline)
-                    .monospacedDigit()
-                    .foregroundStyle(state.color)
-                Text("von \(PromptBuilder.formatEuro(project.budgetTotal))")
-                    .foregroundStyle(.secondary)
-            }
-            Image(systemName: "chevron.up").font(.caption2).foregroundStyle(.tertiary)
-        }
-        .font(.footnote)
-        .padding(.horizontal)
-        .padding(.vertical, 10)
-        .background(.bar)
-        .contentShape(Rectangle())
+        CostSummaryBar(total: costs.total, note: "\(PromptBuilder.format(costs.livingArea)) m² · Details")
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(.bar)
+            .contentShape(Rectangle())
     }
 }

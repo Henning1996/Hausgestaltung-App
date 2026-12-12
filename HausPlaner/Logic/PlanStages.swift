@@ -22,7 +22,7 @@ enum NextStep: Equatable {
 
     var title: String {
         switch self {
-        case .answerQuestions: "Fragen beantworten"
+        case .answerQuestions: "Loslegen"
         case .createProposals: "Vorschläge erstellen"
         case .renewProposals: "Vorschläge neu erstellen"
         case .pickFavourites: "Vorschläge ansehen"
@@ -33,7 +33,7 @@ enum NextStep: Equatable {
 
     var hint: String {
         switch self {
-        case .answerQuestions: "Aus euren Antworten entstehen die Vorschläge für Haus und Garten."
+        case .answerQuestions: "In vier Schritten: Grundstück, Anforderungen, Verbindungen, Wünsche."
         case .createProposals: "Aus euren Angaben entstehen mehrere Vorschläge für Haus und Garten. Das dauert zwei bis drei Minuten."
         case .renewProposals: "Ihr habt Angaben geändert – die bisherigen Vorschläge passen nicht mehr dazu."
         case .pickFavourites: "Nehmt bis zu drei Vorschläge in die engere Auswahl."

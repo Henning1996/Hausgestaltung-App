@@ -84,26 +84,46 @@ struct BudgetView: View {
                 Text("Zum Beispiel Grundstückspreis, Notar, Grunderwerbsteuer, Hausanschlüsse oder ein Angebot für den Carport.")
             }
         }
-        .navigationTitle("Kosten im Detail")
+        .navigationTitle("Kostenübersicht")
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// Woraus die Schätzung besteht: zuerst die Zahlen, danach die Stellschrauben.
+    /// Oben die Gesamtsumme wie im Wireframe, darunter die Posten.
     @ViewBuilder private var breakdownSection: some View {
         let basis = project.costBasis
         let costs = basis.costs
         Section {
-            CostLine(project: project, costs: costs, title: "Geschätzt")
-            ForEach(BudgetCategory.allCases.filter { (costs.byCategory[$0] ?? 0) > 0 }) { category in
-                LabeledContent(category.label, value: "ca. \(PromptBuilder.formatEuro(Self.rounded(costs.byCategory[category] ?? 0)))")
-                    .font(.subheadline)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Geschätzte Gesamtkosten").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text(CostSummaryBar.format(costs.total)).font(.system(size: 34, weight: .bold)).monospacedDigit()
+                Text("Spanne \(PromptBuilder.formatEuro(costs.low)) – \(PromptBuilder.formatEuro(costs.high)) · Richtwert, kein Angebot")
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                if project.budgetTotal > 0 {
+                    let rest = project.budgetTotal - costs.high
+                    Text(rest >= 0 ? "Budget \(PromptBuilder.formatEuro(project.budgetTotal)) · bleibt mindestens \(PromptBuilder.formatEuro(abs(rest))) übrig"
+                                   : "Budget \(PromptBuilder.formatEuro(project.budgetTotal)) · im ungünstigen Fall fehlen \(PromptBuilder.formatEuro(abs(rest)))")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(rest >= 0 ? Theme.accent : Color.red)
+                        .padding(.top, 2)
+                }
             }
-            if project.budgetTotal > 0 {
-                let rest = project.budgetTotal - costs.high
-                LabeledContent(rest >= 0 ? "Bleibt mindestens übrig" : "Fehlt im ungünstigen Fall",
-                               value: PromptBuilder.formatEuro(abs(rest)))
-                    .font(.subheadline)
-                    .foregroundStyle(rest >= 0 ? Color.primary : Color.red)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.background, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.accent))
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .accessibilityElement(children: .combine)
+        }
+        Section {
+            ForEach(BudgetCategory.allCases.filter { (costs.byCategory[$0] ?? 0) > 0 }) { category in
+                HStack {
+                    Text(category.label).font(.system(size: 15, weight: .semibold))
+                    Spacer()
+                    Text(PromptBuilder.formatEuro(Self.rounded(costs.byCategory[category] ?? 0)))
+                        .font(.system(size: 15, weight: .bold)).monospacedDigit()
+                }
+                .accessibilityElement(children: .combine)
             }
         } header: {
             Text("So setzt sich die Schätzung zusammen")
