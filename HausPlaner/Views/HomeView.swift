@@ -38,38 +38,21 @@ struct HomeView: View {
     private var hasIdeas: Bool { !(project.ideas ?? []).isEmpty }
 
 
+    /// Der Grundriss, den die Startseite zeigt: der gewählte Entwurf, sonst der erste aus der engeren Auswahl.
+    private var shownPlan: Variant? { project.chosenPlan ?? project.shortlist.first }
+
+    @State private var openStep: FlowStep?
+
     var body: some View {
         NavigationStack(path: $path) {
-            List {
-                Section("Eure Angaben") {
-                    NavigationLink(value: HomeRoute.answers) {
-                        Label(FlowStep.overview(project: project), systemImage: "list.bullet.clipboard")
-                    }
-                }
-                designSection
-                Section {
-                } footer: {
-                    Text(versionLabel).frame(maxWidth: .infinity).padding(.top, 8)
-                }
-            }
-            .tint(Theme.accent)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                Button { path.append(HomeRoute.costs) } label: {
-                    CostSummaryBar(total: project.costBasis.costs.total, note: "Details")
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Öffnet die Kostenübersicht")
-                .padding(.horizontal, 20)
-                .padding(.vertical, 8)
-                .background(.bar)
-            }
-            .navigationTitle(project.name.isBlank ? "Mein Haus" : project.name)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink(value: HomeRoute.advanced) {
-                        Image(systemName: "slider.horizontal.3")
-                    }
-                    .accessibilityLabel("Erweitert")
+            Group {
+                if let plan = shownPlan {
+                    PlanHomeScreen(project: project, variant: plan, menu: { menuItems },
+                                   onEdit: { path.append(HomeRoute.floorPlan(plan)) },
+                                   onWhole3D: { path.append(HomeRoute.model3D(plan)) },
+                                   onCosts: { path.append(HomeRoute.costs) })
+                } else {
+                    startScreen
                 }
             }
             .navigationDestination(for: HomeRoute.self) { route in
@@ -84,9 +67,9 @@ struct HomeView: View {
                 case .proposals(let generate):
                     IdeasView(project: project, startWith: generate ? "" : nil) { path = NavigationPath([HomeRoute.shortlist]) }
                 case .shortlist:
-                    ShortlistView(project: project, onOwnPlan: addOwnPlan) { path = NavigationPath([HomeRoute.design]) }
+                    ShortlistView(project: project, onOwnPlan: addOwnPlan) { path = NavigationPath() }
                 case .compare:
-                    CompareView(project: project) { path = NavigationPath([HomeRoute.design]) }
+                    CompareView(project: project) { path = NavigationPath() }
                 case .archive:
                     ArchiveView(project: project)
                 case .floorPlan(let variant):
@@ -102,6 +85,7 @@ struct HomeView: View {
                 }
             }
         }
+        .tint(Theme.accent)
         .onAppear {
             project.migrateStages(context: context)
             if project.needsGuide { showGuide = true }
@@ -116,6 +100,9 @@ struct HomeView: View {
                 pendingProposals = start
                 showGuide = false
             }
+        }
+        .fullScreenCover(item: $openStep) { step in
+            PlanFlowView(project: project, start: step, single: true) { _ in openStep = nil }
         }
         .confirmationDialog("Wollt ihr die Räume erst grob anordnen?", isPresented: $offerSketch, titleVisibility: .visible) {
             Button("Skizze öffnen") { showSketch = true }
@@ -143,105 +130,124 @@ struct HomeView: View {
         }
     }
 
-    // MARK: Nächster Schritt und die drei Stufen
+    // MARK: Menü
 
+    /// Alles, was nicht auf den Grundriss-Bildschirm passt.
     @ViewBuilder
-    private var designSection: some View {
-        let step = project.nextStep
-        let shown = project.chosenPlan ?? project.shortlist.first
+    private var menuItems: some View {
         Section {
-            if let shown {
-                VStack(alignment: .leading, spacing: 8) {
-                    DesignSketch(project: project, variant: shown)
-                        .frame(height: 220)
-                        .frame(maxWidth: .infinity)
-                    Text("„\(shown.name)“").font(.headline)
-                    if project.proposalsOutdated {
-                        // Oben beim Bild, nicht nur klein unter der Liste: Der Entwurf stammt aus alten Angaben.
-                        Label {
-                            Text((project.programGap(to: shown).map { "\($0) " } ?? "")
-                                 + "Ihr habt Angaben geändert – dieser Entwurf stammt noch aus den alten.")
-                                .foregroundStyle(.secondary)
-                        } icon: {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                        }
-                        .font(.footnote)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-            } else {
-                SiteSketch(project: project, height: 220)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-            }
-            Button { perform(step) } label: {
-                VStack(spacing: 4) {
-                    HStack(spacing: 8) {
-                        Image(systemName: step.symbol).accessibilityHidden(true)
-                        Text(step.title)
-                    }
-                    .font(.headline)
-                    Text(proposalsHint(for: step) ?? step.hint).font(.caption).multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-            }
-            .buttonStyle(.primary)
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-            if hasRooms {
-                Button { showSketchStep = true } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Räume grob anordnen (Skizze)").foregroundStyle(Color.primary)
-                            Text(project.status(of: .sketch).text).font(.subheadline).foregroundStyle(Color.secondary)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                    }
-                }
-            }
-        } header: {
-            Text("Nächster Schritt")
+            Button("Eure Angaben", systemImage: "list.bullet.clipboard") { path.append(HomeRoute.answers) }
+            Button("Kostenübersicht", systemImage: "eurosign.circle") { path.append(HomeRoute.costs) }
         }
         Section {
-            NavigationLink(value: HomeRoute.proposals(generate: false)) {
-                stageRow(1, "Vorschläge", hasIdeas ? "\(IdeaStore.latestBatch(of: project).count) \(project.proposalsOutdated ? "· veraltet" : "aktuell")" : "noch keine")
-            }
-            .disabled(!hasIdeas)
-            NavigationLink(value: HomeRoute.shortlist) {
-                stageRow(2, "Engere Auswahl", "\(project.shortlist.count) von \(Project.shortlistLimit)")
-            }
-            NavigationLink(value: HomeRoute.design) {
-                stageRow(3, "Euer Entwurf", project.chosenPlan.map { "„\($0.name)“" } ?? "noch nicht gewählt")
-            }
             if hasIdeas {
-                Button(action: startProposals) {
-                    Label(project.proposalsOutdated ? "Vorschläge neu erstellen" : "Neue Vorschläge erstellen", systemImage: "wand.and.stars")
-                }
+                Button("Vorschläge ansehen", systemImage: "square.stack") { path.append(HomeRoute.proposals(generate: false)) }
             }
-        } header: {
-            Text("Euer Weg zum Entwurf")
-        } footer: {
-            if project.proposalsOutdated && step != .renewProposals {
-                Text("Ihr habt Angaben geändert. Die bisherigen Vorschläge passen nicht mehr dazu. Mit „Vorschläge neu erstellen“ bekommt ihr passende – eure engere Auswahl und euer Entwurf bleiben dabei erhalten.")
+            Button(project.proposalsOutdated ? "Vorschläge neu erstellen" : "Neue Vorschläge erstellen", systemImage: "wand.and.stars",
+                   action: startProposals)
+            Button("Engere Auswahl (\(project.shortlist.count) von \(Project.shortlistLimit))", systemImage: "rectangle.split.3x1") {
+                path.append(HomeRoute.shortlist)
+            }
+            Button("Euer Entwurf: Garten, KI, PDF", systemImage: "house") { path.append(HomeRoute.design) }
+            if hasRooms {
+                Button("Räume grob anordnen (Skizze)", systemImage: "square.grid.3x3") { showSketchStep = true }
             }
         }
+        Section {
+            Button("Erweitert", systemImage: "slider.horizontal.3") { path.append(HomeRoute.advanced) }
+        }
+        Section(versionLabel) {}
     }
 
-    private func stageRow(_ number: Int, _ title: String, _ detail: String) -> some View {
-        HStack(spacing: 12) {
-            Text("\(number)")
-                .font(.subheadline.bold())
-                .frame(width: 26, height: 26)
-                .foregroundStyle(Theme.onInk)
-                .background(Theme.ink, in: Circle())
-                .accessibilityHidden(true)
-            Text(title)
-            Spacer()
-            Text(detail).foregroundStyle(.secondary).lineLimit(1)
+    // MARK: Start ohne Grundriss
+
+    /// Startseite, solange es noch keinen Grundriss gibt: die vier Schritte und der nächste Schritt.
+    private var startScreen: some View {
+        let step = project.nextStep
+        return VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Menu { menuItems } label: {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Menü")
+            }
+            .padding(.horizontal, 12)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ScreenTitle(title: project.name.isBlank ? "Mein Haus" : project.name,
+                                subtitle: hasIdeas ? "Eure Vorschläge sind da. Nehmt bis zu drei in die engere Auswahl und wählt euren Entwurf."
+                                                   : "Vier Schritte bis zum ersten Grundriss. Tippt einen an, um ihn zu ändern.")
+                    VStack(spacing: 0) {
+                        ForEach(FlowStep.allCases) { flowStep in
+                            Button { openStep = flowStep } label: {
+                                HStack(spacing: 12) {
+                                    Text("\(flowStep.rawValue)")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundStyle(Theme.onInk)
+                                        .frame(width: 26, height: 26)
+                                        .background(Theme.ink, in: Circle())
+                                        .accessibilityHidden(true)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(flowStep.title).font(.system(size: 15, weight: .semibold))
+                                        Text(flowStep.summary(project: project)).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
+                                }
+                                .frame(minHeight: 60)
+                                .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Öffnet diesen Schritt zum Ändern")
+                        }
+                    }
+                    .padding(.top, 14)
+                    if hasIdeas {
+                        VStack(spacing: 10) {
+                            Button("Vorschläge ansehen") { path.append(HomeRoute.proposals(generate: false)) }.buttonStyle(.outline)
+                            Button("Engere Auswahl (\(project.shortlist.count) von \(Project.shortlistLimit))") { path.append(HomeRoute.shortlist) }
+                                .buttonStyle(.outline)
+                        }
+                        .padding(.top, 18)
+                    }
+                    if project.proposalsOutdated && hasIdeas {
+                        HintBox(lead: "Angaben geändert:", text: "Die bisherigen Vorschläge passen nicht mehr dazu. Erstellt neue, eure engere Auswahl bleibt erhalten.")
+                            .boxed()
+                            .padding(.top, 14)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
+            }
+            VStack(spacing: 12) {
+                Button { path.append(HomeRoute.costs) } label: {
+                    CostSummaryBar(total: flowCost(project), note: "Details")
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Öffnet die Kostenübersicht")
+                Button { perform(step) } label: {
+                    Text(step == .createProposals ? "Grundriss generieren" : step.title)
+                }
+                .buttonStyle(.primary)
+                if let hint = proposalsHint(for: step) {
+                    Text(hint).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+            .frame(maxWidth: 640)
         }
-        .accessibilityElement(children: .combine)
+        .foregroundStyle(Theme.ink)
+        .background(Theme.background)
+        .toolbar(.hidden, for: .navigationBar)
     }
 
     private func perform(_ step: NextStep) {
