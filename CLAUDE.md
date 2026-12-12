@@ -77,6 +77,7 @@ Bei jeder sichtbaren Änderung `MARKETING_VERSION` und `CURRENT_PROJECT_VERSION`
 
 - Größere Features: erst Spec in `docs/superpowers/specs/`, dann Plan in `docs/superpowers/plans/`, dann umsetzen.
 - Kleine, abgeschlossene Commits.
+- Wenn sich Befehle, Pfade, Abläufe oder Projektregeln ändern, diese CLAUDE.md im selben Commit mit anpassen. Gibt Henning eine Korrektur, die auch für spätere Sessions gilt, als Regel hier aufnehmen.
 - Commit-Nachrichten auf Deutsch: `Bereich: was sich ändert` (z. B. „Skizze: Hinweise auf der Karte“), darunter bei Bedarf ein kurzer Absatz, was sich für die Nutzer ändert.
 - Texte in der App: Deutsch, schlicht und alltagsnah, keine Fachbegriffe ohne Erklärung.
 
