@@ -36,6 +36,8 @@ struct VariantEditorView: View {
     @State private var notice: String?
     @State private var showGarden = false
     @State private var show3D = false
+    /// Grundriss als 3D-Modell statt als Zeichnung.
+    @State private var in3D = false
     @State private var sharedPlan: SharedFile?
     @State private var hintExpanded = false
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -119,9 +121,15 @@ struct VariantEditorView: View {
                     }
                 }
                 .onChange(of: geo.size) { _, new in viewport = new }
+                // Die Zeichnung bleibt darunter liegen: Beim Zurückschalten stehen Ausschnitt und Zoom wie vorher.
+                .overlay {
+                    if in3D {
+                        FloorPlan3DView(project: project, variant: variant, floor: floor, showFurniture: showFurniture)
+                    }
+                }
             }
 
-            if let editor, let selection = editor.selection, mode == .rooms {
+            if let editor, let selection = editor.selection, mode == .rooms, !in3D {
                 SelectionBar(editor: editor, selection: selection,
                              onMore: { openInspector(selection) }, onNotice: show)
             } else {
@@ -142,6 +150,14 @@ struct VariantEditorView: View {
                     .pickerStyle(.segmented)
                     .frame(width: 120)
                 }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Picker("Darstellung", selection: $in3D) {
+                    Text("2D").tag(false)
+                    Text("3D").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 96)
             }
         }
         .navigationDestination(isPresented: $showGarden) {
@@ -180,6 +196,7 @@ struct VariantEditorView: View {
             updateHints()
         }
         .onChange(of: mode) { _, _ in editor?.selection = nil }
+        .onChange(of: in3D) { _, _ in editor?.selection = nil }
         .sheet(item: $editingRoom, onDismiss: { editor?.end() }) { RoomInspector(room: $0) }
         .sheet(item: $editingArea, onDismiss: { editor?.end() }) { OutdoorInspector(area: $0) }
         .onChange(of: roomFingerprint) { _, _ in
@@ -338,6 +355,13 @@ struct VariantEditorView: View {
     /// Leiste über dem Plan: Was wird bearbeitet, mit einer Hilfezeile.
     private var editBar: some View {
         VStack(spacing: 4) {
+            if in3D {
+                Text("So sieht euer Grundriss in 3D aus. Geändert wird in 2D – oben umschalten.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+            } else {
             Picker("Bearbeiten", selection: $mode) {
                 Text("Räume & Garten").tag(PlanEditMode.rooms)
                 Text("Türen & Fenster").tag(PlanEditMode.openings)
@@ -354,6 +378,7 @@ struct VariantEditorView: View {
             } else {
                 Button("So geht’s", systemImage: "questionmark.circle") { hintExpanded = true }
                     .font(.caption)
+            }
             }
         }
         .padding(.horizontal)
@@ -390,7 +415,7 @@ struct VariantEditorView: View {
                     editor?.begin()
                     showAI = true
                 }
-                Button("In 3D ansehen", systemImage: "cube") { show3D = true }
+                Button("Ganzes Haus mit Dach in 3D", systemImage: "house") { show3D = true }
                     .disabled((variant.rooms ?? []).isEmpty)
                 Button("Als PDF teilen", systemImage: "square.and.arrow.up") {
                     if let url = PlanExport.pdf(project: project, variant: variant) { sharedPlan = SharedFile(url: url) }
