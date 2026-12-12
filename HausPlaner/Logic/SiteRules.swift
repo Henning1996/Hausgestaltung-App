@@ -280,7 +280,7 @@ enum SiteRules {
             }
             return .done(roomCount == 1 ? "1 Raum" : "\(roomCount) Räume")
         case .sketch:
-            guard sketchPlaced > 0 else { return .open("Freiwillig: Räume grob anordnen") }
+            guard sketchPlaced > 0 else { return .open("Freiwillig – zeigt der App, wo welcher Raum liegen soll") }
             return .done("\(sketchPlaced) von \(sketchPlaceable) \(sketchPlaceable == 1 ? "Raum" : "Räumen") gelegt")
         case .budget:
             guard budget.isFinite, budget > 0 else { return .open("Noch kein Budget") }

@@ -35,6 +35,10 @@ struct VariantEditorView: View {
     @State private var renameText = ""
     @State private var notice: String?
     @State private var showGarden = false
+    @State private var show3D = false
+    @State private var sharedPlan: SharedFile?
+    @State private var hintExpanded = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("showFurniture") private var showFurniture = true
 
     /// Rand um das Grundstück im Bild (Punkte).
@@ -45,13 +49,21 @@ struct VariantEditorView: View {
         VStack(spacing: 0) {
             if let bannerReport {
                 let failed = ReportSummary(bannerReport).failed > 0
-                Label(ReportSummary.bannerText(bannerReport),
-                      systemImage: failed ? "xmark.octagon.fill" : "checkmark.seal.fill")
+                // Antippen zeigt, was genau nicht passt.
+                Button { showReport = checkReport != nil } label: {
+                    HStack(spacing: 6) {
+                        Label(ReportSummary.bannerText(bannerReport),
+                              systemImage: failed ? "xmark.octagon.fill" : "checkmark.seal.fill")
+                        Image(systemName: "chevron.right").font(.caption2)
+                    }
                     .font(.footnote.bold())
                     .foregroundStyle(failed ? .red : .green)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                     .background(.bar)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Zeigt die Prüfung")
             }
             OpeningHintBar(lines: OpeningEditing.hintLines(
                 unreachable: plannerHints.unreachable,
@@ -95,7 +107,15 @@ struct VariantEditorView: View {
                     viewport = geo.size
                     if !didFit {
                         didFit = true
-                        showPlot()
+                        // Mit Grundriss gleich nah ans Haus: Auf dem ganzen Grundstück sind die Räume zu klein zum Lesen.
+                        if (variant.rooms ?? []).isEmpty {
+                            showPlot()
+                        } else {
+                            showHouse()
+                            // Beim ersten Erscheinen ist das Bild noch nicht in der neuen Größe ausgelegt;
+                            // danach noch einmal mittig auf das Haus rollen.
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { showHouse() }
+                        }
                     }
                 }
                 .onChange(of: geo.size) { _, new in viewport = new }
@@ -112,18 +132,28 @@ struct VariantEditorView: View {
         .navigationTitle(variant.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Geschoss", selection: $floor) {
-                    Text("EG").tag(0)
-                    Text("OG").tag(1)
+            // Ein Haus auf einer Ebene braucht keinen Umschalter fürs Obergeschoss.
+            if hasUpperStorey {
+                ToolbarItem(placement: .principal) {
+                    Picker("Geschoss", selection: $floor) {
+                        Text("EG").tag(0)
+                        Text("OG").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 120)
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 120)
             }
         }
         .navigationDestination(isPresented: $showGarden) {
             GardenConceptsView(project: project, variant: variant)
         }
+        .navigationDestination(isPresented: $show3D) {
+            House3DView(project: project, variant: variant)
+        }
+        .sheet(item: $sharedPlan) { ShareSheet(url: $0.url) }
+        // Mit sehr großer Schrift bliebe vom Plan kaum etwas übrig: Die Leisten wachsen nur bis zu einer festen Größe,
+        // der Plan selbst lässt sich mit zwei Fingern beliebig vergrößern.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .alert("Entwurf umbenennen", isPresented: $askRename) {
             TextField("Name", text: $renameText)
             Button("Sichern") {
@@ -313,12 +343,18 @@ struct VariantEditorView: View {
                 Text("Türen & Fenster").tag(PlanEditMode.openings)
             }
             .pickerStyle(.segmented)
-            Text(mode == .rooms
-                 ? "Wand ziehen ändert die Größe. Raum gedrückt halten und ziehen tauscht. Antippen zeigt mehr."
-                 : "Wand antippen für eine neue Tür oder ein neues Fenster.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+            // Bei großer Schrift nimmt die Hilfe dem Plan zu viel Platz weg: dann erst auf Antippen.
+            if typeSize < .xLarge || hintExpanded {
+                Text(mode == .rooms
+                     ? "Wand ziehen ändert die Größe. Raum gedrückt halten und ziehen tauscht. Antippen zeigt mehr."
+                     : "Wand antippen für eine neue Tür oder ein neues Fenster.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            } else {
+                Button("So geht’s", systemImage: "questionmark.circle") { hintExpanded = true }
+                    .font(.caption)
+            }
         }
         .padding(.horizontal)
         .padding(.vertical, 6)
@@ -354,6 +390,12 @@ struct VariantEditorView: View {
                     editor?.begin()
                     showAI = true
                 }
+                Button("In 3D ansehen", systemImage: "cube") { show3D = true }
+                    .disabled((variant.rooms ?? []).isEmpty)
+                Button("Als PDF teilen", systemImage: "square.and.arrow.up") {
+                    if let url = PlanExport.pdf(project: project, variant: variant) { sharedPlan = SharedFile(url: url) }
+                }
+                .disabled((variant.rooms ?? []).isEmpty)
                 Button("Garten neu vorschlagen", systemImage: "leaf") { showGarden = true }
                     .disabled((variant.rooms ?? []).isEmpty)
                 Button("Türen & Fenster neu setzen", systemImage: "door.left.hand.open") {
@@ -380,6 +422,10 @@ struct VariantEditorView: View {
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    private var hasUpperStorey: Bool {
+        project.storeyCount > 1 || floor != 0 || (variant.rooms ?? []).contains { $0.floor != 0 }
     }
 
     private func updateHints() {
@@ -411,8 +457,8 @@ struct VariantEditorView: View {
             checkError = problems.joined(separator: "\n")
             return
         }
-        let plan = PlanMapping.program(for: project)
         let mapped = PlanMapping.layout(for: variant)
+        let plan = PlanMapping.checkProgram(for: project, layout: mapped.layout)
         guard !mapped.layout.rooms.isEmpty else {
             checkTitle = "Prüfung nicht möglich"
             checkError = "Dieser Grundriss ist selbst gezeichnet und kann noch nicht geprüft werden. Geprüft werden Grundrisse, die aus einem Vorschlag entstanden sind."
@@ -496,9 +542,9 @@ private struct SelectionBar: View {
                 if case .room(let room) = selection {
                     Button {
                         if !editor.split(room) {
-                            onNotice(room.isLocked ? "Der Raum ist gesperrt." : "Zum Teilen ist der Raum zu klein.")
+                            onNotice(room.isLocked ? "Der Raum ist gesperrt." : "Zum Aufteilen ist der Raum zu klein.")
                         }
-                    } label: { label("Teilen", "rectangle.split.2x1") }
+                    } label: { label("Aufteilen", "rectangle.split.2x1") }
                 }
                 Button(role: .destructive) { delete() } label: { label("Löschen", "trash") }
                 Button(action: onMore) { label("Mehr", "ellipsis.circle") }
@@ -590,10 +636,39 @@ private struct SelectionBar: View {
 private struct CostBar: View {
     let project: Project
     let variant: Variant
+    @State private var showDetail = false
 
     var body: some View {
         let costs = project.costs(for: variant)
         let state = CostCalculator.state(total: costs.total, budget: project.budgetTotal, bufferPercent: project.bufferPercent)
+        Button { showDetail = true } label: { bar(costs, state) }
+            .buttonStyle(.plain)
+            .accessibilityHint("Zeigt, woraus sich die Kosten zusammensetzen")
+            .sheet(isPresented: $showDetail) {
+                NavigationStack {
+                    List {
+                        Section {
+                            CostLine(project: project, costs: costs, title: "Geschätzt")
+                            ForEach(BudgetCategory.allCases.filter { (costs.byCategory[$0] ?? 0) > 0 }) { category in
+                                LabeledContent(category.label,
+                                               value: "ca. \(PromptBuilder.formatEuro(((costs.byCategory[category] ?? 0) / 1000).rounded() * 1000))")
+                                    .font(.subheadline)
+                            }
+                        } footer: {
+                            Text("Gerechnet für diesen Grundriss. Preise und Budget ändert ihr auf der Startseite unter „Kosten“.")
+                        }
+                    }
+                    .navigationTitle("Kosten dieses Grundrisses")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Fertig") { showDetail = false } }
+                    }
+                }
+                .presentationDetents([.medium, .large])
+            }
+    }
+
+    private func bar(_ costs: CostCalculator.Result, _ state: CostCalculator.BudgetState) -> some View {
         HStack {
             VStack(alignment: .leading) {
                 Text("Wohnfläche \(PromptBuilder.format(costs.livingArea)) m²")
@@ -609,10 +684,12 @@ private struct CostBar: View {
                 Text("von \(PromptBuilder.formatEuro(project.budgetTotal))")
                     .foregroundStyle(.secondary)
             }
+            Image(systemName: "chevron.up").font(.caption2).foregroundStyle(.tertiary)
         }
         .font(.footnote)
         .padding(.horizontal)
         .padding(.vertical, 10)
         .background(.bar)
+        .contentShape(Rectangle())
     }
 }

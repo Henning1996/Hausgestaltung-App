@@ -100,6 +100,18 @@ enum PlanMapping {
             garageSide: project.parking == .none ? nil : project.streetSide.rawValue)
     }
 
+    /// Programm für die Prüfung eines fertigen Grundrisses: Steht der Carport draußen (kein Raum der Art
+    /// Garage im Grundriss), gehört er nicht zu den Räumen des Hauses und darf dort nicht „fehlen“.
+    static func checkProgram(for project: Project, layout: PlanLayout) -> PlanProgram {
+        var plan = program(for: project)
+        guard project.parking == .carport else { return plan }
+        let garages = Set(plan.rooms.filter { $0.storey == 0 && $0.type == RoomType.garage.rawValue }.map(\.id))
+        guard !garages.isEmpty, !layout.rooms.contains(where: { garages.contains($0.id) }) else { return plan }
+        plan.rooms.removeAll { garages.contains($0.id) }
+        plan.relationships.removeAll { garages.contains($0.from) || garages.contains($0.to) }
+        return plan
+    }
+
     /// Grundfläche der Treppe (2 × 2,5 m) und Wunschgröße des Flurs im Obergeschoss.
     static let stairsArea = 5.0
     static let upperHallwayArea = 7.0

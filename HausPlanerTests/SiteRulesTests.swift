@@ -142,7 +142,7 @@ final class SiteRulesTests: XCTestCase {
     func testStatusSketchOpenWithoutDockedRooms() {
         let status = SiteRules.status(of: .sketch, input: input(), roomCount: 8, groundFloorRoomArea: 50, budget: 1,
                                       sketchPlaced: 0, sketchPlaceable: 8)
-        XCTAssertEqual(status, .open("Freiwillig: Räume grob anordnen"))
+        XCTAssertEqual(status, .open("Freiwillig – zeigt der App, wo welcher Raum liegen soll"))
     }
 
     func testStatusSketchDoneCountsDockedRooms() {

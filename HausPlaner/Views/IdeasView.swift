@@ -25,15 +25,9 @@ struct IdeasView: View {
         Group {
             switch model.state {
             case .loading:
-                VStack(spacing: 14) {
-                    ProgressView()
-                    Text("Vorschläge werden entworfen …").foregroundStyle(.secondary)
-                    Text("Das dauert zwei bis drei Minuten. Ihr könnt das iPhone solange sperren.").font(.caption).foregroundStyle(.tertiary)
-                    Button("Abbrechen") {
-                        task?.cancel()
-                        model.cancel()
-                    }
-                    .buttonStyle(.bordered)
+                IdeasLoadingView {
+                    task?.cancel()
+                    model.cancel()
                 }
             case .failed(let message):
                 notice(symbol: "wifi.exclamationmark", title: "Das hat nicht geklappt", message: message,
@@ -54,12 +48,14 @@ struct IdeasView: View {
         .navigationTitle("Vorschläge")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Toggle(isOn: $showFurniture) { Label("Möbel", systemImage: "sofa") }
-                    .toggleStyle(.button)
-                    .accessibilityHint("Möbel in der Vorschau ein- oder ausblenden")
-                Button("Neue Vorschläge", systemImage: "arrow.clockwise", action: generate)
-                    .disabled(model.state == .loading)
+            // Während des Wartens gibt es nichts zu schalten.
+            if model.state != .loading {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Toggle(isOn: $showFurniture) { Label("Möbel", systemImage: "sofa") }
+                        .toggleStyle(.button)
+                        .accessibilityHint("Möbel in der Vorschau ein- oder ausblenden")
+                    Button("Neue Vorschläge", systemImage: "arrow.clockwise", action: generate)
+                }
             }
         }
         .task {
@@ -110,6 +106,27 @@ struct IdeasView: View {
 
     private var pager: some View {
         VStack(spacing: 0) {
+            if latest.count > 1 {
+                // Die Punkte der Seitenanzeige sind auf Weiß kaum zu sehen – deshalb in Worten, mit Pfeilen.
+                HStack {
+                    Button { withAnimation { page = max(0, page - 1) } } label: {
+                        Image(systemName: "chevron.left").frame(width: 44, height: 36)
+                    }
+                    .disabled(page == 0)
+                    .accessibilityLabel("Vorheriger Vorschlag")
+                    Spacer()
+                    Text("Vorschlag \(min(page, latest.count - 1) + 1) von \(latest.count)")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Button { withAnimation { page = min(latest.count - 1, page + 1) } } label: {
+                        Image(systemName: "chevron.right").frame(width: 44, height: 36)
+                    }
+                    .disabled(page >= latest.count - 1)
+                    .accessibilityLabel("Nächster Vorschlag")
+                }
+                .padding(.horizontal, 8)
+                .background(.bar)
+            }
             TabView(selection: $page) {
                 ForEach(Array(latest.enumerated()), id: \.element.persistentModelID) { index, idea in
                     ScrollView {
@@ -119,7 +136,7 @@ struct IdeasView: View {
                     .tag(index)
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: .always))
+            .tabViewStyle(.page(indexDisplayMode: .never))
             VStack(spacing: 6) {
                 if showAIUsage, let usage = model.usage {
                     Text(usage.displayText).font(.footnote).foregroundStyle(.secondary)
@@ -173,5 +190,45 @@ struct IdeaDetailView: View {
         .navigationTitle("Vorschlag")
         .navigationBarTitleDisplayMode(.inline)
         .adoptIdea($adoptRequest, project: project, onAdopted: onAdopted)
+    }
+}
+
+/// Wartebildschirm der Vorschläge: zeigt, was gerade passiert und wie lange es schon dauert –
+/// zwei bis drei Minuten ohne Rückmeldung wirken sonst wie ein Hänger.
+private struct IdeasLoadingView: View {
+    let onCancel: () -> Void
+    @State private var start = Date()
+
+    private static let stages: [(from: TimeInterval, text: String)] = [
+        (0, "Eure Wünsche werden gelesen …"),
+        (20, "Die KI überlegt sich verschiedene Aufteilungen …"),
+        (70, "Die Grundrisse werden maßgenau gezeichnet …"),
+        (130, "Garten, Kosten und Wünsche werden geprüft …"),
+        (200, "Gleich fertig – die letzten Vorschläge kommen …"),
+    ]
+
+    var body: some View {
+        TimelineView(.periodic(from: start, by: 1)) { timeline in
+            let elapsed = max(0, timeline.date.timeIntervalSince(start))
+            let stage = Self.stages.last { elapsed >= $0.from }?.text ?? Self.stages[0].text
+            VStack(spacing: 16) {
+                ProgressView(value: min(elapsed / 180, 0.97))
+                    .frame(maxWidth: 240)
+                Text("Vorschläge werden entworfen").font(.title3.bold())
+                Text(stage).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .animation(.default, value: stage)
+                Text("\(Self.clock(elapsed)) · dauert meist zwei bis drei Minuten")
+                    .font(.footnote).monospacedDigit().foregroundStyle(.tertiary)
+                Text("Bitte bleibt auf dieser Seite – wer zurückgeht, bricht ab. Das iPhone dürft ihr sperren.")
+                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button("Abbrechen", action: onCancel).buttonStyle(.bordered)
+            }
+            .padding(28)
+        }
+    }
+
+    private static func clock(_ seconds: TimeInterval) -> String {
+        let s = Int(seconds)
+        return String(format: "%d:%02d", s / 60, s % 60)
     }
 }

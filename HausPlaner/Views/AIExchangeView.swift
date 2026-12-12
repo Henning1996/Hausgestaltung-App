@@ -20,7 +20,16 @@ struct AIExchangeView: View {
     @State private var asNewVariant = true
     @State private var provider: AIProviderChoice = .standard
     @State private var isGenerating = false
-    @State private var serverError: String?
+    @State private var failure: AIFailure?
+    @State private var triedProviders: Set<AIProviderChoice> = []
+
+    /// Vorschläge zum Antippen: Viele wissen nicht, was sie der KI schreiben können.
+    private static let examples = ["Günstiger machen", "Küche größer", "Fenster ins Bad", "Wohnen zur Terrasse", "Ein Zimmer mehr"]
+
+    /// Die nächste KI, die noch nicht versucht wurde.
+    private var nextProvider: AIProviderChoice? {
+        AIProviderChoice.allCases.first { $0 != .standard && $0 != provider && !triedProviders.contains($0) }
+    }
     private let server = AIServerConfig.current.map { AIServerClient(config: $0) }
 
     private var prompt: String {
@@ -33,41 +42,76 @@ struct AIExchangeView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("z. B. Erster Entwurf, oder: Küche 2 m breiter, Carport an die Nordseite",
+                    TextField("z. B. Küche 2 m breiter, oder: Bad mit Fenster",
                               text: $instruction, axis: .vertical)
                         .lineLimit(2...6)
-                    Toggle("Aktuellen Plan mitschicken", isOn: $includeCurrentPlan)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Self.examples, id: \.self) { example in
+                                Button(example) {
+                                    instruction = instruction.isBlank ? example : "\(instruction), \(example.lowercased())"
+                                }
+                                .buttonStyle(.bordered)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.small)
+                            }
+                        }
+                    }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 0))
+                    Toggle("Vom jetzigen Grundriss ausgehen", isOn: $includeCurrentPlan)
                 } header: {
-                    Text("Was soll die KI tun?")
+                    Text("Was soll sich ändern?")
                 } footer: {
-                    Text("Eure Wünsche, das Grundstück und das Budget gehen automatisch mit.")
+                    Text("Schreibt es so, wie ihr es einem Architekten sagen würdet. Eure Wünsche, das Grundstück und das Budget gehen automatisch mit.")
                 }
 
                 Section {
+                    Toggle("Als neuen Grundriss speichern", isOn: $asNewVariant)
                     Picker("KI", selection: $provider) {
                         ForEach(AIProviderChoice.allCases) { Text($0.label).tag($0) }
                     }
-                    .pickerStyle(.segmented)
-                    Toggle("Als neuen Grundriss speichern", isOn: $asNewVariant)
+                    .pickerStyle(.menu)
                     Button(action: generate) {
                         HStack {
-                            Label(isGenerating ? "KI plant …" : "Grundriss erstellen", systemImage: "sparkles")
+                            Label(isGenerating ? "KI plant … (ein bis drei Minuten)" : "Änderung erstellen", systemImage: "sparkles")
+                                .font(.headline)
                             if isGenerating {
                                 Spacer()
                                 ProgressView()
                             }
                         }
                     }
-                    .disabled(isGenerating || server == nil)
+                    .disabled(isGenerating || server == nil || instruction.isBlank)
+                    if let failure {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label(failure.text, systemImage: "exclamationmark.triangle.fill")
+                                .font(.subheadline).foregroundStyle(.red)
+                            if failure.otherProviderHelps, let next = nextProvider {
+                                Button("Mit \(next.label) versuchen") {
+                                    provider = next
+                                    generate()
+                                }
+                                .buttonStyle(.borderedProminent)
+                            }
+                            if let detail = failure.detail {
+                                DisclosureGroup("Technische Details") {
+                                    Text(detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                                }
+                                .font(.caption)
+                            }
+                        }
+                    }
                 } header: {
                     Text("Erstellen")
                 } footer: {
-                    if let serverError {
-                        Text(serverError).foregroundStyle(.red)
-                    } else if server == nil {
+                    if server == nil {
                         Text(AIServerError.notConfigured.localizedDescription)
+                    } else if instruction.isBlank {
+                        Text("Schreibt oben zuerst, was sich ändern soll.")
+                    } else if asNewVariant {
+                        Text("Euer jetziger Grundriss bleibt erhalten; das Ergebnis kommt als weiterer Grundriss dazu. Die App bitte so lange geöffnet lassen.")
                     } else {
-                        Text("Dauert meist ein bis drei Minuten. Die App bitte so lange geöffnet lassen.")
+                        Text("Das Ergebnis ersetzt den jetzigen Grundriss. Die App bitte so lange geöffnet lassen.")
                     }
                 }
 
@@ -120,7 +164,8 @@ struct AIExchangeView: View {
 
     private func generate() {
         guard let server else { return }
-        serverError = nil
+        failure = nil
+        triedProviders.insert(provider)
         isGenerating = true
         let prompt = prompt
         Task {
@@ -130,7 +175,7 @@ struct AIExchangeView: View {
                 let plan = try FloorPlanImporter.parse(result.text)
                 adopt(plan)
             } catch {
-                serverError = error.localizedDescription
+                failure = AIFailure(error)
             }
         }
     }

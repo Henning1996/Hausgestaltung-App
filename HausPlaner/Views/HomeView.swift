@@ -37,11 +37,6 @@ struct HomeView: View {
     private var hasRooms: Bool { !(project.programRooms ?? []).isEmpty }
     private var hasIdeas: Bool { !(project.ideas ?? []).isEmpty }
 
-    /// Kosten des gewählten Entwurfs; ohne Entwurf aus der gewünschten Wohnfläche.
-    private var homeCosts: CostCalculator.Result {
-        if let plan = project.chosenPlan { return project.costs(for: plan) }
-        return project.estimate(roomAreas: [max(0, project.targetLivingArea)])
-    }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -54,7 +49,7 @@ struct HomeView: View {
                 designSection
                 Section {
                     NavigationLink(value: HomeRoute.costs) {
-                        CostLine(project: project, costs: homeCosts, title: "Geschätzt")
+                        CostLine(project: project, costs: project.costBasis.costs, title: project.costBasis.title)
                     }
                 } header: {
                     Text("Kosten")
@@ -120,6 +115,8 @@ struct HomeView: View {
             Button("Skizze öffnen") { showSketch = true }
             Button("Ohne Skizze erstellen") { launchProposals() }
             Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("Freiwillig: In der Skizze schiebt ihr die Räume grob dorthin, wo ihr sie haben wollt. Ohne Skizze verteilt die App sie selbst.")
         }
         .sheet(isPresented: $showSketchStep) { StepSheet(step: .sketch, project: project) }
         .sheet(isPresented: $showSketch, onDismiss: {
@@ -153,6 +150,17 @@ struct HomeView: View {
                         .frame(height: 220)
                         .frame(maxWidth: .infinity)
                     Text("„\(shown.name)“").font(.headline)
+                    if project.proposalsOutdated {
+                        // Oben beim Bild, nicht nur klein unter der Liste: Der Entwurf stammt aus alten Angaben.
+                        Label {
+                            Text((project.programGap(to: shown).map { "\($0) " } ?? "")
+                                 + "Ihr habt Angaben geändert – dieser Entwurf stammt noch aus den alten.")
+                                .foregroundStyle(.secondary)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
+                        .font(.footnote)
+                    }
                 }
                 .accessibilityElement(children: .combine)
             } else {
@@ -192,7 +200,7 @@ struct HomeView: View {
         }
         Section {
             NavigationLink(value: HomeRoute.proposals(generate: false)) {
-                stageRow(1, "Vorschläge", hasIdeas ? "\(IdeaStore.latestBatch(of: project).count) aktuell" : "noch keine")
+                stageRow(1, "Vorschläge", hasIdeas ? "\(IdeaStore.latestBatch(of: project).count) \(project.proposalsOutdated ? "· veraltet" : "aktuell")" : "noch keine")
             }
             .disabled(!hasIdeas)
             NavigationLink(value: HomeRoute.shortlist) {
@@ -210,7 +218,7 @@ struct HomeView: View {
             Text("Euer Weg zum Entwurf")
         } footer: {
             if project.proposalsOutdated && step != .renewProposals {
-                Text("Ihr habt Angaben geändert. Die bisherigen Vorschläge passen nicht mehr dazu – eure Auswahl bleibt unverändert.")
+                Text("Ihr habt Angaben geändert. Die bisherigen Vorschläge passen nicht mehr dazu. Mit „Vorschläge neu erstellen“ bekommt ihr passende – eure engere Auswahl und euer Entwurf bleiben dabei erhalten.")
             }
         }
     }

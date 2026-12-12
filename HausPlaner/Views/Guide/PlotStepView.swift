@@ -27,8 +27,10 @@ struct PlotStepView: View {
                        explanation: "Ungefähre Maße reichen für den Anfang. Habt ihr einen Plan vom Baugebiet, kann die App die Maße daraus vorschlagen.")
             readSection
             Section {
-                LabeledNumberField(title: "Breite (m)", value: $project.plotWidth)
-                LabeledNumberField(title: "Tiefe (m)", value: $project.plotDepth)
+                LabeledNumberField(title: "Breite (m)", value: $project.plotWidth, range: Project.plotSideRange)
+                LabeledNumberField(title: "Tiefe (m)", value: $project.plotDepth, range: Project.plotSideRange)
+            } footer: {
+                Text("Die Breite liegt in der Zeichnung waagerecht, die Tiefe senkrecht.")
             }
             Section {
                 SiteSketch(project: project, showHouse: false, interaction: .pickStreetSide, height: 280)
@@ -71,6 +73,16 @@ struct PlotStepView: View {
                 Text("Freiwillig. Die Zeichnung hier zeigt euer Grundstück immer sauber mit Maßen; das Foto kann später unter euren Grundrissen liegen.")
             }
         }
+        // Neue Maße: Ein Haus, das dadurch im Grenzabstand oder außerhalb steht, rückt wieder an einen erlaubten Platz.
+        .onChange(of: project.plotWidth) { _, _ in
+            project.keepHouseOnPlot()
+            project.markProposalsOutdated()
+        }
+        .onChange(of: project.plotDepth) { _, _ in
+            project.keepHouseOnPlot()
+            project.markProposalsOutdated()
+        }
+        .onChange(of: project.streetSide) { _, _ in project.markProposalsOutdated() }
         .onChange(of: photoItem) { _, item in
             Task {
                 if let data = try? await item?.loadTransferable(type: Data.self) {

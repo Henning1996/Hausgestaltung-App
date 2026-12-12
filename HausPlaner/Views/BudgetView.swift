@@ -8,9 +8,10 @@ struct BudgetView: View {
 
     var body: some View {
         Form {
+            breakdownSection
             Section("Rahmen") {
-                LabeledNumberField(title: "Gesamtbudget (€)", value: $project.budgetTotal)
-                LabeledNumberField(title: "Puffer (%)", value: $project.bufferPercent)
+                LabeledNumberField(title: "Gesamtbudget (€)", value: $project.budgetTotal, range: 0...20_000_000)
+                LabeledNumberField(title: "Puffer (%)", value: $project.bufferPercent, range: 0...50)
             }
 
             Section {
@@ -86,6 +87,32 @@ struct BudgetView: View {
         .navigationTitle("Kosten im Detail")
         .navigationBarTitleDisplayMode(.inline)
     }
+
+    /// Woraus die Schätzung besteht: zuerst die Zahlen, danach die Stellschrauben.
+    @ViewBuilder private var breakdownSection: some View {
+        let basis = project.costBasis
+        let costs = basis.costs
+        Section {
+            CostLine(project: project, costs: costs, title: "Geschätzt")
+            ForEach(BudgetCategory.allCases.filter { (costs.byCategory[$0] ?? 0) > 0 }) { category in
+                LabeledContent(category.label, value: "ca. \(PromptBuilder.formatEuro(Self.rounded(costs.byCategory[category] ?? 0)))")
+                    .font(.subheadline)
+            }
+            if project.budgetTotal > 0 {
+                let rest = project.budgetTotal - costs.high
+                LabeledContent(rest >= 0 ? "Bleibt mindestens übrig" : "Fehlt im ungünstigen Fall",
+                               value: PromptBuilder.formatEuro(abs(rest)))
+                    .font(.subheadline)
+                    .foregroundStyle(rest >= 0 ? Color.primary : Color.red)
+            }
+        } header: {
+            Text("So setzt sich die Schätzung zusammen")
+        } footer: {
+            Text("\(basis.note) Die Spanne reicht von 10 % darunter bis 15 % darüber, weil in dieser frühen Phase noch vieles offen ist.")
+        }
+    }
+
+    private static func rounded(_ value: Double) -> Double { (value / 1000).rounded() * 1000 }
 }
 
 private struct VariantCost: Identifiable {

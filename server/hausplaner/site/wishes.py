@@ -203,7 +203,9 @@ def check_wishes(
                 if garage is None and brief is not None and carport_outside(brief):
                     if carport is not None:
                         return True, ""
-                    return False, "Hinter der Einfahrt ist kein Platz für den Carport (Haus oder Grundstücksrand im Weg)."
+                    return False, ("Hinter der Einfahrt ist kein Platz für den Carport (Haus oder Grundstücksrand im Weg). "
+                                   "Abhilfe: unter „Eure Angaben → Euer Grundstück“ das Haus oder die Einfahrt verschieben "
+                                   "und die Vorschläge neu erstellen.")
                 if garage is None or brief is None:
                     return None, ""
                 if brief.street_side not in exterior(garage):

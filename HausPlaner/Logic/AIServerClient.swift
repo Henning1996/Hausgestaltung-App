@@ -67,6 +67,29 @@ enum AIServerError: LocalizedError, Equatable {
     }
 }
 
+/// Fehlertext für Bauherren: Betreiber-Hinweise des Servers (SSH-Befehle) gehören nicht in die Hauptzeile.
+struct AIFailure: Equatable {
+    var text: String
+    /// Technischer Originaltext, nur zum Aufklappen; `nil`, wenn der Text schon verständlich ist.
+    var detail: String?
+    /// Hilft es, eine andere KI zu wählen?
+    var otherProviderHelps = false
+
+    init(_ error: Error) {
+        let message = error.localizedDescription
+        if message.contains("Login auf dem Server") {
+            text = "Diese KI ist auf dem Server gerade nicht angemeldet. Versucht es mit einer anderen KI – oder später noch einmal."
+            detail = message
+            otherProviderHelps = true
+        } else if message.localizedCaseInsensitiveContains("limit") || message.localizedCaseInsensitiveContains("Kontingent") {
+            text = message
+            otherProviderHelps = true
+        } else {
+            text = message
+        }
+    }
+}
+
 struct AIServerClient {
     var config: AIServerConfig
     var session: URLSession = .shared

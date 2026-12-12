@@ -66,16 +66,47 @@ struct ReportSummary: Equatable {
         switch status {
         case .fail: "Passt nicht"
         case .warning: "Hinweise"
-        case .notChecked: "Noch nicht geprüft"
+        case .notChecked: "Nicht geprüft"
         case .pass: "In Ordnung"
         }
     }
 
     static func grouped(_ report: PlanReport) -> [(status: PlanCheckStatus, results: [PlanCheckResult])] {
         order.compactMap { status in
-            let items = report.results.filter { $0.status == status }
+            let items = readable(report.results.filter { $0.status == status })
             return items.isEmpty ? nil : (status, items)
         }
+    }
+
+    /// Was die App noch nicht selbst prüft, in Alltagssprache; `nil` für unbekannte Regeln.
+    static func uncheckedTopic(ruleId: String) -> String? {
+        switch ruleId {
+        case "access.doors": "ob jeder Raum über eine Tür erreichbar ist"
+        case "openings": "Größe und Lage von Türen und Fenstern"
+        case "plot.buildable_area": "die Lage des Hauses auf dem Grundstück (das prüft der Schritt „Wo steht das Haus?“)"
+        case "walls": "Wandstärken und Statik"
+        default: nil
+        }
+    }
+
+    /// Fasst die Platzhalter des Servers („Noch nicht implementiert.“) zu einer verständlichen Zeile zusammen
+    /// und lässt Hinweise weg, die niemandem etwas sagen („Nur ein Geschoss geplant.“).
+    static func readable(_ results: [PlanCheckResult]) -> [PlanCheckResult] {
+        var kept: [PlanCheckResult] = []
+        var topics: [String] = []
+        for result in results {
+            guard result.status == .notChecked else { kept.append(result); continue }
+            if result.message == "Noch nicht implementiert." {
+                if let topic = uncheckedTopic(ruleId: result.ruleId) { topics.append(topic) }
+            } else if result.ruleId != "stairs.aligned" {
+                kept.append(result)
+            }
+        }
+        if !topics.isEmpty {
+            kept.append(PlanCheckResult(ruleId: "unchecked.summary", status: .notChecked, elementIds: [],
+                                        message: "Das prüft die App noch nicht selbst: " + topics.joined(separator: "; ") + ". Bitte mit dem Architekten klären."))
+        }
+        return kept
     }
 }
 

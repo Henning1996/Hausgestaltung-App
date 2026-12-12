@@ -211,16 +211,24 @@ def with_garage_corner(
 # MARK: Auftrag an die KI
 
 
+def wants_pool(brief: OutdoorBrief) -> bool:
+    """Haben die Bauherren einen Pool gewünscht? Die Poolgröße allein ist kein Wunsch (sie hat
+    immer einen Wert)."""
+    return "pool" in " ".join(brief.wishes).lower()
+
+
 def outdoor_prompt(brief: OutdoorBrief, program: RoomProgram) -> str:
     """Zusatz zum Ideen-Auftrag: Die KI plant je Idee den Garten mit."""
     wishes = [" ".join(w.split())[:40] for w in brief.wishes if w.strip()]
+    pool = wants_pool(brief)
     data = {
         "strasse": facing(brief.street_side, program.plot.north_degrees).value,
         "einfahrt": brief.driveway is not None,
         "wuensche": wishes,
         "stil": " ".join(brief.style.split()),
-        "poolM": list(SIZES_M[GardenKind.POOL][brief.pool_size]),
     }
+    if pool:
+        data["poolM"] = list(SIZES_M[GardenKind.POOL][brief.pool_size])
     if brief.sun is not None:
         data["lieblingsSonne"] = brief.sun.value
     carport = carport_rect(brief, program)
@@ -248,14 +256,17 @@ def outdoor_prompt(brief: OutdoorBrief, program: RoomProgram) -> str:
         "\nPlane je Idee den Garten gleich mit, damit Haus und Garten ineinandergreifen "
         "(Gesamtkonzept für das ganze Grundstück):\n"
         + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-        + "\nGartenelemente (kind) mit Größen small/medium/large in Metern; der Pool hat die feste "
-        "Größe poolM:\n"
+        + "\nGartenelemente (kind) mit Größen small/medium/large in Metern"
+        + ("; der Pool hat die feste Größe poolM" if pool else "")
+        + ":\n"
         + json.dumps(sizes, ensure_ascii=False, separators=(",", ":"))
         + "\nErgänze jede Idee um \"outdoor\" und \"hedges\":\n"
         '"outdoor":[{"kind":"terrace","name":"Sonnenterrasse","size":"large","side":"S",'
         '"roomId":"wohnen"}],"hedges":["N"]\n'
         "- Jeder Wunsch aus wuensche kommt in jeder Idee vor; eine Terrasse gehört immer dazu. "
-        "Erfinde keine großen Elemente, die niemand gewünscht hat. Garage und Carport sind keine "
+        "Erfinde keine großen Elemente, die niemand gewünscht hat. "
+        + ("" if pool else "Die Bauherren wollen keinen Pool: Plane und erwähne keinen. ")
+        + "Garage und Carport sind keine "
         "Gartenelemente. " + carport_text + "Eine Garage ist ein Raum des Hauses: Nennt die Lage "
         "einfahrtAmGrundstuecksrand, liegt sie an diesem Ende der Straßenseite (Fassadenwunsch zur "
         "Straße), direkt vor der Einfahrt.\n"
@@ -263,11 +274,13 @@ def outdoor_prompt(brief: OutdoorBrief, program: RoomProgram) -> str:
         "sonst Süden oder Westen). Lege diesen Raum mit einem Fassadenwunsch (facade) an dieselbe "
         "Seite: Haus und Garten müssen zueinander passen. Nebenräume (Hauswirtschaft, Technik, WC) "
         "nach Norden oder zur Straße.\n"
-        "- side ist die Himmelsrichtung, in der das Element vom Haus aus liegt. Pool sonnig und in "
-        "Sichtweite von Terrasse und Wohnbereich, nie nördlich des Hauses; Spielfläche vom Haus aus "
+        "- side ist die Himmelsrichtung, in der das Element vom Haus aus liegt. "
+        + ("Pool sonnig und in Sichtweite von Terrasse und Wohnbereich, nie nördlich des Hauses; "
+           if pool else "")
+        + "Spielfläche vom Haus aus "
         "einsehbar; Gemüsebeet sonnig; Gartenhaus in eine Ecke. Private Flächen nicht zur Straße.\n"
         "- hedges: Grundstücksseiten (Himmelsrichtungen) mit Hecke als Sichtschutz.\n"
-        "- Die Ideen unterscheiden sich auch im Garten (Lage von Terrasse und Pool), und idea "
+        "- Die Ideen unterscheiden sich auch im Garten (etwa in der Lage der Terrasse), und idea "
         "beschreibt in ein bis zwei Sätzen, wie Haus und Garten zusammenspielen."
     )
 
@@ -294,6 +307,9 @@ def parse_outdoor(
     rooms = {r.id for r in program.rooms if r.storey == 0}
     outdoor, hedges = raw if raw is not None else (None, None)
     elements = [e for e in parse_elements(outdoor, rooms) if e.kind not in _HOUSE_KINDS]
+    if not wants_pool(brief):
+        # Ein Pool, den niemand gewünscht hat, kostet Geld und Garten: nie von der KI übernehmen.
+        elements = [e for e in elements if e.kind != GardenKind.POOL]
     if not any(e.kind == GardenKind.TERRACE for e in elements):
         elements = default_elements(program, brief)
     directions = [Direction(h) for h in hedges if h in set(Direction)] if isinstance(hedges, list) else []

@@ -409,7 +409,7 @@ final class SketchStorageTests: XCTestCase {
     func testProjectStatusCountsDockedRoomsOnGroundFloor() throws {
         let context = try makeContext()
         let project = makeProject(context, rooms: [("diele", .hallway, 10, 0), ("wohnen", .living, 20, 0), ("kueche", .kitchen, 12, 0), ("schlafen", .bedroom, 14, 1)])
-        XCTAssertEqual(project.status(of: .sketch), .open("Freiwillig: Räume grob anordnen"))
+        XCTAssertEqual(project.status(of: .sketch), .open("Freiwillig – zeigt der App, wo welcher Raum liegen soll"))
         project.sketch = Sketch(docks: [SketchDock(roomID: "wohnen", parentID: "diele", side: .right)])
         XCTAssertEqual(project.status(of: .sketch), .done("1 von 2 Räumen gelegt"))
     }

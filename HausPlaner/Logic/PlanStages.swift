@@ -23,7 +23,7 @@ enum NextStep: Equatable {
     var title: String {
         switch self {
         case .answerQuestions: "Fragen beantworten"
-        case .createProposals: "Entwürfe erstellen"
+        case .createProposals: "Vorschläge erstellen"
         case .renewProposals: "Vorschläge neu erstellen"
         case .pickFavourites: "Vorschläge ansehen"
         case .compareAndChoose: "Engere Auswahl ansehen"
@@ -33,8 +33,8 @@ enum NextStep: Equatable {
 
     var hint: String {
         switch self {
-        case .answerQuestions: "Aus euren Antworten entstehen die Entwürfe für Haus und Garten."
-        case .createProposals: "Aus euren Angaben entstehen mehrere Entwürfe für Haus und Garten."
+        case .answerQuestions: "Aus euren Antworten entstehen die Vorschläge für Haus und Garten."
+        case .createProposals: "Aus euren Angaben entstehen mehrere Vorschläge für Haus und Garten. Das dauert zwei bis drei Minuten."
         case .renewProposals: "Ihr habt Angaben geändert – die bisherigen Vorschläge passen nicht mehr dazu."
         case .pickFavourites: "Nehmt bis zu drei Vorschläge in die engere Auswahl."
         case .compareAndChoose: "Passt die Entwürfe an, vergleicht sie und wählt euren."
@@ -141,6 +141,11 @@ extension Project {
     func sourceIdea(of variant: Variant) -> IdeaRecord? {
         guard !variant.sourceKey.isEmpty else { return nil }
         return (ideas ?? []).first { $0.sourceKey == variant.sourceKey }
+    }
+
+    /// Grundstück oder Bauregeln haben sich geändert: Vorhandene Vorschläge passen nicht mehr sicher dazu.
+    func markProposalsOutdated() {
+        if !(ideas ?? []).isEmpty { proposalsOutdated = true }
     }
 
     /// Der nächste sinnvolle Schritt.

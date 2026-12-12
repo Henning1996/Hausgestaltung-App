@@ -14,6 +14,8 @@ struct InterviewView: View {
     @State private var showWelcome = false
     /// Passte die Raumliste beim Öffnen zu den Antworten? Dann darf sie still mitwandern.
     @State private var followsAnswers = true
+    /// Solange der Ziffernblock offen ist, verschwinden „Zurück“ und „Weiter“ – sonst verdecken sie die Felder.
+    @State private var keyboardVisible = false
 
     private var screens: [InterviewScreen] {
         if let only { return Interview.screens(of: only, project: project) }
@@ -29,7 +31,9 @@ struct InterviewView: View {
                     content(screen)
                         .id(screen)
                         .safeAreaInset(edge: .top, spacing: 0) { progress(screen) }
-                        .safeAreaInset(edge: .bottom, spacing: 0) { buttons(screen) }
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            if !keyboardVisible { buttons(screen) }
+                        }
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -41,6 +45,8 @@ struct InterviewView: View {
             }
         }
         .onAppear(perform: start)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
     }
 
     private func start() {
@@ -60,11 +66,13 @@ struct InterviewView: View {
     @ViewBuilder
     private func content(_ screen: InterviewScreen) -> some View {
         switch screen {
+        case .step(.placement):
+            PlacementStepView(project: project, showParking: false)
         case .step(let step):
             stepView(step, project: project)
         case .question(let id):
             if let question = Interview.question(id) {
-                QuestionScreen(project: project, question: question)
+                QuestionScreen(project: project, question: question) { advance(from: screen) }
             }
         case .budget:
             BudgetStepView(project: project)
@@ -123,15 +131,18 @@ struct InterviewView: View {
         return HStack(spacing: 12) {
             if index > 0 {
                 Button { go(to: screens[index - 1]) } label: {
-                    Text("Zurück").frame(maxWidth: .infinity)
+                    // Mindestbreite statt fester Breite: Bei großer Schrift darf der Knopf wachsen, statt das Wort zu brechen.
+                    Text("Zurück").lineLimit(1).fixedSize().frame(minWidth: 84)
                 }
                 .buttonStyle(.bordered)
             }
             Button {
                 if isLast { close(startProposals: only == nil) } else { go(to: screens[index + 1]) }
             } label: {
-                Text(isLast ? (only == nil ? "Entwürfe erstellen" : "Fertig") : "Weiter")
+                Text(isLast ? (only == nil ? "Vorschläge erstellen" : "Fertig") : "Weiter")
                     .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
@@ -149,8 +160,15 @@ struct InterviewView: View {
         return !project.interviewChoice(id).isEmpty
     }
 
+    /// Nach einer Einfachauswahl geht es von selbst weiter – außer die Frage wurde inzwischen verlassen.
+    private func advance(from current: InterviewScreen) {
+        guard screen == current, let index = screens.firstIndex(of: current), index < screens.count - 1 else { return }
+        withAnimation(.easeInOut(duration: 0.2)) { go(to: screens[index + 1]) }
+    }
+
     private func go(to next: InterviewScreen) {
-        if next == .summary { syncRooms() }
+        // Budget und Zusammenfassung rechnen mit der Raumliste aus den Antworten, nicht mit dem Startwert.
+        if next == .summary || next == .budget { syncRooms() }
         screen = next
         if only == nil { project.interviewPosition = next.id }
     }
@@ -173,6 +191,8 @@ struct InterviewView: View {
 private struct QuestionScreen: View {
     @Bindable var project: Project
     let question: InterviewQuestion
+    /// Eine Antwort wurde gewählt (nur bei Fragen mit genau einer Antwort): weiter zur nächsten Frage.
+    var onPicked: () -> Void = {}
 
     @State private var showNote = false
     @State private var note = ""
@@ -187,6 +207,8 @@ private struct QuestionScreen: View {
                     .accessibilityAddTraits(.isHeader)
                 if question.multi {
                     Text("Mehrere Antworten möglich – oder keine.").font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    Text("Tippt eine Antwort an – es geht von selbst weiter.").font(.subheadline).foregroundStyle(.secondary)
                 }
                 VStack(spacing: 10) {
                     ForEach(question.options) { option in
@@ -253,6 +275,12 @@ private struct QuestionScreen: View {
             project.setInterviewChoice(question.id, values)
         } else {
             project.setInterviewChoice(question.id, [id])
+            // Wer gerade eine Notiz schreibt, bleibt auf der Frage.
+            guard !showNote else { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
+                onPicked()
+            }
         }
     }
 }
@@ -304,7 +332,8 @@ private struct RecapScreen: View {
         case .loading:
             HStack(spacing: 10) {
                 ProgressView()
-                Text("Ich überlege, was ich euch dazu raten würde …").font(.subheadline).foregroundStyle(.secondary)
+                Text("Ich überlege, was ich euch dazu raten würde … Das dauert einen Moment; ihr könnt auch gleich weitergehen.")
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
         case .unavailable:

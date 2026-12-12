@@ -372,6 +372,7 @@ enum Interview {
             lines.append(baths.count == 1 ? "Ein Bad und ein Gäste-WC" : "\(baths.count) Bäder und ein Gäste-WC")
             if let guest = room("Gästezimmer") { lines.append("Gästezimmer mit \(size(guest))") }
             else if one("gaeste", choices) == "manchmal" { lines.append("Kein eigenes Gästezimmer – Besuch schläft auf dem Schlafsofa") }
+            if one("alter", choices) == "ja" { lines.append("Schlafen und Bad im Erdgeschoss – auch im Alter ohne Treppe erreichbar") }
             if (choices["tiere"] ?? []).contains("hund") { lines.append("Zugang von draußen in die Hauswirtschaft, für nasse Pfoten") }
         case .daily:
             if let office = room("Arbeiten") { lines.append("Arbeitszimmer mit \(size(office)) im Erdgeschoss, nahe am Eingang") }

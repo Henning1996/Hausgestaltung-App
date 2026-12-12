@@ -250,3 +250,14 @@ def test_prompt_names_garden_sides_only_for_a_fixed_house():
     assert '"gartenSeiten":["N"]' in outdoor_prompt(BRIEF, program())
     free = outdoor_prompt(BRIEF.model_copy(update={"free_placement": True}), program())
     assert "gartenSeiten" not in free
+
+
+def test_no_pool_unless_wished():
+    """Usability-Test: Ohne Pool-Wunsch tauchte in jedem Vorschlag ein Pool auf."""
+    brief = BRIEF.model_copy(update={"wishes": ["Terrasse", "Gemüsebeet"]})
+    text = outdoor_prompt(brief, program())
+    assert "poolM" not in text and "keinen Pool" in text
+    raw = ([{"kind": "terrace", "side": "S", "roomId": "wohnen"}, {"kind": "pool", "side": "E"}], [])
+    elements, _ = parse_outdoor(raw, program(), brief)
+    assert [e.kind for e in elements] == [GardenKind.TERRACE]
+    assert '"poolM":[' in outdoor_prompt(BRIEF, program())

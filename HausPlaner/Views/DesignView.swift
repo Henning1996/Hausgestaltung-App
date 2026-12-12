@@ -8,10 +8,12 @@ struct DesignView: View {
     var body: some View {
         List {
             if let plan = project.chosenPlan {
+                OutdatedPlanNotice(project: project, variant: plan)
                 Section {
                     DesignSketch(project: project, variant: plan)
                         .frame(height: 280)
                         .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
+                    SketchLegend(variant: plan)
                     NavigationLink(value: HomeRoute.floorPlan(plan)) {
                         Label("Ansehen und ändern", systemImage: "square.split.bottomrightquarter")
                     }
@@ -19,11 +21,12 @@ struct DesignView: View {
                         Label("In 3D ansehen", systemImage: "cube")
                     }
                     AIChangeLink(project: project, plan: plan)
+                    PlanShareButton(project: project, variant: plan)
                     PlanFacts(project: project, variant: plan)
                 } header: {
                     Text("„\(plan.name)“")
                 } footer: {
-                    Text("Im Bild ändert ihr Räume, Garten, Türen und Fenster.")
+                    Text("Unter „Ansehen und ändern“ ändert ihr Räume, Garten, Türen und Fenster direkt im Bild. Das PDF zeigt Grundriss, Maße, Raumliste und Kosten – zum Beispiel für das Gespräch mit Architektin oder Bank.")
                 }
                 Section {
                     Button("Zurück in die engere Auswahl", systemImage: "arrow.uturn.backward") {
@@ -68,6 +71,9 @@ struct ShortlistView: View {
     var body: some View {
         let plans = project.shortlist
         List {
+            if let first = plans.first {
+                OutdatedPlanNotice(project: project, variant: first)
+            }
             if plans.isEmpty {
                 Section {
                     VStack(spacing: 10) {
@@ -85,6 +91,7 @@ struct ShortlistView: View {
                     DesignSketch(project: project, variant: plan)
                         .frame(height: 220)
                         .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
+                    SketchLegend(variant: plan)
                     PlanFacts(project: project, variant: plan)
                     NavigationLink(value: HomeRoute.floorPlan(plan)) {
                         Label("Ansehen und ändern", systemImage: "square.split.bottomrightquarter")
@@ -97,11 +104,14 @@ struct ShortlistView: View {
                         project.choose(plan)
                         onChosen()
                     }
-                    Button("Ins Archiv", systemImage: "archivebox", role: .destructive) {
+                    PlanShareButton(project: project, variant: plan)
+                    Button("Aus der Auswahl nehmen", systemImage: "archivebox") {
                         project.archive(plan)
                     }
                 } header: {
                     Text("„\(plan.name)“")
+                } footer: {
+                    Text("„Das wird unser Entwurf“ legt diesen Entwurf als euren fest – ihr könnt ihn danach weiter ändern und die Wahl jederzeit zurücknehmen. Aus der Auswahl genommene Entwürfe liegen im Archiv und lassen sich zurückholen.")
                 }
             }
             Section {
@@ -123,7 +133,7 @@ struct ShortlistView: View {
                     }
                 }
             } footer: {
-                Text("\(plans.count) von \(Project.shortlistLimit) Plätzen belegt.")
+Text("In die engere Auswahl passen \(Project.shortlistLimit) Entwürfe, \(plans.count) \(plans.count == 1 ? "ist" : "sind") drin. Ab zwei könnt ihr sie nebeneinander vergleichen.")
             }
         }
         .navigationTitle("Engere Auswahl")
@@ -154,8 +164,13 @@ struct PlanFacts: View {
 
     var body: some View {
         let costs = project.costs(for: variant)
-        LabeledContent("Wohnfläche", value: "\(PromptBuilder.format(costs.livingArea)) m² · \(variant.rooms?.count ?? 0) Räume")
-            .font(.subheadline)
+        VStack(alignment: .leading, spacing: 2) {
+            LabeledContent("Wohnfläche", value: "\(PromptBuilder.format(costs.livingArea)) m² · \(variant.rooms?.count ?? 0) Räume")
+            if let gap = project.programGap(to: variant) {
+                Text(gap).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .font(.subheadline)
         CostLine(project: project, costs: costs)
         if !variant.wishResults.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
@@ -338,3 +353,90 @@ struct FloorPlanRow: View {
     }
 }
 
+
+/// Hinweis über einem Entwurf, wenn die Angaben seit den Vorschlägen geändert wurden.
+struct OutdatedPlanNotice: View {
+    let project: Project
+    let variant: Variant
+
+    var body: some View {
+        if project.proposalsOutdated {
+            Section {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Eure Angaben haben sich geändert").font(.subheadline.bold())
+                        Text((project.programGap(to: variant).map { "\($0) " } ?? "")
+                             + "Dieser Entwurf stammt noch aus den alten Angaben. Neue Vorschläge erstellt ihr auf der Startseite.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+            }
+        }
+    }
+}
+
+/// Erklärt die Farben der Grundstücksskizze – nur für Flächen, die es im Entwurf gibt.
+struct SketchLegend: View {
+    let variant: Variant
+
+    static func entries(for areas: [(kind: OutdoorKind, name: String)]) -> [(label: String, color: Color)] {
+        var seen: Set<String> = []
+        var result: [(label: String, color: Color)] = [("Haus", .white), ("Garten", GardenSketch.lawn)]
+        for area in areas {
+            let label = area.name == "Hecke" ? "Hecke" : area.kind.legendLabel
+            guard seen.insert(label).inserted else { continue }
+            result.append((label, GardenSketch.color(area.kind, name: area.name)))
+        }
+        return result
+    }
+
+    var body: some View {
+        let entries = Self.entries(for: (variant.outdoorAreas ?? []).map { ($0.kind, $0.name) })
+        // Umbrechende Zeile: so viele Einträge nebeneinander, wie Platz ist.
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), alignment: .leading)], alignment: .leading, spacing: 4) {
+            ForEach(entries, id: \.label) { entry in
+                HStack(spacing: 5) {
+                    RoundedRectangle(cornerRadius: 2).fill(entry.color)
+                        .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.gray.opacity(0.6), lineWidth: 0.5))
+                        .frame(width: 12, height: 12)
+                    Text(entry.label)
+                }
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Legende: " + entries.map(\.label).joined(separator: ", "))
+    }
+}
+
+extension OutdoorKind {
+    /// Bezeichnung in der Legende; Einfahrt, Stellplatz und Weg teilen sich eine Farbe.
+    var legendLabel: String {
+        switch self {
+        case .terrace: "Terrasse"
+        case .pool: "Pool"
+        case .bed: "Beet"
+        case .lawn: "Rasenfläche"
+        case .driveway, .parking, .path: "Einfahrt, Wege"
+        case .carport, .garage, .shed: "Carport, Gartenhaus"
+        case .other: "Sonstiges"
+        }
+    }
+}
+
+extension Project {
+    /// Ein Satz, wenn der Entwurf deutlich vom gewünschten Raumprogramm abweicht (sonst nil).
+    /// Zählt wie die Zusammenfassung der Angaben: alle Räume der Liste und die dort genannte Wohnfläche.
+    func programGap(to variant: Variant) -> String? {
+        let wanted = (programRooms ?? []).count
+        guard wanted > 0 else { return nil }
+        let area = costs(for: variant).livingArea
+        let roomsDiffer = (variant.rooms ?? []).count != wanted
+        let areaDiffers = targetLivingArea > 0 && abs(area - targetLivingArea) / targetLivingArea > 0.15
+        guard roomsDiffer || areaDiffers else { return nil }
+        return "Gewünscht sind \(wanted) Räume mit zusammen \(PromptBuilder.format(targetLivingArea)) m²."
+    }
+}
