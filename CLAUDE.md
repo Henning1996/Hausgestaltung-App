@@ -79,3 +79,8 @@ Bei jeder sichtbaren Änderung `MARKETING_VERSION` und `CURRENT_PROJECT_VERSION`
 - Kleine, abgeschlossene Commits.
 - Commit-Nachrichten auf Deutsch: `Bereich: was sich ändert` (z. B. „Skizze: Hinweise auf der Karte“), darunter bei Bedarf ein kurzer Absatz, was sich für die Nutzer ändert.
 - Texte in der App: Deutsch, schlicht und alltagsnah, keine Fachbegriffe ohne Erklärung.
+
+## Hooks (`.claude/settings.json`)
+
+- `protect-secrets.sh` sperrt Änderungen an `Config/Secrets.xcconfig` und `.env`-Dateien (`.env.example` bleibt frei).
+- `version-reminder.sh` erinnert am Ende einer Antwort einmal daran, die Version zu erhöhen, wenn App-Code geändert wurde.
